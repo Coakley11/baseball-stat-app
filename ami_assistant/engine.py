@@ -77,7 +77,7 @@ def ask(
             from ami_assistant.strategy_proposals import handle_save_request
 
             t = time.perf_counter()
-            proposed = handle_save_request(session, q)
+            proposed = handle_save_request(session, q, dataset=dataset)
             if proposed is not None:
                 timings["proposal_ms"] = _ms(t)
                 timings["total_ms"] = _ms(t_all)

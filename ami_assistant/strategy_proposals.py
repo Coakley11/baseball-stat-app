@@ -37,19 +37,19 @@ RESULT_KEY = "_ami_strategy_save_result"
 SOURCE = "ami_confirmed"
 TEXT_MAX = 280  # proposals stay short; the user can edit the text before saving
 
-NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET = (
-    "note", "finding", "observation", "categories", "approach", "positions", "round_target")
-KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET)
+NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE = (
+    "note", "finding", "observation", "categories", "approach", "positions", "round_target", "queue")
+KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE)
 KIND_LABELS = {
     NOTE: "Player note", FINDING: "Research finding", OBSERVATION: "Strategic observation",
     CATEGORIES: "Category priorities", APPROACH: "Ranking approach", POSITIONS: "Positional preference",
-    ROUND_TARGET: "Draft-round target",
+    ROUND_TARGET: "Draft-round target", QUEUE: "Ranking change",
 }
 # Research-log kinds and the label each entry starts with (the editor lists entries by text).
 _RESEARCH_KIND = {FINDING: ("finding", ""), OBSERVATION: ("observation", "Observation: "),
                   POSITIONS: ("position_preference", "Positional preference: "),
                   ROUND_TARGET: ("round_target", "Round target: ")}
-_FIELD_KINDS = (NOTE, CATEGORIES, APPROACH)  # saved on the strategy itself (working copy + save)
+_FIELD_KINDS = (NOTE, CATEGORIES, APPROACH, QUEUE)  # saved on the strategy itself (working copy + save)
 
 
 @dataclass
@@ -66,6 +66,9 @@ class Proposal:
     approach: str = ""
     before: str = ""            # the current value shown as "before" for preference changes
     candidates: list[dict[str, str]] = field(default_factory=list)  # other strategies the user may pick
+    ops: list[dict[str, Any]] = field(default_factory=list)          # A4 ranking operations
+    preview: list[str] = field(default_factory=list)                 # A4 before -> after lines
+    problems: list[str] = field(default_factory=list)                # A4 parts of the request not applied
     created_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -329,8 +332,51 @@ def _request_text(question: str, kind: str, answer: str, players: list[str]) -> 
     return summarize_answer(answer), players[0] if len(players) == 1 else ""
 
 
-def handle_save_request(session: MutableMapping[str, Any], question: str) -> str | None:
-    """Turn a typed save request into a pending proposal. Returns AMI's answer, or None if not a save request."""
+def build_ranking_proposal(session: MutableMapping[str, Any], question: str, dataset: Any = None
+                           ) -> tuple[Proposal | None, str]:
+    """A4: ranking operations for the named (or selected) strategy, previewed on a copy (read-only)."""
+    from ami_assistant import strategy_ranking as sr
+    from ami_assistant.tools.strategy import _entries
+
+    strategies, refused = _strategies(session)
+    if strategies is None:
+        return None, refused
+    if not strategies:
+        return None, "You don't have any saved Draft Strategies yet. Create one in Draft Strategy, then ask again."
+    chosen, why = _choose(session, strategies, strategy_hint(question))
+    if chosen is None:
+        return None, why
+    s = _working_strategy(session, chosen)
+    ops, problems = sr.parse_ops(question, _entries(s), dataset)
+    name = clean_text(chosen.get("name"), 60)
+    if not ops:
+        return None, (" ".join(problems) or "I couldn't tell which change to make.") + (
+            f" Nothing in “{name}” was changed.")
+    lines, err = sr.preview(s, ops)
+    if err:
+        return None, f"{err} Nothing in “{name}” was changed."
+    unverified = [op["name"] for op in ops if op.get("op") == "add" and not op.get("verified")]
+    if unverified:
+        problems.append("Not found in the app's player data (check the spelling): " + ", ".join(unverified) + ".")
+    sid = str(chosen["id"])
+    return Proposal(id=uuid.uuid4().hex[:12], kind=QUEUE, strategy_id=sid, strategy_name=name,
+                    base_revision=chosen.get("revision"), created_at=time.time(),
+                    candidates=_candidates(strategies, sid), ops=ops, preview=lines, problems=problems,
+                    text="; ".join(f"{op['op']} {op['name']}" for op in ops)), ""
+
+
+def handle_save_request(session: MutableMapping[str, Any], question: str, dataset: Any = None) -> str | None:
+    """Turn a typed save or ranking request into a pending proposal. Returns AMI's answer, or None."""
+    from ami_assistant.strategy_ranking import is_ranking_request
+
+    if is_ranking_request(question) and not is_save_request(question):
+        proposal, why = build_ranking_proposal(session, question, dataset)
+        if proposal is None:
+            session.pop(PROPOSAL_KEY, None)
+            return why
+        session[PROPOSAL_KEY] = proposal.to_dict()
+        session.pop(RESULT_KEY, None)
+        return describe(proposal)
     if not is_save_request(question):
         return None
     kind = _kind_for(question)
@@ -374,6 +420,12 @@ def describe(p: Proposal) -> str:
     if p.kind == CATEGORIES:
         return (f"I can set the **category priorities** of **{p.strategy_name}** to **{p.text}** "
                 f"(now: {p.before}). Press **Save to {p.strategy_name}** to keep it, or Dismiss.")
+    if p.kind == QUEUE:
+        notes = (" " + " ".join(p.problems)) if p.problems else ""
+        return (f"Here's the ranking change I'd make to **{p.strategy_name}**:\n\n"
+                + "\n".join(f"- {ln}" for ln in p.preview)
+                + f"\n\nPress **Save to {p.strategy_name}** to apply it, or Dismiss. "
+                  f"Your Global Queue is not changed.{notes}")
     if p.kind == APPROACH:
         return (f"I can change the **ranking approach** of **{p.strategy_name}** from {p.before} to **{p.approach}**. "
                 f"Press **Save to {p.strategy_name}** to keep it, or Dismiss.")
@@ -403,6 +455,8 @@ def retarget(session: MutableMapping[str, Any], proposal_id: str, strategy_id: s
     name = next((str(s.get("name") or "") for s in strategies or [] if str(s.get("id")) == strategy_id), "")
     if not name:
         return
+    if p.kind == QUEUE:
+        return  # a ranking change belongs to the strategy it was previewed on
     q, why = build_proposal(session, kind=p.kind, hint=name, text=p.text, player=p.player,
                             categories=p.categories, approach=p.approach)
     if q is not None:
@@ -465,6 +519,11 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
         elif p.kind == CATEGORIES:
             work.edit(session, p.strategy_id, v2.set_preferences, {"category_priorities": list(p.categories)}, actor=SOURCE)
             what = f"category priorities ({', '.join(p.categories)})"
+        elif p.kind == QUEUE:
+            from ami_assistant.strategy_ranking import apply_ops
+
+            work.edit(session, p.strategy_id, apply_ops, list(p.ops), actor=SOURCE)
+            what = f"ranking change ({len(p.ops)} step{'s' if len(p.ops) != 1 else ''})"
         else:
             work.edit(session, p.strategy_id, v2.set_approach, p.approach, actor=SOURCE)
             what = f"ranking approach ({p.approach})"

@@ -208,7 +208,7 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
         label = sp.KIND_LABELS.get(p.kind, "Change")
         box.markdown(f"**Save to “{p.strategy_name}”?** · {label}" + (f" for **{p.player}**" if p.player else ""))
         ids = [p.strategy_id] + [c["id"] for c in p.candidates]
-        if p.candidates:
+        if p.candidates and p.kind != sp.QUEUE:
             names = [p.strategy_name] + [c["name"] for c in p.candidates]
             pick_key = f"{prefix}ami_save_pick_{p.id}"
             box.selectbox("Strategy", list(range(len(ids))), format_func=lambda i: names[i], key=pick_key,
@@ -216,6 +216,11 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
         text_key = f"{prefix}ami_save_text_{p.id}"
         if p.kind in (sp.CATEGORIES, sp.APPROACH):
             box.markdown(f"{p.before} → **{p.text}**")
+            ss.pop(text_key, None)
+        elif p.kind == sp.QUEUE:
+            box.markdown("\n".join(f"- {ln}" for ln in p.preview))
+            for prob in p.problems:
+                box.caption(prob)
             ss.pop(text_key, None)
         else:
             box.text_area("Text to save", value=p.text, key=text_key, max_chars=sp.TEXT_MAX * 3)
