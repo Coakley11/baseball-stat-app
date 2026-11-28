@@ -468,7 +468,9 @@ class FantasyContextRoutingTests(unittest.TestCase):
         session.update(_simulator_board_session())
         session[FANTASY_RESEARCH_SYNC_KEY] = True
         self.assertTrue(fantasy_drafted_pool_filter_applies(session, DRAFT_ASSISTANT_PAGE))
-        self.assertTrue(fantasy_drafted_pool_filter_applies(session, "Comparison Tool"))
+        self.assertTrue(fantasy_drafted_pool_filter_applies(session, "Trend Value"))
+        # Compare Players is never narrowed, even with Available Players Only ON (owner, 2026-11-28).
+        self.assertFalse(fantasy_drafted_pool_filter_applies(session, "Comparison Tool"))
 
     def test_live_override_feeds_das_without_research_sync_while_in_progress(self) -> None:
         session = self._live_room_session(status="in_progress")
