@@ -20511,7 +20511,15 @@ elif active_page == "Draft Assistant Simulator":
                 resolve_draft_slot_config_from_session,
             )
 
-            _slot_cfg = resolve_draft_slot_config_from_session(st.session_state)
+            # Slots and overrides follow the context Draft Assistant is using (owner QA 2026-11-28: the
+            # active league's C/1B must not inherit a leftover Live/Simulator setup's SS/OF).
+            from draft_assistant_slots import (
+                reset_overrides_if_context_changed,
+                resolve_draft_assistant_slot_config,
+            )
+
+            reset_overrides_if_context_changed(st.session_state, _da_context_mode)
+            _slot_cfg = resolve_draft_assistant_slot_config(st.session_state, _da_context_mode)
             _draft_ctx = resolve_draft_context(st.session_state)
             if _da_context_mode in ("none", "simulator_board", "active_draft", "research_context"):
                 # Saved Active / Simulator: drafted exclusions only — default needs, not Live strategy.
@@ -20622,8 +20630,10 @@ elif active_page == "Draft Assistant Simulator":
                 "Required open roster slots and weak categories from your league, roster, and projections. "
                 "Bench depth is not treated as a required position. Overrides are kept until you restore automatic priorities."
             )
-            if not position_options:
-                position_options = ["C", "1B", "2B", "3B", "SS", "OF", "DH", "P"]
+            # The league's positions first, then every other supported one (any can be chosen manually).
+            from draft_assistant_slots import position_options_for
+
+            position_options = position_options_for(_slot_cfg)
             r1, r2 = st.columns(2)
             with r1:
                 _pos_options = position_options
@@ -20674,6 +20684,10 @@ elif active_page == "Draft Assistant Simulator":
                         help="Auto-filled from open required slots. Changing this keeps your override.",
                         on_change=_mark_position_override,
                     )
+                    if st.session_state.get("da_position_needs_overridden"):
+                        st.caption("Your own position choices · Restore automatic priorities below to recalculate.")
+                    elif not _auto_pos:
+                        st.caption("No required open slots in this context. Choose positions to prioritize if you like.")
             with r2:
                 from draft_assistant_ranking import (
                     auto_category_priorities,
@@ -20772,10 +20786,16 @@ elif active_page == "Draft Assistant Simulator":
                             help="Automatic until you change it. Restore automatic priorities clears overrides.",
                         )
                 if st.button(
-                    "Restore automatic category priorities",
+                    "Restore automatic priorities",
                     key="da_restore_category_priorities",
                     icon=_icons.UNDO,
+                    help="Recalculate positions and categories from the current league or draft context.",
                 ):
+                    # Positions too: clearing the override lets the next run refill them automatically.
+                    from draft_assistant_slots import POSITION_OVERRIDE_KEY, POSITION_WIDGET_KEY
+
+                    st.session_state.pop(POSITION_OVERRIDE_KEY, None)
+                    st.session_state.pop(POSITION_WIDGET_KEY, None)
                     st.session_state["_da_restore_category_priorities"] = True
                     st.rerun()
                 category_needs = categories_at_or_above(_effective_priorities, "Medium")
