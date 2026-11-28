@@ -162,6 +162,83 @@ def _used_strategy_coaching(last: dict[str, Any]) -> bool:
         return False
 
 
+# A3: answers worth keeping in a Draft Strategy (research about players and the user's own strategy).
+SAVE_OFFER_INTENTS = frozenset({"compare", "trend", "trend_leaders", "valuation", "valuation_board", "leaderboard",
+                                "player_profile", "player_seasons", "sleepers", "my_strategy", "draft_explain"})
+
+
+def save_offered(session: Any, last: Any) -> bool:
+    """Offer **Save to strategy** under a research answer when this visitor may use saved strategies: the
+    strategy store's own access check (signed in + the shared Pro gate), exactly as the Draft Strategy page.
+    A typed save request from anyone else gets that check's plain explanation instead."""
+    if not (isinstance(last, dict) and last.get("answer") and not last.get("error")):
+        return False
+    if last.get("intent") not in SAVE_OFFER_INTENTS:
+        return False
+    try:
+        from ami_assistant.tools.strategy import _access_error
+
+        return _access_error(session, "strategy_save") is None
+    except Exception:
+        return False
+
+
+def _save_proposal(session: Any, proposal_id: str, text_key: str) -> None:
+    from ami_assistant.strategy_proposals import apply_proposal
+
+    apply_proposal(session, proposal_id, text=session.get(text_key))
+
+
+def _retarget(session: Any, proposal_id: str, pick_key: str, ids: list[str]) -> None:
+    from ami_assistant.strategy_proposals import retarget
+
+    choice = session.get(pick_key)
+    if isinstance(choice, int) and 0 <= choice < len(ids):
+        retarget(session, proposal_id, ids[choice])
+
+
+def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -> None:
+    """The confirmation box for a pending proposal, or the quiet Save to strategy offer. Writes only on Save."""
+    from ami_assistant import strategy_proposals as sp
+
+    result = ss.get(sp.RESULT_KEY)
+    p = sp.pending(ss)
+    if p is not None:
+        box = st.container(border=True, key=f"{prefix}ami_save_box")
+        label = sp.KIND_LABELS.get(p.kind, "Change")
+        box.markdown(f"**Save to “{p.strategy_name}”?** · {label}" + (f" for **{p.player}**" if p.player else ""))
+        ids = [p.strategy_id] + [c["id"] for c in p.candidates]
+        if p.candidates:
+            names = [p.strategy_name] + [c["name"] for c in p.candidates]
+            pick_key = f"{prefix}ami_save_pick_{p.id}"
+            box.selectbox("Strategy", list(range(len(ids))), format_func=lambda i: names[i], key=pick_key,
+                          on_change=_retarget, args=(ss, p.id, pick_key, ids))
+        text_key = f"{prefix}ami_save_text_{p.id}"
+        if p.kind in (sp.CATEGORIES, sp.APPROACH):
+            box.markdown(f"{p.before} → **{p.text}**")
+            ss.pop(text_key, None)
+        else:
+            box.text_area("Text to save", value=p.text, key=text_key, max_chars=sp.TEXT_MAX * 3)
+            if p.replaces:
+                box.caption(f"Replaces your current note: “{p.replaces}”")
+        cols = box.columns(2)
+        cols[0].button(f"Save to {p.strategy_name}", key=f"{prefix}ami_save_ok_{p.id}", type="primary",
+                       width="stretch", on_click=_save_proposal, args=(ss, p.id, text_key))
+        cols[1].button("Dismiss", key=f"{prefix}ami_save_no_{p.id}", width="stretch",
+                       on_click=sp.dismiss_proposal, args=(ss, p.id))
+        box.caption("Nothing is saved until you press Save. AMI never changes your Global Queue.")
+        return
+    if isinstance(result, dict) and result.get("message"):
+        (st.success if result.get("ok") else st.warning)(result["message"])
+        if result.get("dismissed") or result.get("ok"):
+            ss.pop(sp.RESULT_KEY, None)  # shown once
+    if save_offered(ss, last):
+        st.button("Save to strategy…", key=f"{prefix}ami_save_offer", type="tertiary",
+                  help="Propose this answer as a research finding in one of your Draft Strategies. "
+                       "You review and confirm before anything is saved.",
+                  on_click=sp.propose_from_last_answer, args=(ss,))
+
+
 def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = None, *,
                 full_analysis: FullAnalysis | None = None, surface: str = "sidebar") -> None:
     prefix = PHONE_PREFIX if surface == "phone" else ""
@@ -169,7 +246,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
     if surface == "sidebar":
         st.markdown(_AMI_HEAD_HTML, unsafe_allow_html=True)
     st.caption("Ask about players, stats, your league or how to use a page. Quick answers come from this app's own "
-               "data; AMI is read-only and never changes your drafts or teams.")
+               "data. AMI never changes your drafts, teams or strategies unless you confirm a save.")
     ctx = build_ami_context(ss, active_page)
     st.caption(f"Looking at: {ctx.summary()}")
 
@@ -218,6 +295,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                                         label="AMI strategy coaching (answers about your saved strategies)")
                     except Exception:  # presentation only; never break the panel
                         pass
+        _render_strategy_save(st, ss, last, prefix)
         if full_analysis is not None and full_analysis_offered(last):
             # One send per answer: once requested, the button is spent (a failed send can be retried).
             done = ss.get(FULL_ANALYSIS_KEY)

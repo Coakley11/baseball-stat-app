@@ -70,6 +70,25 @@ def ask(
             dataset = dataset_from_yearly(yearly_df) if yearly_df is not None else load_standalone_dataset()
         timings["dataset_ms"] = _ms(t)
 
+        # A3: "save this finding to my Power-Hitting strategy" → a proposal the user confirms (or dismisses)
+        # in the panel. Building it reads only; the write happens in the Save button's handler. Not added
+        # as a conversation turn, so "save that" keeps meaning the research answer the user just read.
+        if session_state is not None:
+            from ami_assistant.strategy_proposals import handle_save_request
+
+            t = time.perf_counter()
+            proposed = handle_save_request(session, q)
+            if proposed is not None:
+                timings["proposal_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                return AmiResponse(
+                    answer=proposed, intent="strategy_save", grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                    tools=[{"tool": "strategy_save_proposal", "ok": True, "ms": timings["proposal_ms"],
+                            "error_code": ""}],
+                    context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
+                )
+
         # A2: "compare my top two first basemen" → players resolved from the user's own strategy first.
         t = time.perf_counter()
         from ami_assistant.strategy_research import (
