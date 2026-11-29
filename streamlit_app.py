@@ -26179,6 +26179,18 @@ elif active_page == "Live Draft Room":
                 )
         except ImportError:
             pass
+        # Durable save of a just-started Solo draft (Start itself stays session-only and fast).
+        try:
+            from live_draft_setup_mode import SOLO_START_PERSIST_WARNING_KEY, flush_solo_start_persist
+
+            flush_solo_start_persist(st, st.session_state)
+            _solo_save_warning = st.session_state.get(SOLO_START_PERSIST_WARNING_KEY)
+            if _solo_save_warning:
+                st.warning(str(_solo_save_warning))
+                if not st.session_state.get("_solo_start_persist_pending"):
+                    st.session_state.pop(SOLO_START_PERSIST_WARNING_KEY, None)  # retries over: shown once more
+        except ImportError:
+            pass
         try:
             from live_draft_render_checkpoints import (
                 note_live_draft_render_checkpoint,

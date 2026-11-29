@@ -1136,13 +1136,17 @@ def render_solo_draft_ready_card(
                 session["_solo_start_draft_proof_path"] = str(out)
             except Exception:
                 pass
-            if not prep.get("ok") and on_start is not None:
-                try:
-                    on_start()
-                except Exception:
-                    pass
+            if not prep.get("ok"):
+                # Never fall back to the setup page's create handler (that re-ran setup and looked like
+                # "Start Draft sent me back to setup"). Keep the Ready room and say why it didn't start.
+                session["_solo_start_draft_error"] = start_failure_message(prep)
             session["_solo_start_draft_needs_rerun"] = True
 
+        _start_err = session.pop("_solo_start_draft_error", None)
+        if session.pop("_solo_start_draft_blocked_click", None) and not _start_err:
+            _start_err = "The draft room is still being prepared. Start Draft will work as soon as it's ready."
+        if _start_err:
+            st.error(str(_start_err))
         # No help= tooltip: Streamlit clones a hidden primary button into the
         # tooltip hover target, and Playwright often clicks the invisible twin.
         # Prefer on_click (same as Shared Start Live Draft) so the click is
@@ -1186,6 +1190,30 @@ def render_solo_draft_ready_card(
                 except Exception:
                     session["_live_draft_defer_full_rerun"] = True
             return
+
+
+_START_REASON_TEXT = {
+    "not_solo_ready_lobby": "This draft room isn't ready to start (it may have been changed in another tab). "
+                            "Reload the page to see its current state.",
+    "pick1_snapshot_pending": "Pick 1 recommendations are still loading.",
+    "pool_missing": "The player pool hasn't loaded yet.",
+    "no_teams": "The draft has no teams yet.",
+    "no_pick_order": "The draft order isn't set yet.",
+}
+
+
+def start_failure_message(prep: dict[str, Any] | None) -> str:
+    """Plain words for a Start Draft that did not start (never silent, never back to setup)."""
+    err = str((prep or {}).get("error") or "").strip()
+    if err.startswith("ready_contract:"):
+        reasons = [r for r in err.split(":", 1)[1].split(",") if r]
+        text = " ".join(_START_REASON_TEXT.get(r, "") for r in reasons).strip()
+        return ("The draft didn't start yet. " + (text or "The room is still being prepared.")
+                + " Your setup is kept; press Start Draft again in a moment.")
+    if err in _START_REASON_TEXT:
+        return _START_REASON_TEXT[err]
+    return ("The draft didn't start" + (f" ({err[:120]})" if err else "") +
+            ". Your setup is kept; press Start Draft again. If it keeps failing, use Save & Continue Later.")
 
 
 def render_edit_setup_expander(
