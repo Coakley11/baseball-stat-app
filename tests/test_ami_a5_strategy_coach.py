@@ -52,7 +52,9 @@ class CoachFlowTests(_Base):
         st = sc.load_coach(self.s)
         self.assertEqual(st.objectives[0], "power")
         self.assertTrue(st.candidates, "candidates come from the app's data")
-        self.assertTrue({t["tool"] for t in resp.tools} <= {"get_leaderboard", "get_trend_leaders", "get_player_valuation"})
+        self.assertTrue({t["tool"] for t in resp.tools} <= {"get_leaderboard", "get_trend_leaders", "get_player_valuation",
+                                                         "get_active_draft_context", "get_draft_recommendations",
+                                                         "get_my_strategy"})  # all read-only
         self.assertEqual(self.writes(), [])
 
     def test_more_candidates_and_status_follow_ups(self) -> None:
@@ -126,3 +128,35 @@ class CoachFlowTests(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DraftAwareCoachTests(_Base):
+    def test_the_selected_strategy_is_the_default_target(self) -> None:
+        self.ask("I want to draft power hitters")  # setUp selected "Power-Hitting"
+        self.assertEqual(sc.load_coach(self.s).strategy_name, "Power-Hitting")
+
+    def test_my_strategy_is_not_a_strategy_name(self) -> None:
+        from ami_assistant.strategy_router import strategy_name_hint
+
+        self.assertEqual(strategy_name_hint("Who are the top players in my strategy?"), "")
+        self.assertEqual(strategy_name_hint("What players are in my Power-Hitting Strategy?"), "power-hitting")
+
+    def test_during_a_draft_the_goal_meets_the_draft_context(self) -> None:
+        from ami_assistant.tools.registry import ToolResult
+
+        def fake(name, args, **_kw):
+            if name == "get_active_draft_context":
+                return ToolResult(name, True, {"current_pick": 6, "needed_positions": ["C", "SS"],
+                                               "category_needs": ["HR", "SB"]})
+            if name == "get_draft_recommendations":
+                return ToolResult(name, True, {"recommendations": [
+                    {"player": "Aaron Judge", "Primary Position": "OF", "Player Grade": 90.0}]})
+            return real(name, args, **_kw)
+
+        from ami_assistant.tools import REGISTRY
+
+        real = REGISTRY.call
+        with mock.patch.object(REGISTRY, "call", side_effect=fake):
+            resp = self.ask("I want to draft power hitters", page="Draft Assistant Simulator")
+        self.assertIn("This draft (pick 6)", resp.answer)
+        self.assertIn("open positions C, SS", resp.answer)
