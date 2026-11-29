@@ -83,3 +83,22 @@ class OverrideIsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeightedRateTests(unittest.TestCase):
+    def test_team_average_is_weighted_by_at_bats(self) -> None:
+        import pandas as pd
+
+        from draft_assistant_ranking import _roster_rate
+
+        roster = pd.DataFrame({"proj_BA": [0.350, 0.250], "proj_AB": [100, 500]})
+        self.assertAlmostEqual(_roster_rate(roster, "proj_BA", "AVG", 0.26), (35 + 125) / 600, places=6)
+        self.assertAlmostEqual(_roster_rate(pd.DataFrame({"proj_BA": [0.3, 0.2]}), "proj_BA", "AVG", 0.26), 0.25)
+
+    def test_era_is_weighted_by_innings(self) -> None:
+        import pandas as pd
+
+        from draft_assistant_ranking import _roster_rate
+
+        staff = pd.DataFrame({"proj_ERA": [2.00, 5.00], "proj_IP": [180, 20]})
+        self.assertAlmostEqual(_roster_rate(staff, "proj_ERA", "ERA", 4.0), (360 + 100) / 200, places=6)
