@@ -199,5 +199,33 @@ class StoredRecordTests(unittest.TestCase):
         self.assertFalse((merged.get("draft_room_shared_meta") or {}).get("room_code"))
 
 
+class SaveClearsTheStoredCodeTests(unittest.TestCase):
+    def test_a_session_without_a_shared_room_saves_empty_shared_keys(self) -> None:
+        from types import SimpleNamespace
+
+        from baseball_persistent_state import build_baseball_disk_state
+        from suite_storage_supabase import _merge_full_session_preserve_richer_draft
+
+        st = SimpleNamespace(session_state={"active_page": "Live Draft Room"})
+        state = build_baseball_disk_state(st)
+        self.assertEqual(state.get("active_shared_draft_room_code"), "")
+        self.assertEqual(state.get("draft_room_shared_meta"), {})
+        stored = {"active_shared_draft_room_code": ENDED, "draft_room_shared_meta": {"room_code": ENDED}}
+        merged = _merge_full_session_preserve_richer_draft(stored, state)
+        self.assertFalse(merged.get("active_shared_draft_room_code"))
+        self.assertFalse((merged.get("draft_room_shared_meta") or {}).get("room_code"))
+
+    def test_a_shared_participant_still_saves_its_room_code(self) -> None:
+        from types import SimpleNamespace
+
+        from baseball_persistent_state import build_baseball_disk_state
+
+        st = SimpleNamespace(session_state={"active_page": "Live Draft Room", "active_shared_draft_room_code": "LIVE01",
+                                            "draft_room_shared_meta": {"room_code": "LIVE01"}})
+        state = build_baseball_disk_state(st)
+        self.assertEqual(state.get("active_shared_draft_room_code"), "LIVE01")
+        self.assertEqual(state.get("draft_room_shared_meta"), {"room_code": "LIVE01"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -485,6 +485,12 @@ def build_baseball_disk_state(st: Any) -> dict[str, Any]:
                 state[key] = copy.deepcopy(val)
             except Exception:
                 state[key] = val
+    # No Shared room in this session: say so in the save. The cloud write merges onto the stored record, so a key
+    # several Shared-room clean-ups pop from the session was simply missing from the save and the stored (often
+    # ended) room code survived, to be restored next to a Solo draft on the next sign-in (QA trace 2026-11-29).
+    for _shared_key, _empty in (("active_shared_draft_room_code", ""), ("draft_room_shared_meta", {})):
+        if _shared_key not in state:
+            state[_shared_key] = _empty
     store = ss.get("page_filter_state")
     if isinstance(store, dict) and store:
         if copy_page_store_for_save is not None:
