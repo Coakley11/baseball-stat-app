@@ -160,3 +160,11 @@ class DraftAwareCoachTests(_Base):
             resp = self.ask("I want to draft power hitters", page="Draft Assistant Simulator")
         self.assertIn("This draft (pick 6)", resp.answer)
         self.assertIn("open positions C, SS", resp.answer)
+
+
+class TopOfStrategyTests(_Base):
+    def test_top_players_in_my_strategy_lists_the_ranking(self) -> None:
+        resp = self.ask("Who are the top players in my strategy?")
+        self.assertEqual(resp.intent, "my_strategy")
+        self.assertIn("Aaron Judge", resp.answer)
+        self.assertNotIn("Which player", resp.answer)

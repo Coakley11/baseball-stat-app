@@ -49,6 +49,7 @@ _RESEARCH = re.compile(r"\bresearch\b|\bfindings?\b")
 _NOTE = re.compile(r"\bnotes?\b|\bnoted\b|\bwrote\b|\bwritten\b")
 _RANK = re.compile(r"\brank(?:ed|ing)?\b|\bwhere (?:is|did|do|does|was)\b|\bwhere's\b|\bwhat (?:number|spot|slot)\b")
 _MEMBER = re.compile(r"^(?:is|are|do i have|did i (?:add|include|put))\b|\b(?:is|are) [\w .'’\-]+ (?:in|on) (?:my|this|the)\b")
+_TOP_LIST = re.compile(r"\btop (?:\d+ |few |five |ten )?(?:players|picks|targets|guys|names|options)\b")
 _HOW_MANY = re.compile(r"\bhow many\b|\bcount\b|\bnumber of\b")
 _CONTENTS = re.compile(r"\bwho(?:'s| is| are)? in\b|\bwhat(?:'s| is| players| players are)? in\b|\bwhat players\b"
                        r"|\b(?:show|list)\b|\bwho do i have\b|\btop \d+\b|\bwhat does (?:it|my|this)\b.*\bhave\b")
@@ -122,6 +123,8 @@ def focus_of(low: str, position: str) -> str:
         return F_PRIORITIES
     if position and (_HOW_MANY.search(low) or re.search(r"\b(?:which|what|who)\b", low)):
         return F_POSITIONS
+    if _TOP_LIST.search(low):  # "who are the top players in my strategy?" lists, not a membership check
+        return F_CONTENTS
     if _RANK.search(low):
         return F_RANK
     if _MEMBER.search(low):
