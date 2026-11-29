@@ -88,7 +88,7 @@ class Proposal:
 
 _SAVE_VERBS = r"(?:save|add|record|log|keep|store|put|remember|write down|note down)"
 _STRATEGY_NAME = re.compile(
-    r"\b(?:to|in|into|for|on|under)\s+(?:my|the|this)?\s*[\"“']?(?P<name>[\w&+.' -]{1,60}?)[\"”']?\s+"
+    r"\b(?:to|in|into|for|on|under)\s+(?:my|the|this|our)\s+[\"“']?(?P<name>[\w&+.' -]{1,60}?)[\"”']?\s+"
     r"(?:draft\s+)?(?:strategy|plan)\b", re.I)
 _THIS_STRATEGY = re.compile(r"\b(?:to|in|into|for)\s+(?:my|this|the)\s+(?:draft\s+)?(?:strategy|plan)\b", re.I)
 # A save request names WHAT to save: AMI's answer ("this", "that finding"), a kind of record, or dictated
@@ -167,8 +167,10 @@ _MD = re.compile(r"[*_`#>|]+")
 def summarize_answer(answer: str, limit: int = TEXT_MAX) -> str:
     """The first sentences of an AMI answer (the numbers the user just read), markdown stripped."""
     lines = [ln.strip(" -•\t") for ln in str(answer or "").splitlines()]
-    lines = [ln for ln in lines if ln and not ln.lower().startswith(("you asked", "source", "based on"))]
-    text = _MD.sub("", " ".join(lines))
+    lines = [ln for ln in lines if ln and not ln.lower().startswith(("you asked", "source", "based on"))
+             and not ln.startswith("|") and not re.fullmatch(r"[-:| ]+", ln)  # tables are not findings
+             and not (ln.startswith("_") and ln.endswith("_"))]  # method footnotes
+    text = _MD.sub("", " ".join(ln if ln[-1:] in ".!?:;" else ln + "." for ln in lines))
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) <= limit:
         return text
@@ -177,12 +179,18 @@ def summarize_answer(answer: str, limit: int = TEXT_MAX) -> str:
     return (cut[: end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0] + "…").strip()
 
 
+_NOT_SAVEABLE = frozenset({"clarify", "error", "capabilities", "action_request", "help_howto", "help_page",
+                           "help_metric", "help_draft_tools", "strategy_save"})
+
+
 def _last_answer(session: MutableMapping[str, Any]) -> tuple[str, str, list[str]]:
     """(last answer text, its question, the players it was about) from this session's conversation."""
     conv = load_conversation(session)
     if not conv.turns:
         return "", "", []
-    last = conv.turns[-1]
+    last = next((t for t in reversed(conv.turns) if t.intent not in _NOT_SAVEABLE), None)
+    if last is None or last is not conv.turns[-1]:
+        return "", "", []  # the latest answer was a question back to the user, help or an error
     names = list(conv.player_names) or ([conv.subject_player] if conv.subject_player else [])
     return str(last.answer or ""), str(last.question or ""), names
 
@@ -196,7 +204,11 @@ def _strategies(session: MutableMapping[str, Any]) -> tuple[list[dict[str, Any]]
 
     rows, failure = ts._live(session, "strategy_save")
     if failure is not None:
-        return None, str(failure.message or "Saved Draft Strategies aren't available right now.")
+        msg = str(failure.message or "Saved Draft Strategies aren't available right now.")
+        if "Pro" in msg:
+            msg += (" See Pricing & Upgrade to compare plans. Nothing was saved; research answers, comparisons "
+                    "and coaching guidance stay available.")
+        return None, msg
     return rows or [], ""
 
 
@@ -264,7 +276,8 @@ def build_proposal(session: MutableMapping[str, Any], *, kind: str, hint: str = 
     if p.kind in (NOTE, FINDING, OBSERVATION, POSITIONS, ROUND_TARGET):
         body = clean_text(text, TEXT_MAX)
         if not body:
-            return None, "There's nothing to save yet. Ask a research question first, then save the answer."
+            return None, ("There's nothing to save yet: ask a research question first (my last answer was a question "
+                      "back to you or help text), then save the answer.")
         p.text = body
         p.player = p.player or clean_text(player, 80)
     elif kind == CATEGORIES:
@@ -288,12 +301,28 @@ def build_proposal(session: MutableMapping[str, Any], *, kind: str, hint: str = 
     return p, ""
 
 
-def _categories_from(question: str) -> list[str]:
-    from ami_assistant.router import parse_stats
+CATEGORY_WORDS = (("home runs", "HR"), ("homers", "HR"), ("runs batted in", "RBI"), ("stolen bases", "SB"),
+                  ("steals", "SB"), ("batting average", "AVG"), ("average", "AVG"), ("on base", "OBP"),
+                  ("on-base", "OBP"), ("runs", "R"), ("wins", "W"), ("saves", "SV"), ("strikeouts", "K"),
+                  ("quality starts", "QS"))
+_CATEGORY_TOKENS = {"HR": "HR", "R": "R", "RBI": "RBI", "SB": "SB", "AVG": "AVG", "BA": "AVG", "OBP": "OBP",
+                    "W": "W", "SV": "SV", "K": "K", "SO": "K", "ERA": "ERA", "WHIP": "WHIP", "QS": "QS"}
 
-    found, _focus = parse_stats(question)
-    mapping = {"SO": "K", "STRIKEOUTS": "K"}
-    return [mapping.get(c, c) for c in found]
+
+def _categories_from(question: str) -> list[str]:
+    """Category codes in the order written: exact codes (HR, R, RBI, AVG…) and words (runs, steals…)."""
+    hits: list[tuple[int, str]] = []
+    text = str(question or "")
+    for m in re.finditer(r"\b[A-Za-z]{1,4}\b", text):
+        tok = m.group(0)
+        if tok.isupper() and tok in _CATEGORY_TOKENS:
+            hits.append((m.start(), _CATEGORY_TOKENS[tok]))
+    low = text.lower()
+    for word, code in CATEGORY_WORDS:
+        for m in re.finditer(rf"\b{re.escape(word)}\b", low):
+            if not any(abs(m.start() - pos) < 2 for pos, _ in hits):
+                hits.append((m.start(), code))
+    return list(dict.fromkeys(code for _pos, code in sorted(hits)))
 
 
 def _approach_from(question: str) -> str:

@@ -48,8 +48,7 @@ class Objective:
 _COMMON_PAGES = (
     "**Compare Players** → pick two or three shortlisted players, same seasons, and compare {stats} side by side "
     "(it includes drafted and rostered players).",
-    "Save what you learn: ask me to “save this finding to my {strategy} strategy”, or press **Save to strategy…** "
-    "under an answer.",
+    "Save what you learn: ask me to “save this finding{strategy}”, or press **Save to strategy…** under an answer.",
 )
 
 OBJECTIVES: tuple[Objective, ...] = (
@@ -137,7 +136,7 @@ _STRATEGIC = re.compile(
 _ABOUT_EXISTING = re.compile(r"^\s*(?:what|which|where|who|is|are|does|do|how\s+many|how\s+does|show)\b.*\bmy\b.*"
                              r"\b(?:strategy|plan)\b", re.I)
 _FOLLOW = {
-    "candidates": re.compile(r"\b(?:candidates?|who\s+(?:fits|else|are|should)|show me (?:some|more|players)|"
+    "candidates": re.compile(r"\b(?:candidates?|who\s+(?:fits|else)|show me (?:some|more|other)|"
                              r"find (?:me )?(?:players|candidates|more)|more players|options|targets)\b", re.I),
     "add": re.compile(r"\badd\s+(?:the\s+)?(?:top\s+)?(?P<n>\d{1,2}|five|four|three|two|ten|these|them|those|all)\b", re.I),
     "create": re.compile(r"\b(?:create|make|start|set up|build)\s+(?:it|the strategy|that strategy|a new strategy|"
@@ -278,8 +277,11 @@ def find_candidates(objs: list[Objective], call: Call, latest: int, limit: int =
             if rows and "Valuation Score (Valuation)" not in sources:
                 sources.append("Valuation Score (Valuation)")
             for r in rows:
-                bump(str(r.get("player") or ""), str(r.get("player_id") or ""), (float(r.get("valuation_score") or 0)) / 12,
-                     f"Valuation Score {round(float(r.get('valuation_score') or 0))}")
+                key = str(r.get("player_id") or "") or str(r.get("player") or "")
+                if key in pts:  # a boost for players the objective already found, never a candidate by itself
+                    bump(str(r.get("player") or ""), str(r.get("player_id") or ""),
+                         (float(r.get("valuation_score") or 0)) / 12,
+                         f"Valuation Score {round(float(r.get('valuation_score') or 0))}")
     ranked = sorted(pts.values(), key=lambda r: -r["score"])[:limit]
     return ranked, sources
 
@@ -304,7 +306,8 @@ def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, 
         parts.append("**Trade-offs:**\n" + "\n".join(f"- {t}" for t in trade))
     steps = list(dict.fromkeys(p for o in objs for p in o.pages))
     parts.append("**How to research it here:**\n" + "\n".join(
-        f"{i}. {p.format(stats=stats, strategy=st.strategy_name or 'your')}" for i, p in enumerate(steps, 1)))
+        f"{i}. {p.format(stats=stats, strategy=(' to my ' + st.strategy_name + ' strategy') if st.strategy_name else '')}"
+        for i, p in enumerate(steps, 1)))
     if cands:
         parts.append("**Candidates from the app's data** (" + "; ".join(sources[:3]) + "):\n" + "\n".join(
             f"{i}. **{c['name']}** — {', '.join(c['why'][:2])}" for i, c in enumerate(cands[:6], 1)))
@@ -340,7 +343,11 @@ def _named_strategy(question: str) -> str:
     from ami_assistant.strategy_proposals import strategy_hint
 
     m = re.search(r"\b(?:called|named)\s+[\"“']?(?P<n>[\w&+.' -]{2,40}?)[\"”']?(?:\s*$|[.,!?])", question, re.I)
-    return (m.group("n").strip() if m else "") or strategy_hint(question)
+    if m:
+        return m.group("n").strip()
+    m = re.search(r"\b(?:into|in|to|for)\s+(?:my|our)\s+[\"“']?(?P<n>[\w&+.' -]{2,40}?)[\"”']?\s+(?:draft\s+)?"
+                  r"(?:strategy|plan)\b", question, re.I)
+    return m.group("n").strip() if m else ""
 
 
 def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: Any, call: Call,

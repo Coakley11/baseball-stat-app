@@ -213,3 +213,16 @@ class ConfirmedSaveTests(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FindingTextTests(unittest.TestCase):
+    def test_tables_and_footnotes_never_become_finding_text(self) -> None:
+        answer = ("**A vs B** — each player's full career\n\n**A** leads in OPS (.773 vs .693).\n\n| | A | B |\n|---|---|---|\n"
+                  "| G | 420 | 448 |\n\n_Rates are recomputed from the summed totals._")
+        text = sp.summarize_answer(answer)
+        self.assertEqual(text, "A vs B — each player's full career. A leads in OPS (.773 vs .693).")
+
+    def test_categories_are_read_from_codes_and_words(self) -> None:
+        self.assertEqual(sp._categories_from("Prioritize HR, RBI and R in my Power strategy"), ["HR", "RBI", "R"])
+        self.assertEqual(sp._categories_from("Prioritize SB, R and AVG"), ["SB", "R", "AVG"])
+        self.assertEqual(sp._categories_from("focus on steals and runs"), ["SB", "R"])
