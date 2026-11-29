@@ -1794,6 +1794,17 @@ def force_autosave(
             "shared_draft_join",
             "shared_draft_room_create",
         )
+        # A Live Draft commit (Start Draft, a pick, a manual save) is a real change the user just made. The
+        # post-restore cooldown only stops an unchanged, just-restored workspace from being written back, and
+        # it can outlive its run (it is cleared at the end of a full script run, which Live Draft reruns rarely
+        # reach), so it silently dropped every Live Draft save: after a reload or restart the draft reopened
+        # from before Start (owner QA 2026-11-29). Only that cooldown is bypassed; the startup read-only gate
+        # and "workspace sync skipped" blocks still stop the save.
+        if (not bypass_block and str(reason or "").startswith("live_draft_")
+                and st.session_state.get("_suite_autosave_block_reason") == "post-restore cooldown"
+                and not st.session_state.get("_suite_workspace_sync_skipped_no_apply")):
+            bypass_block = True
+            st.session_state["_suite_autosave_cooldown_bypassed"] = reason
         if st.session_state.get(block_key) and not bypass_block:
             st.session_state["_suite_autosave_blocked_after_restore"] = True
             st.session_state["_suite_autosave_block_reason"] = st.session_state.get(
