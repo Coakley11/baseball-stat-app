@@ -877,13 +877,21 @@ class WorkspacePersistenceSlimmingTests(unittest.TestCase):
         self.assertNotIn("live_draft_state", block)
         self.assertEqual(block["live_draft_timer"], "60 sec")
 
-    def test_solo_save_keeps_its_pool_and_drops_only_the_unread_page_copy(self) -> None:
+    def test_solo_save_keeps_its_pool_once_in_the_canonical_blob(self) -> None:
+        # Changed 2026-11-29 (signed-in QA): the Solo pool used to be saved in all three copies (~10 MB per save)
+        # and Supabase saves timed out. It is now saved once, in the canonical blob; the page restore takes it from
+        # there (tests/test_live_draft_save_pool_once.py covers the restore).
+        from live_draft_state import is_persisted_room_blob
+
         blob = _persisted_room_blob()
         session, state = self._session_and_state(blob)
         out = self._enrich(session, state, shared=False)
         block = out["page_filter_state"]["Live Draft Room"]
-        for copy_ in (out["live_draft_state"], out["live_draft_room"], block["live_draft_room"]):
-            self.assertEqual(len(copy_["pool_records"]), 6)
+        self.assertEqual(len(out["live_draft_state"]["pool_records"]), 6)
+        for copy_ in (out["live_draft_room"], block["live_draft_room"]):
+            self.assertEqual(copy_["pool_records"], [])
+            self.assertTrue(is_persisted_room_blob(copy_))
+            self.assertEqual(copy_["draft_board"], blob["draft_board"])
         self.assertNotIn("live_draft_state", block)
 
     def test_old_shape_save_with_four_full_copies_still_restores(self) -> None:

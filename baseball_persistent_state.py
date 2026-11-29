@@ -488,7 +488,20 @@ def build_baseball_disk_state(st: Any) -> dict[str, Any]:
     store = ss.get("page_filter_state")
     if isinstance(store, dict) and store:
         if copy_page_store_for_save is not None:
-            state["page_filter_state"] = copy_page_store_for_save(store, drop_room_pool=_drop_room_pool)
+            # The Live Draft page copy of the room never needs its own pool when the canonical live draft
+            # (saved alongside) is the same draft and carries it — one pool per save, not three (QA 2026-11-29).
+            _page_drop = _drop_room_pool
+            try:
+                _canon = ss.get(LIVE_DRAFT_STATE_KEY)
+                _page_room = (store.get("Live Draft Room") or {}).get("live_draft_room")
+                if (
+                    isinstance(_canon, dict) and _canon.get("pool_records") and isinstance(_page_room, dict)
+                    and str(_page_room.get("draft_room_id") or "") == str(_canon.get("draft_room_id") or "")
+                ):
+                    _page_drop = True
+            except Exception:
+                pass
+            state["page_filter_state"] = copy_page_store_for_save(store, drop_room_pool=_page_drop)
         else:
             state["page_filter_state"] = copy.deepcopy(store)
     for key in _INSIGHT_KEYS + _HOF_HANDOFF_KEYS + _WORKSPACE_KEYS:
