@@ -221,8 +221,16 @@ def render_home(st: Any, session: Any, *, navigate: Callable[..., Any], render_t
     _render_league_block(st, session, go)
 
     ui.section_label(st, "Ask a question", feature="ami")
+    try:
+        from suite_ami_brand import ami_logo_img_html
+
+        ami_logo = ami_logo_img_html(size=28)
+    except Exception:
+        ami_logo = ""
+    ami_title = (f'<div class="u1-card-title" style="display:flex;align-items:center;gap:0.45rem">{ami_logo}Ask AMI</div>'
+                 if ami_logo else '<div class="u1-card-title">💬 Ask AMI</div>')
     st.markdown(
-        '<div class="u1-card u1-ami-slot"><div class="u1-card-title">💬 Ask AMI</div>'
+        f'<div class="u1-card u1-ami-slot">{ami_title}'
         '<div class="u1-card-body">Ask a baseball question in plain English: use <strong>Ask AMI</strong> in the '
         "sidebar (on a phone, the <strong>Ask AMI</strong> bar at the top of each page), or tap a question below. "
         "For a deeper write-up, press <strong>Get full analysis</strong> under an answer.</div></div>",
