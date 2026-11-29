@@ -628,6 +628,15 @@ def _try_hydrate_shared_room(session: dict[str, Any], room_code: str) -> dict[st
     if not code:
         return None
     try:
+        from live_draft_stale_shared_code import live_solo_draft
+
+        if live_solo_draft(session) is not None:
+            # A Solo draft is the live draft. Building a sidebar card must never clear it or replace it with a
+            # leftover Shared room (owner QA 2026-11-29: this removed a just-started Solo draft -> Setup).
+            return None
+    except ImportError:
+        pass
+    try:
         from live_draft_termination import is_live_draft_permanently_retired
 
         if is_live_draft_permanently_retired(session, room_code=code):

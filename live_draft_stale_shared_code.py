@@ -63,19 +63,44 @@ def _ended_codes(session: dict[str, Any]) -> set[str]:
     return codes
 
 
+# resolve_shared_room_code() re-writes the active code from these, so all three must go together.
+SHARED_CODE_KEY = "shared_room_code"
+SHARED_META_KEY = "draft_room_shared_meta"
+
+
+def _session_codes(session: dict[str, Any]) -> dict[str, str]:
+    meta = session.get(SHARED_META_KEY)
+    return {
+        ACTIVE_CODE_KEY: str(session.get(ACTIVE_CODE_KEY) or "").strip().upper(),
+        SHARED_CODE_KEY: str(session.get(SHARED_CODE_KEY) or "").strip().upper(),
+        SHARED_META_KEY: str((meta or {}).get("room_code") or "").strip().upper() if isinstance(meta, dict) else "",
+    }
+
+
+def _clear_code_keys(session: dict[str, Any], codes: set[str]) -> list[str]:
+    cleared = []
+    for key, value in _session_codes(session).items():
+        if value and value in codes:
+            session.pop(key, None)
+            cleared.append(key)
+    return cleared
+
+
 def drop_ended_shared_room_code(session: dict[str, Any], *, reason: str) -> str:
-    """Remove a session shared-room code whose room has ended. Returns the dropped code ('' if none)."""
+    """Remove session shared-room codes whose room has ended. Returns a dropped code ('' if none)."""
     try:
-        code = str(session.get(ACTIVE_CODE_KEY) or "").strip().upper()
+        present = {v for v in _session_codes(session).values() if v}
     except Exception:
         return ""
-    if not code or code not in _ended_codes(session):
-        return ""
+    ended = present & _ended_codes(session) if present else set()
     live = session.get("live_draft_room")
-    if isinstance(live, dict) and _share_code(live) == code:
-        return ""  # the live room IS that ended room: the existing end/tombstone handling owns it
-    session.pop(ACTIVE_CODE_KEY, None)
-    session[DROPPED_TRACE_KEY] = {"code": code, "reason": reason}
+    if isinstance(live, dict):
+        ended.discard(_share_code(live))  # the live room IS that ended room: the end/tombstone handling owns it
+    if not ended:
+        return ""
+    cleared = _clear_code_keys(session, ended)
+    code = sorted(ended)[0]
+    session[DROPPED_TRACE_KEY] = {"code": code, "reason": reason, "keys": cleared}
     return code
 
 
@@ -83,12 +108,21 @@ def clear_shared_code_for_solo(session: dict[str, Any], room: dict[str, Any] | N
     """The user created / started a Solo draft: no Shared room is active any more."""
     if not room_is_solo(room):
         return ""
-    code = str(session.get(ACTIVE_CODE_KEY) or "").strip().upper()
-    if not code:
+    present = {v for v in _session_codes(session).values() if v}
+    if not present:
         return ""
-    session.pop(ACTIVE_CODE_KEY, None)
-    session[DROPPED_TRACE_KEY] = {"code": code, "reason": reason}
+    cleared = _clear_code_keys(session, present)
+    code = sorted(present)[0]
+    session[DROPPED_TRACE_KEY] = {"code": code, "reason": reason, "keys": cleared}
     return code
+
+
+def live_solo_draft(session: dict[str, Any]) -> dict[str, Any] | None:
+    """The live room when it is a Solo draft (set up, running, paused or complete)."""
+    live = session.get("live_draft_room")
+    if room_is_solo(live) and str(live.get("status") or "") in ("not_started", "in_progress", "paused", "complete"):
+        return live
+    return None
 
 
 def live_room_is_other_than(session: dict[str, Any], code: str) -> bool:

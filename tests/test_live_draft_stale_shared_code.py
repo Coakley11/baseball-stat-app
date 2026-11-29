@@ -131,5 +131,56 @@ class PrepareKeepsTheSoloDraftTests(unittest.TestCase):
         self.assertEqual(session["live_draft_room"].get("draft_room_id"), "4F3609D0")
 
 
+class EveryRemovalPathKeepsTheSoloDraftTests(unittest.TestCase):
+    """Second browser trace (fix branch): the sidebar 'Return to Live Draft Lobby' card and the per-run page
+    lifecycle still removed the Solo draft, because resolve_shared_room_code re-wrote the active code from
+    shared_room_code / draft_room_shared_meta."""
+
+    def _session(self) -> dict:
+        room = solo_room()
+        return {"active_shared_draft_room_code": ENDED, "shared_room_code": ENDED,
+                "draft_room_shared_meta": {"room_code": ENDED}, "live_draft_room": room,
+                "live_draft_state": dict(room), **tombstones()}
+
+    def test_the_drop_clears_every_key_the_resolver_rebuilds_the_code_from(self) -> None:
+        session = self._session()
+        self.assertEqual(drop_ended_shared_room_code(session, reason="t"), ENDED)
+        for key in ("active_shared_draft_room_code", "shared_room_code", "draft_room_shared_meta"):
+            self.assertNotIn(key, session)
+        from draft_room_context import resolve_shared_room_code
+
+        self.assertEqual(resolve_shared_room_code(session), "")
+
+    def test_the_central_tombstone_check_ignores_a_leftover_code_for_a_solo_draft(self) -> None:
+        from live_draft_completion import is_live_draft_ended_tombstoned
+        from live_draft_termination import is_live_draft_permanently_retired
+
+        session = self._session()
+        self.assertFalse(is_live_draft_ended_tombstoned(session, room_code=ENDED, draft_room_id="4F3609D0"))
+        self.assertFalse(is_live_draft_permanently_retired(session, room_code=ENDED, room=solo_room()))
+        # still retired: the ended Shared room itself, and a tombstoned Solo draft id
+        self.assertTrue(is_live_draft_permanently_retired(session, room_code=ENDED))
+        self.assertTrue(is_live_draft_permanently_retired(session, room_code=ENDED, room=shared_room(ENDED)))
+        session[TERMINATION_TOMBSTONES_KEY]["draft_ids"] = ["4F3609D0"]
+        self.assertTrue(is_live_draft_ended_tombstoned(session, room_code="", draft_room_id="4F3609D0"))
+
+    def test_the_sidebar_return_card_never_clears_or_replaces_a_solo_draft(self) -> None:
+        from live_draft_navigation import _try_hydrate_shared_room
+
+        session = self._session()
+        room = session["live_draft_room"]
+        self.assertIsNone(_try_hydrate_shared_room(session, ENDED))
+        self.assertIs(session.get("live_draft_room"), room)
+
+    def test_the_page_lifecycle_keeps_a_solo_draft(self) -> None:
+        from live_draft_completion import resolve_live_draft_lifecycle
+
+        session = self._session()
+        room = session["live_draft_room"]
+        resolve_live_draft_lifecycle(session)
+        self.assertIs(session.get("live_draft_room"), room)
+        self.assertIn("live_draft_state", session)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -252,6 +252,24 @@ def is_live_draft_permanently_retired(
         room_id = room_id or r
         room_code = room_code or c
 
+    # A Solo draft is identified by its draft id. Callers pass the session's Shared code next to the live room's
+    # id; when that room is a Solo draft, a leftover (ended) Shared code is not its identity and must not retire it
+    # (owner QA 2026-11-29: page lifecycle / restore checks removed a just-started Solo draft).
+    try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        probe = room if isinstance(room, dict) else None
+        if probe is None and str(draft_id or "").strip():
+            live = session.get("live_draft_room")
+            if isinstance(live, dict) and str(live.get("draft_room_id") or live.get("draft_id") or "").strip() == str(
+                draft_id
+            ).strip():
+                probe = live
+        if probe is not None and room_is_solo(probe):
+            room_code = ""
+    except ImportError:
+        pass
+
     blob = load_durable_tombstones(session)
     code = str(room_code or "").strip().upper()
     did = str(draft_id or "").strip()
