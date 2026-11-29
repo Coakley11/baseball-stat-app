@@ -556,12 +556,64 @@ def note_conflicts(session: Any, app_id: str, paths: list[tuple[str, ...]], loca
     session[CONFLICTS_KEY_PREFIX + app_id] = list(rows.values())
 
 
+_LIVE_DRAFT_TOP_KEYS = ("live_draft_state", "live_draft_room")
+
+
+def _is_live_draft_path(path: tuple[str, ...]) -> bool:
+    if not path:
+        return False
+    if path[0] in _LIVE_DRAFT_TOP_KEYS:
+        return True
+    return path[0] == "page_filter_state" and len(path) > 2 and path[1] == "Live Draft Room" and path[2] == "live_draft_room"
+
+
+def prefer_newer_live_draft(merged: dict[str, Any], conflicts: list[tuple[str, ...]], local: dict[str, Any],
+                            remote: dict[str, Any]) -> list[tuple[str, ...]]:
+    """The Live Draft board only grows. When one side's draft extends the other's (same draft, its picks a prefix),
+    the longer one is the newer: keep it in ``merged`` and drop the Live Draft conflicts. A conflict otherwise kept
+    the account's (older) copy and pinned every later save to it (QA 2026-11-29: 15 picks written over 16, 17…).
+    Returns the remaining conflicts."""
+    try:
+        from workspace_cloud_guard import stored_live_draft_is_newer
+    except ImportError:
+        return conflicts
+    local_lds = (local or {}).get("live_draft_state")
+    remote_lds = (remote or {}).get("live_draft_state")
+    if stored_live_draft_is_newer(remote_lds, local_lds):
+        newer = local
+    elif stored_live_draft_is_newer(local_lds, remote_lds):
+        newer = remote
+    else:
+        return conflicts
+    for key in _LIVE_DRAFT_TOP_KEYS:
+        if key in (newer or {}):
+            merged[key] = copy.deepcopy(newer[key])
+    page = ((newer or {}).get("page_filter_state") or {}).get("Live Draft Room")
+    if isinstance(page, dict) and "live_draft_room" in page and isinstance(merged.get("page_filter_state"), dict):
+        merged["page_filter_state"].setdefault("Live Draft Room", {})
+        if isinstance(merged["page_filter_state"]["Live Draft Room"], dict):
+            merged["page_filter_state"]["Live Draft Room"]["live_draft_room"] = copy.deepcopy(page["live_draft_room"])
+    return [p for p in conflicts if not _is_live_draft_path(tuple(p))]
+
+
 def pin_conflicts_to_remote(session: Any, app_id: str, outgoing: dict[str, Any], remote: dict[str, Any]) -> None:
-    """While a conflict is open, a save writes the account's side of it, never this session's."""
+    """While a conflict is open, a save writes the account's side of it, never this session's.
+
+    Except a Live Draft path whose account side is an older snapshot of the same draft (its picks are a prefix of
+    this session's): pinning it wrote 47 picks over a 51-pick session on every save (QA 2026-11-29).
+    """
+    try:
+        from workspace_cloud_guard import stored_live_draft_is_newer
+    except ImportError:
+        stored_live_draft_is_newer = None  # type: ignore[assignment]
     for row in open_conflicts(session, app_id):
         path = tuple(row.get("path") or ())
-        if path:
-            set_path(outgoing, path, get_path(remote, path))
+        if not path:
+            continue
+        if stored_live_draft_is_newer is not None and path[0] in ("live_draft_state", "live_draft_room", "page_filter_state"):
+            if stored_live_draft_is_newer(remote.get("live_draft_state"), outgoing.get("live_draft_state")):
+                continue  # the account's copy is older: keep this session's newer draft
+        set_path(outgoing, path, get_path(remote, path))
 
 
 def keep_local_for_conflicts(session: Any, app_id: str, merged: dict[str, Any], local: dict[str, Any]) -> None:

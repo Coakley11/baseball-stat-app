@@ -98,6 +98,8 @@ class CloudWritePlan:
     # For a refused write: "stale" (another tab or device saved after this session's copy) or
     # "unhydrated" (this session never loaded the account's saved copy). reason keeps its code.
     detail: str = ""
+    # The stored Live Draft had more picks of the same draft: it was kept instead of this older copy.
+    kept_newer_live_draft: bool = False
 
 
 def session_state_writable(session: Any) -> bool:
@@ -275,6 +277,59 @@ def intentional_queue_clear(outgoing: dict[str, Any], cloud: dict[str, Any]) -> 
     return True
 
 
+_LIVE_DRAFT_KEY = "live_draft_state"
+
+
+def _live_board(blob: Any) -> list[Any]:
+    board = blob.get("draft_board") if isinstance(blob, dict) else None
+    return board if isinstance(board, list) else []
+
+
+def _pick_identity(row: Any) -> tuple[str, str]:
+    if not isinstance(row, dict):
+        return ("", "")
+    return (str(row.get("playerID") or row.get("player_id") or "").strip(),
+            str(row.get("fullName") or row.get("Player") or "").strip().lower())
+
+
+def stored_live_draft_is_newer(outgoing_blob: Any, stored_blob: Any) -> bool:
+    """Same draft, and this copy's (non-empty) pick list is a strict prefix of the stored one.
+
+    The Live Draft board only grows (there is no undo; a reset empties it, a new draft has another id), so a
+    shorter prefix is an older snapshot of the same draft.
+    """
+    if not isinstance(outgoing_blob, dict) or not isinstance(stored_blob, dict):
+        return False
+    did = str(outgoing_blob.get("draft_room_id") or "").strip()
+    if not did or did != str(stored_blob.get("draft_room_id") or "").strip():
+        return False
+    mine, theirs = _live_board(outgoing_blob), _live_board(stored_blob)
+    if not mine or len(mine) >= len(theirs):
+        return False
+    return all(_pick_identity(a) == _pick_identity(b) for a, b in zip(mine, theirs))
+
+
+def keep_newer_stored_live_draft(outgoing: dict[str, Any], cloud: dict[str, Any]) -> bool:
+    """An older snapshot of the same Live Draft must never overwrite newer stored progress (QA 2026-11-29:
+    the account received a 47-pick draft while the session was at 51). Keeps the stored draft in the write."""
+    stored = cloud.get(_LIVE_DRAFT_KEY) if isinstance(cloud, dict) else None
+    if not stored_live_draft_is_newer(outgoing.get(_LIVE_DRAFT_KEY), stored):
+        return False
+    outgoing[_LIVE_DRAFT_KEY] = copy.deepcopy(stored)
+    try:
+        from live_draft_state import LIVE_DRAFT_PAGE_BLOCK, LIVE_DRAFT_ROOM_KEY, copy_room_without_pool
+
+        mirror = copy_room_without_pool(stored)
+        if LIVE_DRAFT_ROOM_KEY in outgoing or LIVE_DRAFT_ROOM_KEY in cloud:
+            outgoing[LIVE_DRAFT_ROOM_KEY] = mirror
+        pf = outgoing.get("page_filter_state")
+        if isinstance(pf, dict) and isinstance(pf.get(LIVE_DRAFT_PAGE_BLOCK), dict):
+            pf[LIVE_DRAFT_PAGE_BLOCK][LIVE_DRAFT_ROOM_KEY] = copy.deepcopy(mirror)
+    except Exception:
+        pass
+    return True
+
+
 def _preserve_workspace(outgoing: dict[str, Any], cloud: dict[str, Any], reason: str) -> None:
     if _reason_base(reason) in WORKFLOW_CLEAR_REASONS:
         return
@@ -424,6 +479,7 @@ def prepare_cloud_full_session_write(
             _copy_board(cloud, outgoing)
     if read_status == CLOUD_READ_OK:
         _preserve_workspace(outgoing, cloud, reason)
+    kept_newer_live_draft = bool(read_status == CLOUD_READ_OK and keep_newer_stored_live_draft(outgoing, cloud))
 
     if explicit_reset:
         retained = prior_snapshot
@@ -452,4 +508,5 @@ def prepare_cloud_full_session_write(
         snapshot=snapshot,
         expected_updated_at=revision or None,
         include_snapshot=include_snapshot,
+        kept_newer_live_draft=kept_newer_live_draft,
     )

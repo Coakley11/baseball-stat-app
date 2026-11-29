@@ -388,6 +388,10 @@ def _request(
         # Ensure a prior cached hit cannot linger across lobby polls.
         _invalidate_read_cache_for_table(table)
 
+    if method_u != "GET":
+        # Also before the write: a rerun can stop the run after the write lands and before the clean-up below;
+        # the next read then served the pre-write copy and the following save rebased onto it (QA 2026-11-29).
+        _invalidate_read_cache_for_table(table)
     url = f"{config.url}/rest/v1/{path}"
     response = requests.request(
         method,
