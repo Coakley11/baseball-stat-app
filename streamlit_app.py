@@ -17406,12 +17406,7 @@ elif active_page == "Comparison Tool":
     u1.page_head(st, "⚖️ Compare Players", "Two or three hitters side by side over the same seasons: who leads where.",
                  feature="Comparison Tool")
     render_page_guide(active_page)
-    try:
-        from fantasy_context_ui import render_research_sync_badge
-
-        render_research_sync_badge(st, st.session_state)
-    except ImportError:
-        pass
+    st.caption("Compare any players, including drafted, rostered and opponents' players.")
     apply_pending_page_transfer(active_page)
     _compare_notice = st.session_state.pop("compare_unavailable_notice", None)
     if _compare_notice:
@@ -17419,29 +17414,8 @@ elif active_page == "Comparison Tool":
     clean_label_map_compare = get_clean_player_label_map_yearly(yearly_df)
     pid_to_clean_label_compare = {pid: lbl for lbl, pid in clean_label_map_compare.items()}
     compare_player_options = list(clean_label_map_compare.keys())
-    try:
-        from fantasy_context_source import fantasy_drafted_pool_filter_applies
-        from fantasy_waiver_wire import filter_unrostered_players
-
-        if fantasy_drafted_pool_filter_applies(st.session_state, "Comparison Tool"):
-            _cmp_pool = pd.DataFrame(
-                {
-                    "fullName": [str(lbl).split(" (")[0].strip() for lbl in compare_player_options],
-                    "label": compare_player_options,
-                }
-            )
-            _cmp_kept = filter_unrostered_players(
-                st.session_state,
-                _cmp_pool,
-                name_col="fullName",
-                page_name="Comparison Tool",
-            )
-            if isinstance(_cmp_kept, pd.DataFrame) and not _cmp_kept.empty:
-                compare_player_options = [
-                    str(v) for v in _cmp_kept["label"].astype(str).tolist() if str(v).strip()
-                ]
-    except ImportError:
-        pass
+    # Compare Players always offers every player (drafted, rostered, opponents', historical): Available
+    # Players Only does not apply here (owner, 2026-11-28).
 
     from comparison_state import (
         ensure_compare_multiselect,
