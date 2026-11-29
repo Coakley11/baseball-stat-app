@@ -30327,6 +30327,23 @@ elif active_page == "Live Draft Room":
     except ImportError:
         pass
 
+    # The final pick can be committed late in this run (expired-clock Auto Pick) after the top of the page was
+    # painted with that pick still on the clock; nothing else reruns a Solo page whose timer owns the clock, so
+    # it stayed on "Pick N of N" instead of Draft Complete (signed-in QA 2026-11-29). Once per draft, rerun.
+    try:
+        _end_room = st.session_state.get("live_draft_room")
+        _end_id = str((_end_room or {}).get("draft_room_id") or "") if isinstance(_end_room, dict) else ""
+        if (
+            _end_id
+            and str((_end_room or {}).get("status") or "").strip().lower() in ("complete", "completed")
+            and not bool(globals().get("_draft_is_complete", True))
+            and st.session_state.get("_solo_completion_full_rerun_for") != _end_id
+        ):
+            st.session_state["_solo_completion_full_rerun_for"] = _end_id
+            st.rerun()
+    except Exception:
+        pass
+
     if st.session_state.pop("_live_draft_defer_full_rerun", None):
         # Solo server-driven timer owns the On-the-Clock fragment. A full ScriptRun
         # remounts it and was observed to drop intermediate pick DOM (browser 1→3).
