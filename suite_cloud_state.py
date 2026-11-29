@@ -642,6 +642,8 @@ def save_cloud_full_session(
             _record_cloud_write_error("cloud_app_key_not_writable")
             return False
         fresh = load_cloud_full_session_status(app_id, force=True)
+        if fresh.status == CLOUD_READ_OK:
+            adopt_interrupted_own_write(ss, fresh.updated_at)
         if fresh.status in (CLOUD_READ_ERROR, CLOUD_READ_NOT_READY):
             if ss is not None:
                 ss[CLOUD_WRITE_BLOCKED_KEY] = {
@@ -713,6 +715,7 @@ def save_cloud_full_session(
                 metrics=metrics,
                 skip_metrics_merge_read=skip_metrics_merge_read,
                 expected_updated_at="" if plan.expected_updated_at is None else str(plan.expected_updated_at),
+                session=ss if writable else None,
             )
             if wrote is not False:
                 break
@@ -726,6 +729,8 @@ def save_cloud_full_session(
                 return False
         invalidate_cloud_full_session_cache(app_id)
         observed = load_cloud_full_session_status(app_id, force=True)
+        if ss is not None:
+            ss.pop(PENDING_OWN_WRITE_KEY, None)
         if writable and observed.status in (CLOUD_READ_OK, CLOUD_READ_NOT_FOUND):
             note_cloud_revision_seen(
                 ss,
@@ -813,6 +818,60 @@ def _metrics_snapshot(storage: Any, app_id: str) -> dict[str, Any] | None:
     return snapshot if isinstance(snapshot, dict) else None
 
 
+PENDING_OWN_WRITE_KEY = "_suite_cloud_pending_own_write"
+
+
+def _same_instant(a: str | None, b: str | None) -> bool:
+    """Two revision strings for the same instant (PostgREST trims trailing zeros of the microseconds)."""
+    if not a or not b:
+        return False
+    if str(a).strip() == str(b).strip():
+        return True
+    return abs(parse_persist_timestamp(a) - parse_persist_timestamp(b)) < 5e-7
+
+
+def adopt_interrupted_own_write(ss: Any, fresh_updated_at: str | None) -> bool:
+    """A save stopped by a Streamlit rerun after its write landed never recorded the new revision, so every
+    later save in that session was refused as "stale" and nothing reached the cloud again (QA 2026-11-29).
+
+    The revision each conditional write will store is recorded in the session before the write is sent. When
+    the stored revision is exactly that token, for this account record, and this session's seen revision is the
+    one that write expected, it is this session's own write: adopt it as seen. Any other newer revision (another
+    tab or device) is still refused as before. The pending record is always cleared.
+    """
+    try:
+        from workspace_cloud_guard import cloud_record_identity, note_cloud_revision_seen, seen_cloud_revision
+
+        if ss is None or not hasattr(ss, "get"):
+            return False
+        pending = ss.get(PENDING_OWN_WRITE_KEY)
+        if not isinstance(pending, dict):
+            return False
+        ss.pop(PENDING_OWN_WRITE_KEY, None)
+        if str(pending.get("record") or "") != cloud_record_identity(ss):
+            return False
+        if not _same_instant(fresh_updated_at, pending.get("token")):
+            return False
+        if not _same_instant(seen_cloud_revision(ss), pending.get("expected")):
+            return False
+        note_cloud_revision_seen(ss, fresh_updated_at)
+        ss["_suite_cloud_adopted_own_write"] = {"revision": str(fresh_updated_at or "")}
+        return True
+    except Exception:
+        return False
+
+
+def _note_pending_own_write(ss: Any, token: str | None, expected: str | None) -> None:
+    try:
+        from workspace_cloud_guard import cloud_record_identity
+
+        if ss is not None and hasattr(ss, "__setitem__") and token and expected:
+            ss[PENDING_OWN_WRITE_KEY] = {"token": str(token), "expected": str(expected),
+                                         "record": cloud_record_identity(ss)}
+    except Exception:
+        pass
+
+
 def _save_guarded_state(
     storage: Any,
     app_key: str,
@@ -822,6 +881,7 @@ def _save_guarded_state(
     metrics: dict[str, Any],
     skip_metrics_merge_read: bool,
     expected_updated_at: str | None,
+    session: Any = None,
 ) -> bool:
     import inspect
 
@@ -832,8 +892,15 @@ def _save_guarded_state(
         "skip_metrics_merge_read": skip_metrics_merge_read,
     }
     try:
-        if "expected_updated_at" in inspect.signature(storage.save_current_state).parameters:
+        params = inspect.signature(storage.save_current_state).parameters
+        if "expected_updated_at" in params:
             kwargs["expected_updated_at"] = expected_updated_at
+            token_fn = getattr(storage, "next_state_revision", None)
+            if expected_updated_at and "revision_token" in params and callable(token_fn):
+                token = token_fn(expected_updated_at)
+                kwargs["revision_token"] = token
+                # Recorded before the write is sent: a rerun can stop this run right after the write lands.
+                _note_pending_own_write(session, token, expected_updated_at)
     except (TypeError, ValueError):
         pass
     wrote = storage.save_current_state(app_key, **kwargs)

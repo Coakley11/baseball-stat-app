@@ -317,6 +317,11 @@ def _next_state_revision(previous: str | None = None) -> str:
         return token
 
 
+def next_state_revision(previous: str | None = None) -> str:
+    """Public: the revision a conditional write will store (computed before the write is sent)."""
+    return _next_state_revision(previous)
+
+
 def _headers(cfg: SuiteCloudConfig, *, prefer: str = "return=minimal") -> dict[str, str]:
     return {
         "apikey": cfg.key,
@@ -707,6 +712,7 @@ def _save_state_if_revision(
     metrics: dict[str, Any] | None,
     expected_updated_at: str,
     skip_metrics_merge_read: bool,
+    revision_token: str | None = None,
 ) -> bool:
     """Commit only if the stored revision still matches. The filter is the write, not a prior read."""
     allow_network = not (
@@ -719,7 +725,7 @@ def _save_state_if_revision(
         "page": page or "",
         "summary": summary or "",
         "metrics": merged_metrics,
-        "updated_at": _next_state_revision(expected_updated_at),
+        "updated_at": revision_token or _next_state_revision(expected_updated_at),
     }
     uid = _cloud_user_id()
     expected = str(expected_updated_at or "")
@@ -773,6 +779,7 @@ def save_current_state(
     metrics: dict[str, Any] | None = None,
     skip_metrics_merge_read: bool = False,
     expected_updated_at: str | None = None,
+    revision_token: str | None = None,
 ) -> bool:
     target = _logical_active_app(app)
     if target is None:
@@ -786,6 +793,7 @@ def save_current_state(
             metrics=metrics,
             expected_updated_at=str(expected_updated_at or ""),
             skip_metrics_merge_read=skip_metrics_merge_read,
+            revision_token=revision_token,
         )
     # Routine full_session autosaves: merge from process cache, not a GET every write.
     allow_network = not (
