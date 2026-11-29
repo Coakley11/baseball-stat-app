@@ -87,4 +87,4 @@ Draft Assistant contexts, Simulated Next Pick, AMI panel (proposal boxes, coachi
 - Pre-existing (not caused): 3 `test_workflow_persist_guard` merge tests fail on clean Dev 68d5391 / 45d2d2d.
 - Still unverified: signed-in + Supabase path (QA project down), Shared draft invite/sync (needs two signed-in
   accounts), completing and saving a full draft, existing saved drafts from the Saved Draft Library.
-- Evidence: `C:	mpb-qa-evidenceaseball-20261129\` (restart-test-5/6, local-mode-final: JSON + screenshots).
+- Evidence: `C:	mpb-qa-evidenceaseball-20261129` (restart-test-5/6, local-mode-final: JSON + screenshots).
