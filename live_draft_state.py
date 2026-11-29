@@ -1492,6 +1492,14 @@ def _room_blocked_from_auto_restore(
     except ImportError:
         pass
     try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(room):
+            # A Solo room has no share code: the session's (possibly ended) Shared code is not its identity.
+            code = ""
+    except ImportError:
+        pass
+    try:
         from live_draft_termination import is_live_draft_permanently_retired
 
         if is_live_draft_permanently_retired(
@@ -1582,6 +1590,12 @@ def clear_uninhabitable_in_progress_stub(
 
 
 def _prepare_live_draft_state_body(session: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        from live_draft_stale_shared_code import drop_ended_shared_room_code
+
+        drop_ended_shared_room_code(session, reason="prepare_live_draft_state")
+    except Exception:
+        pass
     try:
         import streamlit as st_mod  # noqa: WPS433
 

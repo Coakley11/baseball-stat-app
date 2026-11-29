@@ -24875,6 +24875,14 @@ elif active_page == "Live Draft Room":
                                 pass
 
                         stamp_room_setup_mode(new_room, st.session_state)
+                        # A new Solo draft leaves any Shared room (a leftover ended code made the
+                        # new draft look ended after the next sync — owner QA 2026-11-29).
+                        try:
+                            from live_draft_stale_shared_code import clear_shared_code_for_solo
+
+                            clear_shared_code_for_solo(st.session_state, new_room, reason="solo_create")
+                        except Exception:
+                            pass
                         try:
                             from live_draft_solo_create import note_timed_step
 

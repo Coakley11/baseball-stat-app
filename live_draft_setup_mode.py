@@ -869,6 +869,14 @@ def start_prepared_solo_room(session: dict[str, Any], st_obj: Any) -> dict[str, 
     room["timer_handled_index"] = -1
     room.pop("last_processed_expiration_token", None)
     session["live_draft_room"] = room
+    # Starting a Solo draft leaves any Shared room: a leftover (often ended) Shared code would otherwise be saved
+    # with this draft and, on the next sync or sign-in, make it look like that ended room (owner QA 2026-11-29).
+    try:
+        from live_draft_stale_shared_code import clear_shared_code_for_solo
+
+        clear_shared_code_for_solo(session, room, reason="solo_start")
+    except Exception:
+        pass
     # The started room is also the canonical live draft, marked as a local edit: a later workspace or
     # cloud sync must not swap the stored pre-Start ("not_started") copy back in, which showed the
     # owner the setup page after pressing Start Draft (2026-11-28). In-session only (fast); the durable

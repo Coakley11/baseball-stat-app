@@ -147,6 +147,14 @@ def _ids_from_room(session: dict[str, Any], room: dict[str, Any] | None) -> tupl
         or ""
     ).strip()
     room_id = str(live.get("room_id") or draft_id or "").strip()
+    try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(live):
+            # A Solo room is identified by its draft id only — never by a leftover Shared room code.
+            return draft_id, room_id, ""
+    except ImportError:
+        pass
     code = str(session.get("active_shared_draft_room_code") or "").strip().upper()
     if not code:
         try:

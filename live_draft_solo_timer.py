@@ -74,6 +74,15 @@ def is_solo_live_draft(session: dict[str, Any], room: dict[str, Any] | None = No
     live = room if isinstance(room, dict) else session.get("live_draft_room")
     if not isinstance(live, dict):
         return False
+    try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(live):
+            # Stamped Solo with no share code: a leftover Shared code in the session must not switch this
+            # draft to the Shared page layout mid-draft (owner QA 2026-11-29).
+            return True
+    except ImportError:
+        pass
     code = str(session.get("active_shared_draft_room_code") or "").strip()
     if code:
         return False

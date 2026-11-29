@@ -195,11 +195,21 @@ def clear_stale_shared_room_local_state(
     """Clear local active-room mirrors without destroying durable preferences."""
     cleared: list[str] = []
     prior_code = _room_code(session)
+    # The live draft may be a Solo draft (or another Shared room) that has nothing to do with this stale code:
+    # repair the Shared mirrors only and keep it (owner QA 2026-11-29: an ended room's leftover code cleared a
+    # brand-new Solo draft right after Start Draft).
+    keep_live = False
+    try:
+        from live_draft_stale_shared_code import live_room_is_other_than
+
+        keep_live = bool(live_room_is_other_than(session, prior_code))
+    except Exception:
+        keep_live = False
+    live_keys = () if keep_live else ("live_draft_room", "live_draft_state")
     for key in (
         "active_shared_draft_room_code",
         "draft_room_shared_meta",
-        "live_draft_room",
-        "live_draft_state",
+        *live_keys,
         "draft_room_participant_team",
         "draft_room_participant_id",
         "room_your_team",
@@ -234,33 +244,34 @@ def clear_stale_shared_room_local_state(
                 cleared.append(f"participant_state:{key}")
         if not part_state:
             session.pop("draft_room_participant_state", None)
-    try:
-        from live_draft_state import clear_live_draft_state
+    if not keep_live:
+        try:
+            from live_draft_state import clear_live_draft_state
 
-        clear_live_draft_state(session, reason=f"stale_membership_repair:{reason}")
-        cleared.append("clear_live_draft_state")
-    except Exception:
-        pass
-    # Belt-and-suspenders: page_filter Live Draft block can rehydrate orphans on
-    # the next ScriptRun if only top-level live_draft_room was popped.
-    try:
-        from live_draft_state import LIVE_DRAFT_PAGE_BLOCK, LIVE_DRAFT_ROOM_KEY
+            clear_live_draft_state(session, reason=f"stale_membership_repair:{reason}")
+            cleared.append("clear_live_draft_state")
+        except Exception:
+            pass
+        # Belt-and-suspenders: page_filter Live Draft block can rehydrate orphans on
+        # the next ScriptRun if only top-level live_draft_room was popped.
+        try:
+            from live_draft_state import LIVE_DRAFT_PAGE_BLOCK, LIVE_DRAFT_ROOM_KEY
 
-        pf = session.get("page_filter_state")
-        if isinstance(pf, dict):
-            block = pf.get(LIVE_DRAFT_PAGE_BLOCK)
-            if isinstance(block, dict) and LIVE_DRAFT_ROOM_KEY in block:
-                block.pop(LIVE_DRAFT_ROOM_KEY, None)
-                cleared.append("page_filter_live_draft_room")
-    except Exception:
-        pass
-    try:
-        from live_draft_termination import bump_live_draft_page_epoch
+            pf = session.get("page_filter_state")
+            if isinstance(pf, dict):
+                block = pf.get(LIVE_DRAFT_PAGE_BLOCK)
+                if isinstance(block, dict) and LIVE_DRAFT_ROOM_KEY in block:
+                    block.pop(LIVE_DRAFT_ROOM_KEY, None)
+                    cleared.append("page_filter_live_draft_room")
+        except Exception:
+            pass
+        try:
+            from live_draft_termination import bump_live_draft_page_epoch
 
-        bump_live_draft_page_epoch(session)
-    except ImportError:
-        pass
-    diag = {"reason": reason, "cleared": cleared, "prior_room_code": prior_code}
+            bump_live_draft_page_epoch(session)
+        except ImportError:
+            pass
+    diag = {"reason": reason, "cleared": cleared, "prior_room_code": prior_code, "kept_unrelated_live_draft": keep_live}
     session[STALE_REPAIR_DIAG_KEY] = diag
     session[MEMBERSHIP_GATE_DIAG_KEY] = {"ok": False, "reason": reason}
     return diag
