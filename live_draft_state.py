@@ -803,12 +803,19 @@ def live_draft_get_available(room: dict[str, Any] | None) -> pd.DataFrame:
         if isinstance(row, dict) and str(row.get("fullName") or row.get("Player") or "").strip()
     }
     out = pool.copy()
-    if drafted_ids and "playerID" in out.columns:
-        out = out[~out["playerID"].astype(str).str.strip().isin(drafted_ids)].copy()
-    name_col = "fullName" if "fullName" in out.columns else ("Player" if "Player" in out.columns else None)
-    if name_col and drafted_names:
-        # Always apply name fallback so ID mismatches cannot leave drafted stars available.
-        out = out[~out[name_col].astype(str).str.strip().str.lower().isin(drafted_names)].copy()
+    try:
+        from live_draft_player_identity import drafted_pool_mask
+
+        # By stable ID when the board row's ID is in this pool; by exact / normalized name only when it is not
+        # (fast-pool synthetic IDs, "Bobby Witt Jr." vs "Bobby Witt"). Two players sharing a name (the two Max
+        # Muncys) stay apart because the drafted one is matched by its ID (QA 2026-11-29).
+        out = out[~drafted_pool_mask(out, list(room.get("draft_board") or []), drafted_ids)].copy()
+    except ImportError:
+        if drafted_ids and "playerID" in out.columns:
+            out = out[~out["playerID"].astype(str).str.strip().isin(drafted_ids)].copy()
+        name_col = "fullName" if "fullName" in out.columns else ("Player" if "Player" in out.columns else None)
+        if name_col and drafted_names:
+            out = out[~out[name_col].astype(str).str.strip().str.lower().isin(drafted_names)].copy()
     if isinstance(out, pd.DataFrame) and out.columns.duplicated().any():
         dupes = [str(c) for c in out.columns[out.columns.duplicated()].tolist()]
         room["_live_draft_pool_column_diag"] = {

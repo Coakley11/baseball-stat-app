@@ -177,10 +177,21 @@ def _drafted_keys(room: dict[str, Any]) -> set[str]:
             continue
         pid = str(row.get("playerID") or row.get("player_id") or "").strip().lower()
         name = str(row.get("fullName") or row.get("Player") or "").strip().lower()
+        try:
+            from live_draft_player_identity import is_synthetic_player_id, normalized_player_key
+        except ImportError:
+            is_synthetic_player_id = lambda p: not str(p or "").strip()  # noqa: E731
+            normalized_player_key = lambda n: ""  # noqa: E731
         if pid:
             keys.add(f"id:{pid}")
-        if name:
+        if name and (not pid or is_synthetic_player_id(pid)):
+            # Only a row without a stable ID is matched by name (fast-pool picks: "Bobby Witt Jr." vs the
+            # projection pool's "Bobby Witt"). A real ID never blocks a different player of the same name
+            # (the two Max Muncys) — QA 2026-11-29.
             keys.add(f"name:{name}")
+            nk = normalized_player_key(name)
+            if nk:
+                keys.add(f"nk:{nk}")
     return keys
 
 
@@ -327,6 +338,15 @@ def _candidate_still_valid(
         return False
     if name and f"name:{name}" in drafted:
         return False
+    if name:
+        try:
+            from live_draft_player_identity import normalized_player_key
+
+            nk = normalized_player_key(name)
+            if nk and f"nk:{nk}" in drafted:
+                return False
+        except ImportError:
+            pass
     if not pid and not name:
         return False
     if gaps and (
