@@ -1164,6 +1164,7 @@ def sync_workspace_protocol(
             merged, conflicts = wm.three_way_merge(
                 wm.merge_base(st.session_state, app_id, local_now), local_now, picked.state
             )
+            conflicts = wm.prefer_newer_live_draft(merged, conflicts, local_now, picked.state)
             if wm.board_conflicted(conflicts):
                 # Leave this session as it is: its board saves stay refused as stale, and
                 # draft_board_reconcile asks which board to keep.
@@ -1806,6 +1807,13 @@ def force_autosave(
             bypass_block = True
             st.session_state["_suite_autosave_cooldown_bypassed"] = reason
         if st.session_state.get(block_key) and not bypass_block:
+            if str(reason or "").startswith("live_draft_"):
+                try:
+                    from live_draft_save_status import record_cloud_failed
+
+                    record_cloud_failed(st.session_state, f"blocked:{st.session_state.get('_suite_autosave_block_reason')}")
+                except Exception:
+                    pass
             st.session_state["_suite_autosave_blocked_after_restore"] = True
             st.session_state["_suite_autosave_block_reason"] = st.session_state.get(
                 "_suite_autosave_block_reason", "post-restore cooldown"
@@ -1829,6 +1837,12 @@ def force_autosave(
         cloud_block = _cloud_autosave_blocked_reason(st, app_id, state, save_reason=reason)
         saved_cloud = False
         if cloud_block:
+            try:
+                from live_draft_save_status import record_cloud_failed
+
+                record_cloud_failed(st.session_state, str(cloud_block))
+            except Exception:
+                pass
             st.session_state["_suite_autosave_cloud_blocked_reason"] = cloud_block
         else:
             st.session_state.pop("_suite_autosave_cloud_blocked_reason", None)

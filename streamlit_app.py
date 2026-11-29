@@ -27227,6 +27227,14 @@ elif active_page == "Live Draft Room":
                         f"**{cfg.get('league_name', 'League')}** · "
                         f"Pick {pick_num} of {total_picks}"
                     )
+            # Cloud-save status (saved / saving / not saved + Retry). Always one keyed container so the elements
+            # below, including the clock fragment, keep a stable position on every run.
+            try:
+                from live_draft_save_status import render_save_status
+
+                render_save_status(st, st.session_state, room)
+            except Exception:
+                pass
             if _draft_in_progress and not _draft_is_complete:
                 # Same strip in Solo and Shared: on the clock, up next, your next pick, recent picks.
                 # Read-only on the room; the viewer's team is the one resolved above (Shared: the seat).
@@ -29884,19 +29892,37 @@ elif active_page == "Live Draft Room":
                     st.session_state.pop("_pending_manual_draft_pick", None)
                 _pending_manual_pick = False
             # Force workspace disk save so browser reload keeps Draft Complete.
-            if st.session_state.pop("_live_draft_complete_persist_pending", None) or not st.session_state.get(
-                "_live_draft_complete_disk_committed"
+            # The completed draft must reach the account, not just be attempted once: the flag was set even when
+            # that save failed (and was not per draft), so an immediate refresh reopened the draft at its last
+            # pick (signed-in QA 2026-11-29). Mark this draft committed only once its save is confirmed; until
+            # then retry on later runs (at most every 5 s).
+            _complete_did = str(room.get("draft_room_id") or "")
+            _complete_pending = bool(st.session_state.pop("_live_draft_complete_persist_pending", None))
+            _complete_done = st.session_state.get("_live_draft_complete_disk_committed") == _complete_did
+            _complete_last = float(st.session_state.get("_live_draft_complete_commit_last_try") or 0)
+            if _complete_pending or (
+                not _complete_done and (__import__("time").time() - _complete_last) >= 5.0
             ):
                 try:
                     from live_draft_state import commit_live_draft_room
 
-                    commit_live_draft_room(
+                    st.session_state["_live_draft_complete_commit_last_try"] = __import__("time").time()
+                    _complete_trace = commit_live_draft_room(
                         st,
                         st.session_state,
                         room,
                         reason="draft_complete",
                     )
-                    st.session_state["_live_draft_complete_disk_committed"] = True
+                    try:
+                        from suite_storage_config import cloud_storage_enabled as _cse
+
+                        _complete_cloud_on = bool(_cse())
+                    except Exception:
+                        _complete_cloud_on = False
+                    if bool((_complete_trace or {}).get("cloud")) or (
+                        not _complete_cloud_on and bool((_complete_trace or {}).get("saved"))
+                    ):
+                        st.session_state["_live_draft_complete_disk_committed"] = _complete_did
                 except Exception:
                     pass
             try:
