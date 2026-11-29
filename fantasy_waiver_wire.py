@@ -87,6 +87,8 @@ def waiver_categories_for_context(context: dict[str, Any] | None) -> tuple[str, 
 
 LOWER_IS_BETTER_CATEGORIES = frozenset({"ERA", "WHIP"})
 RATE_CATEGORIES = frozenset({"AVG", "OBP", "SLG", "OPS", "BA"})
+# Legacy (pre-list) keys: still persisted so an old workspace migrates once into
+# waiver_plan.WAIVER_PLAN_STORE_KEY (planned adds/drops/pairs per league + team).
 WAIVER_PENDING_PAIRS_KEY = "_waiver_pending_move_pairs"
 WAIVER_PLANNER_ADD_KEY = "waiver_planner_add_pick"
 WAIVER_PLANNER_DROP_KEY = "waiver_planner_drop_pick"
@@ -2251,9 +2253,13 @@ def apply_waiver_move_pairs(
     except ImportError:
         pass
 
-    session.pop(WAIVER_PENDING_PAIRS_KEY, None)
-    session.pop(WAIVER_PLANNER_ADD_KEY, None)
-    session.pop(WAIVER_PLANNER_DROP_KEY, None)
+    # Only the executed players leave the plan, and only this league/team's plan.
+    try:
+        from waiver_plan import remove_executed_moves, resolve_plan_scope
+
+        remove_executed_moves(session, resolve_plan_scope(session, context, my_team), result["moves"])
+    except ImportError:
+        pass
     _clear_waiver_transaction_caches(session)
 
     try:
@@ -2287,34 +2293,45 @@ def apply_waiver_move_pairs(
     return result
 
 
-def get_pending_move_pairs(session: dict[str, Any]) -> list[dict[str, Any]]:
-    raw = session.get(WAIVER_PENDING_PAIRS_KEY)
-    if not isinstance(raw, list):
-        return []
-    return [dict(x) for x in raw if isinstance(x, dict)]
+def _pending_scope(session: dict[str, Any], team: str = "") -> str:
+    from waiver_plan import migrate_legacy_plan, resolve_plan_scope
+
+    scope = resolve_plan_scope(session, None, team)
+    migrate_legacy_plan(session, scope)
+    return scope
 
 
-def add_pending_move_pair(
+def get_pending_move_pairs(session: dict[str, Any], *, team: str = "") -> list[dict[str, Any]]:
+    """Pending add/drop pairs for the active league and ``team`` (default: your team)."""
+    from waiver_plan import pending_pairs
+
+    return pending_pairs(session, _pending_scope(session, team))
+
+
+def add_pending_move_pair_with_reason(
     session: dict[str, Any],
     *,
     add_player: str,
     drop_player: str,
     category_impact: list[str] | None = None,
-) -> bool:
+    team: str = "",
+) -> tuple[bool, str]:
+    """Save a pending pair for this league/team; rejects duplicates. Returns (ok, reason)."""
+    from waiver_plan import add_pending_pair
+
     add_name = str(add_player or "").strip()
     drop_name = str(drop_player or "").strip()
     if not add_name or not drop_name:
-        return False
-    pairs = get_pending_move_pairs(session)
-    pairs.append(
-        {
-            "add_player": add_name,
-            "drop_player": drop_name,
-            "category_impact": list(category_impact or []),
-            "recorded_at": _utc_now_iso(),
-        }
+        return False, "Select both an add target and a drop player before saving a pending move."
+    ok, reason = add_pending_pair(
+        session,
+        _pending_scope(session, team),
+        add_player=add_name,
+        drop_player=drop_name,
+        category_impact=category_impact,
     )
-    session[WAIVER_PENDING_PAIRS_KEY] = pairs[-20:]
+    if not ok:
+        return False, reason
     add_pending_move(session, TRADE_MODE_ADD, add_name)
     add_pending_move(session, TRADE_MODE_DROP, drop_name)
     try:
@@ -2331,17 +2348,46 @@ def add_pending_move_pair(
         force_save_baseball_state(st, reason="waiver_pending_pair")
     except Exception:
         pass
-    return True
+    return True, ""
 
 
-def remove_pending_move_pair(session: dict[str, Any], index: int) -> bool:
-    pairs = get_pending_move_pairs(session)
+def add_pending_move_pair(
+    session: dict[str, Any],
+    *,
+    add_player: str,
+    drop_player: str,
+    category_impact: list[str] | None = None,
+    team: str = "",
+) -> bool:
+    ok, _ = add_pending_move_pair_with_reason(
+        session,
+        add_player=add_player,
+        drop_player=drop_player,
+        category_impact=category_impact,
+        team=team,
+    )
+    return ok
+
+
+def remove_pending_move_pair(session: dict[str, Any], index: int, *, team: str = "") -> bool:
+    from waiver_plan import pending_pairs, remove_pending_pair
+
+    scope = _pending_scope(session, team)
+    pairs = pending_pairs(session, scope)
     if index < 0 or index >= len(pairs):
         return False
-    pair = pairs.pop(index)
-    session[WAIVER_PENDING_PAIRS_KEY] = pairs
+    pair = pairs[index]
+    if not remove_pending_pair(session, scope, index):
+        return False
     remove_pending_move(session, TRADE_MODE_ADD, str(pair.get("add_player") or ""))
     remove_pending_move(session, TRADE_MODE_DROP, str(pair.get("drop_player") or ""))
+    try:
+        import streamlit as st
+        from baseball_persistent_state import force_save_baseball_state
+
+        force_save_baseball_state(st, reason="waiver_pending_pair_removed")
+    except Exception:
+        pass
     return True
 
 
