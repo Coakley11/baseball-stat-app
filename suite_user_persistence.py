@@ -1208,6 +1208,14 @@ def sync_workspace_protocol(
             keep_page = (current, ss.get("main_sidebar_page"), "_navigate_to_page" in ss)
     try:
         apply_state(st, to_apply)
+        if picked.source == "cloud":
+            # What the account holds right now: a restored, unchanged draft shows "Saved", not "Saving…".
+            try:
+                from live_draft_save_status import record_cloud_saved
+
+                record_cloud_saved(st.session_state, picked.state)
+            except Exception:
+                pass
         st.session_state[page_restored_key] = True
         if keep_page is not None:
             ss = st.session_state

@@ -645,6 +645,22 @@ def _solo_on_clock_fragment_tick() -> None:
                 life["exception"] = txn["expire_error"]
 
         tick_room = _resolve_live_room(session, room)
+        # The final pick can land in this fragment run (clock expiry / Auto Pick). Only a full run paints Draft
+        # Complete, and the end-of-page rerun is deferred while the timer owns the clock, so the page kept showing
+        # the last pick on the clock (signed-in QA 2026-11-29). Once per draft, rerun the whole app.
+        try:
+            _done_status = str((tick_room or {}).get("status") or "").strip().lower()
+            _done_id = str((tick_room or {}).get("draft_room_id") or "")
+            if _done_status in ("complete", "completed") and _done_id and (
+                session.get("_solo_completion_full_rerun_for") != _done_id
+            ):
+                session["_solo_completion_full_rerun_for"] = _done_id
+                life["full_rerun_called"] = True
+                st.rerun(scope="app")
+        except Exception as _done_exc:
+            # st.rerun raises a control-flow exception that must propagate; anything else is ignored.
+            if type(_done_exc).__name__ in ("RerunException", "StopException"):
+                raise
         if txn.get("expire_advanced"):
             session["_solo_schedule_warm"] = True
             try:
