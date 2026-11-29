@@ -254,6 +254,14 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                "data. AMI never changes your drafts, teams or strategies unless you confirm a save.")
     ctx = build_ami_context(ss, active_page)
     st.caption(f"Looking at: {ctx.summary()}")
+    try:
+        from ami_assistant.strategy_coach import coach_summary
+
+        _coaching = coach_summary(ss)
+        if _coaching:
+            st.caption(_coaching)
+    except Exception:
+        pass
 
     with st.form(f"{prefix}{FORM_KEY}", clear_on_submit=True, border=False):
         question = st.text_input(

@@ -37,13 +37,13 @@ RESULT_KEY = "_ami_strategy_save_result"
 SOURCE = "ami_confirmed"
 TEXT_MAX = 280  # proposals stay short; the user can edit the text before saving
 
-NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE = (
-    "note", "finding", "observation", "categories", "approach", "positions", "round_target", "queue")
-KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE)
+NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE, CREATE = (
+    "note", "finding", "observation", "categories", "approach", "positions", "round_target", "queue", "create")
+KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE, CREATE)
 KIND_LABELS = {
     NOTE: "Player note", FINDING: "Research finding", OBSERVATION: "Strategic observation",
     CATEGORIES: "Category priorities", APPROACH: "Ranking approach", POSITIONS: "Positional preference",
-    ROUND_TARGET: "Draft-round target", QUEUE: "Ranking change",
+    ROUND_TARGET: "Draft-round target", QUEUE: "Ranking change", CREATE: "New strategy",
 }
 # Research-log kinds and the label each entry starts with (the editor lists entries by text).
 _RESEARCH_KIND = {FINDING: ("finding", ""), OBSERVATION: ("observation", "Observation: "),
@@ -369,6 +369,11 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
     """Turn a typed save or ranking request into a pending proposal. Returns AMI's answer, or None."""
     from ami_assistant.strategy_ranking import is_ranking_request
 
+    # "Add the top five (to my Power strategy)" while coaching: the coach knows who "the top five" are.
+    from ami_assistant.strategy_coach import is_coach_add_request
+
+    if is_coach_add_request(session, question):
+        return None
     if is_ranking_request(question) and not is_save_request(question):
         proposal, why = build_ranking_proposal(session, question, dataset)
         if proposal is None:
@@ -382,6 +387,10 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
     kind = _kind_for(question)
     answer, _q, players = _last_answer(session)
     hint = strategy_hint(question)
+    if not hint:
+        from ami_assistant.strategy_coach import coach_strategy_hint
+
+        hint = coach_strategy_hint(session)
     if kind == CATEGORIES:
         proposal, why = build_proposal(session, kind=kind, hint=hint, categories=_categories_from(question))
     elif kind == APPROACH:
@@ -414,12 +423,44 @@ def propose_from_last_answer(session: MutableMapping[str, Any], strategy_id: str
     session.pop(RESULT_KEY, None)
 
 
+def propose_create_strategy(session: MutableMapping[str, Any], name: str, *, approach: str = "balanced",
+                            categories: list[str] | None = None, note: str = "") -> str:
+    """A5: propose a new Draft Strategy (name, approach, category priorities). Read-only until Save."""
+    import draft_strategy_store as store
+
+    clean = " ".join(str(name or "").split())[: store.NAME_MAX]
+    strategies, refused = _strategies(session)
+    if strategies is None:
+        return refused
+    if not clean:
+        return "What should the strategy be called?"
+    if any(str(s.get("name") or "").lower() == clean.lower() for s in strategies):
+        return f"You already have a strategy called “{clean}” — I'll build into it. Say “add the top five” to fill it."
+    try:
+        from draft_strategy_pro_ui import CATEGORY_CHOICES
+    except Exception:
+        CATEGORY_CHOICES = ()
+    cats = [c for c in (categories or []) if c in CATEGORY_CHOICES]
+    p = Proposal(id=uuid.uuid4().hex[:12], kind=CREATE, strategy_id="", strategy_name=clean, base_revision=None,
+                 created_at=time.time(), categories=cats,
+                 approach=approach if approach in store.APPROACHES else "balanced",
+                 text=clean_text(note, 200))
+    session[PROPOSAL_KEY] = p.to_dict()
+    session.pop(RESULT_KEY, None)
+    return describe(p)
+
+
 def describe(p: Proposal) -> str:
     """AMI's answer for a pending proposal (the panel shows the Save / Dismiss box under it)."""
     label = KIND_LABELS.get(p.kind, "Change")
     if p.kind == CATEGORIES:
         return (f"I can set the **category priorities** of **{p.strategy_name}** to **{p.text}** "
                 f"(now: {p.before}). Press **Save to {p.strategy_name}** to keep it, or Dismiss.")
+    if p.kind == CREATE:
+        cats = ", ".join(p.categories) or "none yet"
+        return (f"I can create a new Draft Strategy **{p.strategy_name}** (approach: {p.approach}; category "
+                f"priorities: {cats}). Press **Save to {p.strategy_name}** to create it, or Dismiss. "
+                "Then say \u201cadd the top five\u201d to fill it.")
     if p.kind == QUEUE:
         notes = (" " + " ".join(p.problems)) if p.problems else ""
         return (f"Here's the ranking change I'd make to **{p.strategy_name}**:\n\n"
@@ -455,8 +496,8 @@ def retarget(session: MutableMapping[str, Any], proposal_id: str, strategy_id: s
     name = next((str(s.get("name") or "") for s in strategies or [] if str(s.get("id")) == strategy_id), "")
     if not name:
         return
-    if p.kind == QUEUE:
-        return  # a ranking change belongs to the strategy it was previewed on
+    if p.kind in (QUEUE, CREATE):
+        return  # tied to the strategy it was previewed on / creates
     q, why = build_proposal(session, kind=p.kind, hint=name, text=p.text, player=p.player,
                             categories=p.categories, approach=p.approach)
     if q is not None:
@@ -486,6 +527,18 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
         store._require_access(session)
     except store.StrategyError as exc:
         return done(False, f"{exc} Nothing was saved.")
+    if p.kind == CREATE:
+        try:
+            rec = work.create(session, p.strategy_name, approach=p.approach or "balanced")
+            sid = rec["strategy"]["id"]
+            prefs = {"category_priorities": list(p.categories) or None,
+                     "ranking_note": (p.text or None)}
+            work.edit(session, sid, v2.set_preferences, prefs, actor=SOURCE)
+            work.save(session, sid)
+        except store.StrategyError as exc:
+            return done(False, f"{exc} Nothing was saved.")
+        return done(True, f"Created the strategy {p.strategy_name}. It's open in Draft Strategy; "
+                          "say \u201cadd the top five\u201d to fill it.")
     strategies, refused = _strategies(session)
     live = {str(s["id"]): s for s in strategies or []}
     if strategies is None or p.strategy_id not in live:
