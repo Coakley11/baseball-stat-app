@@ -7863,11 +7863,6 @@ def add_player_to_queue(player_name):
 _NO_DRAFT_CONTEXT_MSG = "Start or load a draft first to simulate this pick."
 
 
-def has_draft_room_context() -> bool:
-    """True when Draft Room has a usable board for pick simulation."""
-    return bool(get_draft_room_team_options())
-
-
 def _drafted_player_names_canonical() -> list[str]:
     try:
         from draft_room_state import get_all_drafted_player_names
@@ -7906,171 +7901,155 @@ def simulate_drafting_player(player_name, team_name):
     return sim_table, f"Simulation: {player_name} would be drafted by {team_name} at pick {pick_num}."
 
 
-def _projection_name_series(df, name_col):
-    if df is None or df.empty:
-        return pd.Series(dtype="object")
-    if name_col in df.columns:
-        return df[name_col].astype(str).str.strip()
-    if "Player" in df.columns:
-        return df["Player"].astype(str).str.strip()
-    if "fullName" in df.columns:
-        return df["fullName"].astype(str).str.strip()
-    return pd.Series("", index=df.index, dtype="object")
+def _simulated_pick_roster_source(team_name=None) -> dict:
+    """Roster for Simulated Next Pick from the authoritative fantasy context — never a stale board.
+
+    Live draft in progress -> the live room; Draft Simulator override ON -> the mock board and the
+    selected mock team; otherwise the Active League and its selected team. Returns
+    ``{"kind", "label", "team", "players", "context"}``; ``kind`` is "generic" when no context applies.
+    """
+    from simulated_next_pick import roster_players_from_league_context
+
+    out = {"kind": "generic", "label": "", "team": "", "players": [], "context": None}
+    try:
+        from fantasy_context_source import SOURCE_GENERIC, resolve_fantasy_context_source
+        from fantasy_league_context import get_active_league_context
+
+        source = resolve_fantasy_context_source(st.session_state)
+    except Exception:
+        return out
+    out["kind"], out["label"] = source.kind, source.label
+    if source.kind == SOURCE_GENERIC:
+        return out
+    try:
+        context = get_active_league_context(st.session_state)
+    except Exception:
+        context = None
+    team = str((context or {}).get("my_team_name") or "").strip()
+    if not team:
+        try:
+            from active_team_context import resolve_active_team_context
+
+            team = str(resolve_active_team_context(st.session_state).active_team or "").strip()
+        except Exception:
+            team = ""
+    if not team:
+        team = str(team_name or "").strip()
+    team, players = roster_players_from_league_context(context, team)
+    out.update(team=team, players=players, context=context)
+    return out
 
 
-def _rows_for_player_names(player_names, lookup_df, name_col):
-    if lookup_df is None or lookup_df.empty:
-        return pd.DataFrame()
-    wanted = {str(p).strip() for p in player_names if str(p).strip()}
-    if not wanted:
-        return pd.DataFrame()
-    names = _projection_name_series(lookup_df, name_col)
-    return lookup_df[names.isin(wanted)].copy()
+def has_draft_room_context() -> bool:
+    """True when the authoritative fantasy context (live draft, simulator override, active league) has a team."""
+    try:
+        from fantasy_context_source import SOURCE_GENERIC, _context_team_name, resolve_fantasy_context_source
+
+        if resolve_fantasy_context_source(st.session_state).kind == SOURCE_GENERIC:
+            return False
+        return bool(str(_context_team_name(st.session_state) or "").strip())
+    except Exception:
+        return False
 
 
-def _team_players_from_draft_room(team_name):
-    table = _canonical_draft_board_df()
-    if table.empty or "Team" not in table.columns or "Player" not in table.columns:
-        return []
-    team_rows = table[
-        table["Team"].astype(str).str.strip().eq(str(team_name).strip())
-        & table["Player"].astype(str).str.strip().ne("")
-    ]
-    return team_rows["Player"].dropna().astype(str).str.strip().tolist()
+def _simulated_pick_projection_description(pool) -> tuple[str | None, str | None]:
+    """Source and horizon for the canonical unified pool; (None, None) lets the pool's metadata decide."""
+    if pool is None or getattr(pool, "empty", True) or "Projection Source" not in pool.columns:
+        return None, None
+    try:
+        kw = _draft_projection_session_kwargs()
+        max_y = int(st.session_state.get("_lahman_max_year", year_max))
+    except Exception:
+        return None, None
+    blend = " + ML blend" if kw.get("use_ml_blend") and float(kw.get("ml_blend_weight") or 0) > 0 else ""
+    source = (
+        f"App stabilized projections ({kw.get('projection_style', 'Balanced')} style, "
+        f"{int(kw.get('draft_window', 3))}-season window through {max_y}{blend})"
+    )
+    horizon = f"Full-season projection for the season after {max_y}"
+    return source, horizon
 
 
-def _sim_stat_col(rows, actual_col, proj_col):
-    if rows is None or rows.empty:
-        return None
-    if proj_col in rows.columns:
-        return proj_col
-    if actual_col in rows.columns:
-        return actual_col
-    return None
+def build_simulated_draft_impact(player_name, team_name, lookup_df, name_col="fullName", *, roster_source=None):
+    """Current roster + one proposed player, per league category (see ``simulated_next_pick``)."""
+    from simulated_next_pick import compute_simulated_next_pick, resolve_scoring_categories
+
+    src = roster_source if isinstance(roster_source, dict) else _simulated_pick_roster_source(team_name)
+    # The canonical unified pool covers every rostered player; a page's own lookup (often filtered to
+    # available players) would miss them, so it is only the fallback when the canonical pool is missing.
+    pool = default_draft_simulation_lookup()
+    pool_name_col = "fullName"
+    if pool is None or getattr(pool, "empty", True):
+        pool, pool_name_col = lookup_df, name_col
+    hitting, pitching, cat_source = resolve_scoring_categories(src.get("context"))
+    proj_source, proj_horizon = _simulated_pick_projection_description(pool)
+    return compute_simulated_next_pick(
+        team_name=src.get("team") or str(team_name or ""),
+        roster_players=src.get("players") or [],
+        candidate_name=str(player_name or "").strip(),
+        projection_pool=pool,
+        hitting_categories=hitting,
+        pitching_categories=pitching,
+        category_source=cat_source,
+        projection_source=proj_source,
+        projection_horizon=proj_horizon,
+        name_col=pool_name_col,
+        normalize_name=normalize_player_name_for_merge,
+    )
 
 
-def _sim_sum(rows, actual_col, proj_col):
-    col = _sim_stat_col(rows, actual_col, proj_col)
-    if col is None:
-        return 0.0
-    return float(pd.to_numeric(rows[col], errors="coerce").fillna(0).sum())
-
-
-def _sim_weighted_rate(rows, actual_col, proj_col):
-    col = _sim_stat_col(rows, actual_col, proj_col)
-    if rows is None or rows.empty or col is None:
-        return 0.0, True
-    vals = pd.to_numeric(rows[col], errors="coerce")
-    weights = pd.to_numeric(rows.get("AB", pd.Series(np.nan, index=rows.index)), errors="coerce")
-    mask = vals.notna() & weights.notna() & (weights > 0)
-    if mask.any():
-        return float(np.average(vals[mask], weights=weights[mask])), False
-    return float(vals.dropna().mean()) if vals.notna().any() else 0.0, True
-
-
-def _sim_player_value(candidate_rows, actual_col, proj_col, *, rate=False):
-    if candidate_rows is None or candidate_rows.empty:
-        return 0.0
-    row = candidate_rows.head(1)
-    if rate:
-        val, _estimated = _sim_weighted_rate(row, actual_col, proj_col)
-        return val
-    return _sim_sum(row, actual_col, proj_col)
-
-
-def build_simulated_draft_impact(player_name, team_name, lookup_df, name_col="fullName"):
-    """Before/after category impact for simulating one player onto the current draft team."""
-    current_players = _team_players_from_draft_room(team_name)
-    player_name = str(player_name).strip()
-    after_players = list(dict.fromkeys(current_players + ([player_name] if player_name else [])))
-    before_rows = _rows_for_player_names(current_players, lookup_df, name_col)
-    candidate_rows = _rows_for_player_names([player_name], lookup_df, name_col)
-    rate_estimated = False
-    impact_rows = []
-    for label, actual_col, proj_col, is_rate in [
-        ("HR", "HR", "proj_HR", False),
-        ("RBI", "RBI", "proj_RBI", False),
-        ("R", "R", "proj_R", False),
-        ("SB", "SB", "proj_SB", False),
-        ("AVG", "BA", "proj_BA", True),
-        ("OPS", "OPS", "proj_OPS", True),
-    ]:
-        if is_rate:
-            before, before_est = _sim_weighted_rate(before_rows, actual_col, proj_col)
-            player = _sim_player_value(candidate_rows, actual_col, proj_col, rate=True)
-            combined = pd.concat([before_rows, candidate_rows], ignore_index=True)
-            after, after_est = _sim_weighted_rate(combined, actual_col, proj_col)
-            rate_estimated = rate_estimated or before_est or after_est
-        else:
-            before = _sim_sum(before_rows, actual_col, proj_col)
-            player = _sim_player_value(candidate_rows, actual_col, proj_col)
-            after = before + player
-        impact_rows.append({
-            "Category": label,
-            "Current Projection": before,
-            "Added Player": player,
-            "New Projection": after,
-            "Change": after - before,
-        })
-    impact_df = pd.DataFrame(impact_rows)
-    after_detail_rows = _rows_for_player_names(after_players, lookup_df, name_col)
-    roster_rows = []
-    name_lookup = _projection_name_series(after_detail_rows, name_col) if not after_detail_rows.empty else pd.Series(dtype="object")
-    for pname in after_players:
-        m = after_detail_rows[name_lookup.eq(str(pname).strip())] if not after_detail_rows.empty else pd.DataFrame()
-        r = m.iloc[0] if not m.empty else {}
-        pos = r.get("Primary Position", r.get("primaryPos", "")) if hasattr(r, "get") else ""
-        display_name = pname + (" (Simulated Next Pick)" if str(pname).strip() == player_name else "")
-        roster_rows.append({
-            "Position": pos,
-            "Player": display_name,
-        })
-    roster_df = pd.DataFrame(roster_rows)
-    candidate_summary = candidate_rows.iloc[0].to_dict() if not candidate_rows.empty else {}
-    return impact_df, roster_df, candidate_summary, rate_estimated
-
-
-def draft_simulation_summary(player_name, impact_df):
-    if impact_df is None or impact_df.empty:
-        return f"Drafting {player_name} could not be summarized from the available projection columns."
-    df = impact_df.copy()
-    df["Change"] = pd.to_numeric(df["Change"], errors="coerce")
-    pos = df[
-        ((df["Category"].isin(["HR", "RBI", "R", "SB"])) & (df["Change"] > 0)) |
-        ((df["Category"].isin(["AVG", "OPS"])) & (df["Change"] > 0.0005))
-    ].copy()
-    if pos.empty:
-        return f"Adding {player_name} does not show a meaningful gain in the displayed hitting categories."
-    priority = {"HR": 0, "RBI": 1, "R": 2, "SB": 3, "AVG": 4, "OPS": 5}
-    pos["_priority"] = pos["Category"].map(priority).fillna(99)
-    cats = pos.sort_values(["_priority", "Change"], ascending=[True, False])["Category"].head(5).tolist()
-    pretty = {"R": "Runs", "AVG": "AVG", "OPS": "OPS"}
-    cat_text = ", ".join(pretty.get(c, c) for c in cats)
-    return f"Adding {player_name} improves your projected {cat_text}."
+def draft_simulation_summary(player_name, sim):
+    """One line naming the categories the pick improves (lower is better for ERA/WHIP)."""
+    cats = getattr(sim, "categories", None) or []
+    gains = []
+    for c in cats:
+        if c.change is None or c.status != "complete":
+            continue
+        threshold = 0.0005 if c.kind == "rate" else 0
+        better = (c.change < -threshold) if c.lower_is_better else (c.change > threshold)
+        if better:
+            gains.append(c.category)
+    if not cats:
+        return f"Drafting {player_name} could not be summarized from the available projection data."
+    if not gains:
+        return f"Adding {player_name} does not show a meaningful gain in the categories with complete data."
+    return f"Adding {player_name} improves your projected {', '.join(gains[:6])}."
 
 
 def build_draft_simulation_result(player_name, team_name, lookup_df, name_col="fullName"):
-    if not has_draft_room_context():
+    player_name = str(player_name or "").strip()
+    src = _simulated_pick_roster_source(team_name)
+    if not has_draft_room_context() or not src.get("team"):
         return {
             "message": _NO_DRAFT_CONTEXT_MSG,
             "no_context": True,
-            "player": str(player_name).strip(),
+            "player": player_name,
             "team": str(team_name or "").strip(),
         }
-    sim_table, msg = simulate_drafting_player(player_name, team_name)
-    st.session_state["simulated_draft_room_table"] = sim_table
-    impact_df, roster_df, candidate_summary, rate_estimated = build_simulated_draft_impact(
-        player_name, team_name, lookup_df, name_col
-    )
+    team = src["team"]
+    from simulated_next_pick import player_owner_in_context
+
+    owner = player_owner_in_context(src.get("context"), player_name, normalize_player_name_for_merge)
+    if src.get("kind") in ("live_draft", "simulator_board"):
+        sim_table, msg = simulate_drafting_player(player_name, team)
+        st.session_state["simulated_draft_room_table"] = sim_table
+    else:
+        msg = f"Simulation: {player_name} added to {team}'s current roster."
+    if owner and owner != team:
+        msg = f"{player_name} is already rostered by {owner}; this is a hypothetical comparison only."
+    sim = build_simulated_draft_impact(player_name, team, lookup_df, name_col, roster_source=src)
     return {
         "message": msg,
-        "player": str(player_name).strip(),
-        "team": str(team_name).strip(),
-        "impact": impact_df,
-        "roster": roster_df,
-        "candidate": candidate_summary,
-        "summary": draft_simulation_summary(player_name, impact_df),
-        "rate_estimated": rate_estimated,
+        "player": player_name,
+        "team": team,
+        "context_label": str(src.get("label") or ""),
+        "sim": sim,
+        "impact": sim.impact_frame(),
+        "roster": sim.roster_frame(),
+        "current_roster": sim.current_roster_frame(),
+        "candidate": sim.candidate_row,
+        "summary": draft_simulation_summary(player_name, sim),
+        "rate_estimated": False,
     }
 
 
@@ -8311,29 +8290,47 @@ def assemble_projection_breakdown_bundle(
     return bundle
 
 
-def _format_sim_value(category, value):
-    return fmt_rate_4(value) if str(category) in {"AVG", "OPS"} else fmt_count_1(value)
-
-
 def render_draft_simulation_result(result):
     if not isinstance(result, dict):
         return
     if result.get("no_context"):
         st.info(result.get("message", _NO_DRAFT_CONTEXT_MSG))
         return
+    from simulated_next_pick import STATUS_COMPLETE, format_category_value, format_change
+
     st.success(result.get("message", "Simulation complete."))
     if result.get("summary"):
         st.info(result["summary"])
+    sim = result.get("sim")
+    team = result.get("team") or "your team"
+    if sim is not None:
+        ctx_label = result.get("context_label") or ""
+        st.caption(
+            f"Roster: **{team}**" + (f" · {ctx_label}" if ctx_label else "")
+            + f" · Categories: {sim.category_source}"
+        )
+        st.caption(f"Statistical source: {sim.projection_source} · {sim.projection_horizon}")
+    current_df = result.get("current_roster")
+    if isinstance(current_df, pd.DataFrame):
+        st.caption(f"Current roster ({len(current_df)} players)")
+        if current_df.empty:
+            st.caption("No players on this roster yet.")
+        else:
+            st.dataframe(current_df, width="stretch", hide_index=True)
     impact_df = result.get("impact")
     if isinstance(impact_df, pd.DataFrame) and not impact_df.empty:
         display_impact = impact_df.copy()
-        display_impact = display_impact[display_impact["Category"].isin(["HR", "RBI", "R", "SB", "AVG", "OPS"])].copy()
-        for col in ["Current Projection", "Added Player", "New Projection", "Change"]:
-            display_impact[col] = display_impact.apply(lambda r: _format_sim_value(r["Category"], r[col]), axis=1)
-        st.caption("Simple projected category impact")
+        for col in ["Current team", "Proposed player", "Resulting team"]:
+            display_impact[col] = display_impact.apply(lambda r: format_category_value(r["Category"], r[col]), axis=1)
+        display_impact["Change"] = display_impact.apply(lambda r: format_change(r["Category"], r["Change"]), axis=1)
+        st.caption("Projected category impact (ERA and WHIP: lower is better)")
         st.dataframe(display_impact, width="stretch", hide_index=True)
-        if result.get("rate_estimated"):
-            st.caption("AVG/OPS are weighted by AB when available; otherwise they are estimated from available rates.")
+    if sim is not None:
+        for c in sim.categories:
+            if c.status != STATUS_COMPLETE and c.note:
+                st.caption(f"{c.category} — {c.status}: {c.note}")
+        if sim.warnings:
+            st.warning("\n\n".join(sim.warnings))
     roster_df = result.get("roster")
     if isinstance(roster_df, pd.DataFrame) and not roster_df.empty:
         st.caption("Simulated roster after pick")
