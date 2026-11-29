@@ -167,7 +167,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
     prefix = PHONE_PREFIX if surface == "phone" else ""
     ss = st.session_state
     if surface == "sidebar":
-        st.markdown(_AMI_HEAD_HTML, unsafe_allow_html=True)
+        st.markdown(_ami_head_html(), unsafe_allow_html=True)
     st.caption("Ask about players, stats, your league or how to use a page. Quick answers come from this app's own "
                "data; AMI is read-only and never changes your drafts or teams.")
     ctx = build_ami_context(ss, active_page)
@@ -264,6 +264,21 @@ _AMI_HEAD_HTML = (
     '<div class="ami-head"><span class="ami-head-icon" aria-hidden="true">💬</span>'
     '<span class="ami-head-title">Ask AMI</span></div>'
 )
+
+
+def _ami_head_html() -> str:
+    """The approved AMI emblem in place of the chat-bubble icon; the old head if the asset is missing."""
+    try:
+        from suite_ami_brand import ami_logo_img_html
+
+        img = ami_logo_img_html(size=32, css_class="ami-head-logo")
+    except Exception:
+        img = ""
+    if not img:
+        return _AMI_HEAD_HTML
+    return f'<div class="ami-head">{img}<span class="ami-head-title">Ask AMI</span></div>'
+
+
 _AMI_CSS = f"""
 .ami-head {{ display: flex; align-items: center; gap: 8px; margin: 0.2rem 0 0.35rem 0; }}
 .ami-head-icon {{ width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center;
