@@ -56,7 +56,7 @@ Legend: ✅ done · 🧪 unit-tested only (browser QA pending) · 🔬 browser-v
 ## AMI user-experience walkthroughs (no browser)
 
 Real AMI engine on the app's real historical data (1871–2025), strategies in an in-memory test store:
-`C:	mpb-qa-evidenceaseball-20261128mi_walkthrough_final.md` (power / speed / balanced, refresh + sign-in,
+`C:\tmp\bb-qa-evidence\baseball-20261128\ami_walkthrough_final.md` (power / speed / balanced, refresh + sign-in,
 subscription gate incl. a forged-proposal attempt) and `ami_draft_walkthrough_final.md` (AMI during a draft).
 Fixes found by them are in A3–A5 (`f20b30d`, `d489307`, `0fa3cae`).
 
@@ -87,4 +87,4 @@ Draft Assistant contexts, Simulated Next Pick, AMI panel (proposal boxes, coachi
 - Pre-existing (not caused): 3 `test_workflow_persist_guard` merge tests fail on clean Dev 68d5391 / 45d2d2d.
 - Still unverified: signed-in + Supabase path (QA project down), Shared draft invite/sync (needs two signed-in
   accounts), completing and saving a full draft, existing saved drafts from the Saved Draft Library.
-- Evidence: `C:	mpb-qa-evidenceaseball-20261129` (restart-test-5/6, local-mode-final: JSON + screenshots).
+- Evidence: `C:\tmp\bb-qa-evidence\baseball-20261129\` (restart-test-5/6, local-mode-final: JSON + screenshots).
