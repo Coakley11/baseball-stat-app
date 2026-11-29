@@ -869,6 +869,16 @@ def start_prepared_solo_room(session: dict[str, Any], st_obj: Any) -> dict[str, 
     room["timer_handled_index"] = -1
     room.pop("last_processed_expiration_token", None)
     session["live_draft_room"] = room
+    # The started room is also the canonical live draft, marked as a local edit: a later workspace or
+    # cloud sync must not swap the stored pre-Start ("not_started") copy back in, which showed the
+    # owner the setup page after pressing Start Draft (2026-11-28). In-session only (fast); the durable
+    # save follows on the next run (flush_solo_start_persist).
+    try:
+        from live_draft_state import write_canonical_live_draft_state
+
+        write_canonical_live_draft_state(session, room, reason="solo_start", local_edit=True)
+    except ImportError:
+        pass
     user_team = str(
         (room.get("config") or {}).get("your_team")
         or (room.get("config") or {}).get("user_team")
@@ -1063,3 +1073,53 @@ def finalize_shared_room_create(
     except (ImportError, Exception):
         pass
     return code, ""
+
+
+SOLO_START_PERSIST_KEY = "_solo_start_persist_pending"
+SOLO_START_PERSIST_WARNING_KEY = "_solo_start_persist_warning"
+_SOLO_START_PERSIST_ATTEMPTS_KEY = "_solo_start_persist_attempts"
+SOLO_START_PERSIST_MAX_ATTEMPTS = 3
+
+
+def flush_solo_start_persist(st_obj: Any, session: dict[str, Any], *, commit_fn: Any = None) -> dict[str, Any]:
+    """Durably save a just-started Solo room (the click itself stays session-only and fast).
+
+    ``start_prepared_solo_room`` sets ``_solo_start_persist_pending``; until 2026-11-28 nothing read it,
+    so the stored copy stayed "not_started" and any lost session (reload, reconnect, a restart of
+    the hosted app) came back on Setup. Same commit as Shared Start (``commit_live_draft_room``). A failed
+    save is retried on the next runs and reported to the user, never silently dropped.
+    """
+    out: dict[str, Any] = {"ran": False, "ok": False, "error": ""}
+    if not session.get(SOLO_START_PERSIST_KEY):
+        return out
+    room = session.get("live_draft_room")
+    if not isinstance(room, dict) or str(room.get("status") or "") != "in_progress":
+        session.pop(SOLO_START_PERSIST_KEY, None)
+        session.pop(_SOLO_START_PERSIST_ATTEMPTS_KEY, None)
+        return out
+    out["ran"] = True
+    if commit_fn is None:
+        from live_draft_state import commit_live_draft_room as commit_fn  # noqa: N806
+    try:
+        trace = commit_fn(st_obj, session, room, reason="solo_start") or {}
+    except Exception as exc:  # reported below, never raised into the page
+        trace = {"error": f"{type(exc).__name__}: {exc}"}
+    ok = bool(trace.get("last_live_draft_save_success")) or (
+        bool(trace.get("saved")) and not trace.get("error"))
+    out.update(ok=ok, error=str(trace.get("error") or "")[:160])
+    if ok:
+        session.pop(SOLO_START_PERSIST_KEY, None)
+        session.pop(_SOLO_START_PERSIST_ATTEMPTS_KEY, None)
+        session.pop(SOLO_START_PERSIST_WARNING_KEY, None)
+        return out
+    attempts = int(session.get(_SOLO_START_PERSIST_ATTEMPTS_KEY) or 0) + 1
+    session[_SOLO_START_PERSIST_ATTEMPTS_KEY] = attempts
+    if attempts >= SOLO_START_PERSIST_MAX_ATTEMPTS:
+        session.pop(SOLO_START_PERSIST_KEY, None)  # stop retrying every run; the next pick saves again
+    session[SOLO_START_PERSIST_WARNING_KEY] = (
+        "Your draft has started, but it couldn't be saved to your account yet"
+        + (f" ({out['error']})" if out["error"] else "")
+        + ". Keep this tab open — it saves again with your next pick. If you reload before then, "
+          "the draft may reopen from before Start."
+    )
+    return out
