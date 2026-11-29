@@ -1106,7 +1106,11 @@ def flush_solo_start_persist(st_obj: Any, session: dict[str, Any], *, commit_fn:
         trace = {"error": f"{type(exc).__name__}: {exc}"}
     ok = bool(trace.get("last_live_draft_save_success")) or (
         bool(trace.get("saved")) and not trace.get("error"))
-    out.update(ok=ok, error=str(trace.get("error") or "")[:160])
+    if not ok and bool(trace.get("saved")) and not _cloud_storage_configured():
+        # Single-user install without cloud storage: the disk save is the durable save. "cloud_write_failed"
+        # there is not a failure (browser QA 2026-11-29 showed a false warning in local mode).
+        ok = True
+    out.update(ok=ok, error="" if ok else str(trace.get("error") or "")[:160])
     if ok:
         session.pop(SOLO_START_PERSIST_KEY, None)
         session.pop(_SOLO_START_PERSIST_ATTEMPTS_KEY, None)
@@ -1123,3 +1127,13 @@ def flush_solo_start_persist(st_obj: Any, session: dict[str, Any], *, commit_fn:
           "the draft may reopen from before Start."
     )
     return out
+
+
+def _cloud_storage_configured() -> bool:
+    """Whether this install saves to cloud storage (False = local single-user mode; then disk is durable)."""
+    try:
+        from suite_storage_config import cloud_storage_enabled
+
+        return bool(cloud_storage_enabled())
+    except Exception:
+        return True  # unknown → keep the strict check

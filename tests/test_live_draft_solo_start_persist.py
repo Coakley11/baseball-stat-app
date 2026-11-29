@@ -113,3 +113,28 @@ class StartFailureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalModeSaveTests(SoloStartTests):
+    def test_a_disk_save_is_success_when_no_cloud_storage_is_configured(self) -> None:
+        sm.start_prepared_solo_room(self.session, None)
+
+        def disk_only(st, session, room, *, reason):
+            return {"saved": True, "disk": True, "cloud": False, "error": "cloud_write_failed",
+                    "last_live_draft_save_success": False}
+
+        with mock.patch.object(sm, "_cloud_storage_configured", return_value=False):
+            out = sm.flush_solo_start_persist(None, self.session, commit_fn=disk_only)
+        self.assertTrue(out["ok"])
+        self.assertNotIn(sm.SOLO_START_PERSIST_WARNING_KEY, self.session)
+
+    def test_with_cloud_storage_a_failed_cloud_write_still_warns(self) -> None:
+        sm.start_prepared_solo_room(self.session, None)
+
+        def disk_only(st, session, room, *, reason):
+            return {"saved": True, "cloud": False, "error": "cloud_write_failed"}
+
+        with mock.patch.object(sm, "_cloud_storage_configured", return_value=True):
+            out = sm.flush_solo_start_persist(None, self.session, commit_fn=disk_only)
+        self.assertFalse(out["ok"])
+        self.assertIn("cloud_write_failed", self.session[sm.SOLO_START_PERSIST_WARNING_KEY])
