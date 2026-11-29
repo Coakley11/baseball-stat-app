@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fantasy_waiver_wire import WAIVER_PLANNER_ADD_KEY, WAIVER_PLANNER_DROP_KEY, WAIVER_WIRE_PAGE, set_waiver_tx_flash
+from fantasy_waiver_wire import WAIVER_WIRE_PAGE, set_waiver_tx_flash
 from player_trade_constants import WAIVER_ACTION_PLAN_ADD, WAIVER_ACTION_PLAN_DROP
 from player_trade_handoff import (
     VALIDATION_OK,
@@ -13,6 +13,17 @@ from player_trade_handoff import (
     _resolve_active_league_ids,
     _validate_league_identity,
     resolve_active_league_player_trade_eligibility,
+)
+from waiver_plan import (
+    SIDE_ADD,
+    SIDE_DROP,
+    WAIVER_PLAN_SEED_WIDGETS_KEY,
+    add_planned,
+    league_plan_id,
+    migrate_legacy_plan,
+    plan_scope_key,
+    planned_adds,
+    planned_drops,
 )
 
 WAIVER_WIRE_HANDOFF_KEY = "_waiver_wire_handoff"
@@ -38,12 +49,6 @@ def build_waiver_wire_handoff_payload(
 ) -> dict[str, Any]:
     display = _display_base(player_name)
     action_norm = str(action or "").strip().lower()
-    flash_message = ""
-    if action_norm == WAIVER_ACTION_PLAN_ADD:
-        flash_message = f"{display} loaded as a planned add in {league_label}."
-    elif action_norm == WAIVER_ACTION_PLAN_DROP:
-        flash_message = f"{display} loaded as a planned drop from {my_team}."
-
     return {
         "action": action_norm,
         "source": "player_action",
@@ -51,8 +56,56 @@ def build_waiver_wire_handoff_payload(
         "league_context_id": str(league_context_id or "").strip(),
         "canonical_league_id": str(canonical_league_id or "").strip(),
         "my_team": str(my_team or "").strip(),
-        "flash_message": flash_message,
+        "league_label": str(league_label or "").strip(),
     }
+
+
+def _plan_scope_for_validated(session: dict[str, Any], validated: dict[str, Any]) -> str:
+    try:
+        from fantasy_league_context import get_active_league_context
+
+        active = get_active_league_context(session) or {}
+    except ImportError:
+        active = {}
+    league_id = league_plan_id(active, str(validated.get("canonical_league_id") or ""))
+    if not league_id:
+        league_id = str(validated.get("league_context_id") or validated.get("canonical_league_id") or "").strip()
+    return plan_scope_key(league_id, str(validated.get("my_team") or ""))
+
+
+def apply_validated_waiver_handoff(session: dict[str, Any], validated: dict[str, Any]) -> tuple[bool, str]:
+    """Put a validated Plan Add / Plan Drop into this league/team's plan.
+
+    Returns (in_plan, message). The message confirms only what really happened: added, or
+    already planned, or why it could not be planned.
+    """
+    action = str(validated.get("action") or "").strip().lower()
+    side = SIDE_ADD if action == WAIVER_ACTION_PLAN_ADD else SIDE_DROP
+    player = str(validated.get("player_name") or "").strip()
+    team = str(validated.get("my_team") or "").strip()
+    league_label = str(validated.get("league_label") or "").strip() or "your league"
+    scope = _plan_scope_for_validated(session, validated)
+    if not scope:
+        return False, "Set an active league and claim your team before planning waiver moves."
+    migrate_legacy_plan(session, scope)
+    added, reason = add_planned(session, scope, side, player, source="player_action")
+    if added:
+        session[WAIVER_PLAN_SEED_WIDGETS_KEY] = {"side": side, "player": player, "scope": scope}
+        try:
+            import streamlit as st
+            from baseball_persistent_state import force_save_baseball_state
+
+            force_save_baseball_state(st, reason="waiver_plan_handoff")
+        except Exception:
+            pass
+        if side == SIDE_ADD:
+            return True, f"{player} added to your planned adds for {team} in {league_label}."
+        return True, f"{player} added to your planned drops from {team} in {league_label}."
+    already = (planned_adds if side == SIDE_ADD else planned_drops)(session, scope)
+    if any(_display_base(x).casefold() == player.casefold() for x in already):
+        session[WAIVER_PLAN_SEED_WIDGETS_KEY] = {"side": side, "player": player, "scope": scope}
+        return True, reason
+    return False, reason or "Could not add this player to your waiver plan."
 
 
 def queue_player_action_waiver_handoff(
@@ -92,7 +145,7 @@ def queue_player_action_waiver_handoff(
         except ImportError:
             pass
 
-    _, canonical_league_id = _resolve_active_league_ids(session)
+    active_context_id, canonical_league_id = _resolve_active_league_ids(session)
     league_label = str(eligibility.get("league_label") or "active league")
     handoff = build_waiver_wire_handoff_payload(
         action=mode_norm,
@@ -102,12 +155,43 @@ def queue_player_action_waiver_handoff(
         my_team=str(eligibility.get("my_team") or ""),
         league_label=league_label,
     )
-    session[WAIVER_WIRE_HANDOFF_KEY] = handoff
+    validated, err, status = validate_waiver_wire_handoff(
+        handoff,
+        session,
+        active_context_id=active_context_id,
+        active_canonical_league_id=canonical_league_id,
+    )
+    if validated is None and status == VALIDATION_TRANSIENT:
+        # League still loading: the Waiver Wire page finishes this and reports the outcome there.
+        session[WAIVER_WIRE_HANDOFF_KEY] = handoff
+        session["_navigate_to_page"] = WAIVER_WIRE_PAGE
+        session["_skip_page_restore_for"] = WAIVER_WIRE_PAGE
+        return True, (
+            f"Opening Waiver Wire / Add-Drop Center. {display} is not planned yet: "
+            f"{league_label} is still loading, the result shows there."
+        )
+    if validated is None:
+        return False, err or "This player could not be added to your waiver plan."
+
+    in_plan, message = apply_validated_waiver_handoff(session, validated)
+    scope = _plan_scope_for_validated(session, validated)
+    _record_handoff_diag(
+        session,
+        handoff=validated,
+        active_context_id=active_context_id,
+        active_canonical_league_id=canonical_league_id,
+        validation_result=VALIDATION_OK if in_plan else VALIDATION_STALE,
+        rejection_reason="" if in_plan else message,
+        applied=in_plan,
+        planned_add=planned_adds(session, scope),
+        planned_drop=planned_drops(session, scope),
+    )
+    if not in_plan:
+        return False, message
+    session.pop(WAIVER_WIRE_HANDOFF_KEY, None)
     session["_navigate_to_page"] = WAIVER_WIRE_PAGE
     session["_skip_page_restore_for"] = WAIVER_WIRE_PAGE
-
-    action_label = "Plan Add" if mode_norm == WAIVER_ACTION_PLAN_ADD else "Plan Drop"
-    return True, f"{action_label} for {display} in {league_label}. Opening Waiver Wire / Add-Drop Center."
+    return True, f"{message} Opening Waiver Wire / Add-Drop Center."
 
 
 def _record_handoff_diag(
@@ -149,29 +233,6 @@ def _player_owner_team(active: dict[str, Any], player_name: str) -> str:
     if not isinstance(rec, dict):
         return ""
     return str(rec.get("owner_team") or "").strip()
-
-
-def _preserve_valid_planner_side(
-    session: dict[str, Any],
-    active: dict[str, Any],
-    *,
-    my_team: str,
-    incoming_action: str,
-) -> tuple[str, str]:
-    """Keep the opposite planner pick when it remains valid for this league/team."""
-    current_add = str(session.get(WAIVER_PLANNER_ADD_KEY) or "").strip()
-    current_drop = str(session.get(WAIVER_PLANNER_DROP_KEY) or "").strip()
-    if incoming_action == WAIVER_ACTION_PLAN_ADD:
-        drop_owner = _player_owner_team(active, current_drop) if current_drop else ""
-        if current_drop and drop_owner == my_team:
-            return current_add, current_drop
-        return current_add, ""
-    if incoming_action == WAIVER_ACTION_PLAN_DROP:
-        add_owner = _player_owner_team(active, current_add) if current_add else ""
-        if current_add and not add_owner:
-            return current_add, current_drop
-        return "", current_drop
-    return current_add, current_drop
 
 
 def validate_waiver_wire_handoff(
@@ -257,7 +318,11 @@ def consume_waiver_wire_handoff_into_planner(
     active_context_id: str = "",
     active_canonical_league_id: str = "",
 ) -> bool:
-    """Apply `_waiver_wire_handoff` to planner keys after scope/context are ready."""
+    """Finish a `_waiver_wire_handoff` queued while the league was loading (plan list).
+
+    Player Actions normally apply the plan immediately (queue_player_action_waiver_handoff);
+    this only completes a handoff that could not be validated yet, and reports the outcome.
+    """
     handoff = session.get(WAIVER_WIRE_HANDOFF_KEY)
     if not isinstance(handoff, dict):
         _record_handoff_diag(
@@ -295,43 +360,25 @@ def consume_waiver_wire_handoff_into_planner(
             session.pop(WAIVER_WIRE_HANDOFF_KEY, None)
         return False
 
-    try:
-        from fantasy_league_context import get_active_league_context
-
-        active = get_active_league_context(session) or {}
-    except ImportError:
-        active = {}
-
-    action = str(validated.get("action") or "").strip().lower()
-    my_team = str(validated.get("my_team") or "").strip()
-    player_name = str(validated.get("player_name") or "").strip()
-    preserved_add, preserved_drop = _preserve_valid_planner_side(
-        session,
-        active,
-        my_team=my_team,
-        incoming_action=action,
-    )
-
-    if action == WAIVER_ACTION_PLAN_ADD:
-        session[WAIVER_PLANNER_ADD_KEY] = player_name
-        if preserved_drop:
-            session[WAIVER_PLANNER_DROP_KEY] = preserved_drop
-        else:
-            session.pop(WAIVER_PLANNER_DROP_KEY, None)
-        planned_add = [player_name]
-        planned_drop = [preserved_drop] if preserved_drop else []
-    else:
-        session[WAIVER_PLANNER_DROP_KEY] = player_name
-        if preserved_add:
-            session[WAIVER_PLANNER_ADD_KEY] = preserved_add
-        else:
-            session.pop(WAIVER_PLANNER_ADD_KEY, None)
-        planned_add = [preserved_add] if preserved_add else []
-        planned_drop = [player_name]
-
-    flash_message = str(validated.get("flash_message") or "").strip()
-    if flash_message:
-        set_waiver_tx_flash(session, level="info", message=flash_message)
+    in_plan, message = apply_validated_waiver_handoff(session, validated)
+    scope = _plan_scope_for_validated(session, validated)
+    planned_add = planned_adds(session, scope)
+    planned_drop = planned_drops(session, scope)
+    if message:
+        set_waiver_tx_flash(session, level="info" if in_plan else "warning", message=message)
+    if not in_plan:
+        session.pop(WAIVER_WIRE_HANDOFF_KEY, None)
+        _record_handoff_diag(
+            session,
+            handoff=validated,
+            active_context_id=active_context_id,
+            active_canonical_league_id=active_canonical_league_id,
+            validation_result=VALIDATION_STALE,
+            rejection_reason=message,
+            planned_add=planned_add,
+            planned_drop=planned_drop,
+        )
+        return False
 
     session.pop(WAIVER_WIRE_HANDOFF_KEY, None)
     _record_handoff_diag(

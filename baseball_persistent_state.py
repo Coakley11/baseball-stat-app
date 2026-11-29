@@ -175,6 +175,7 @@ _WORKFLOW_KEYS = (
     "_waiver_tx_ui_flash",
     "waiver_manual_add_select",
     "waiver_manual_drop_select",
+    "waiver_planned_moves",
     "_draft_library_save_diag",
     "_draft_library_load_diag",
     "_draft_library_restore_diag",

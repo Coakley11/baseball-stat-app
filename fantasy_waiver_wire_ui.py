@@ -47,8 +47,31 @@ from fantasy_waiver_wire import (
     waiver_categories_for_context,
     waiver_display_stat_columns,
 )
+from waiver_plan import (
+    SIDE_ADD,
+    SIDE_DROP,
+    STATUS_OK,
+    WAIVER_PLAN_ACTIVE_SCOPE_KEY,
+    WAIVER_PLAN_SEED_WIDGETS_KEY,
+    add_planned,
+    cancel_move_review,
+    clear_plan_side,
+    create_move_review,
+    get_move_review,
+    get_plan,
+    migrate_legacy_plan,
+    owner_lookup_for_context,
+    pending_pairs,
+    resolve_plan_scope,
+    revalidate_plan,
+    selection_signature,
+    take_confirmed_review,
+    validate_pairs_for_execution,
+)
 
 WAIVER_POSITION_FILTER_KEY = "waiver_position_filter"
+WAIVER_MANUAL_ADD_KEY = "waiver_manual_add_select"
+WAIVER_MANUAL_DROP_KEY = "waiver_manual_drop_select"
 
 
 def _import_streamlit_main_attr(attr_name: str):
@@ -115,6 +138,8 @@ def _render_player_card(
     button_label: str,
     on_click,
     subtitle: str = "",
+    args: tuple = (),
+    button_key: str = "",
 ) -> None:
     use_photos, get_photo, render_photo = _photo_helpers(st)
     name = str(row.get("Player") or row.get("fullName") or "")
@@ -142,9 +167,10 @@ def _render_player_card(
             safe_key = "".join(ch if ch.isalnum() else "_" for ch in name)[:40]
             st.button(
                 button_label,
-                key=f"{key_prefix}_{safe_key}",
+                key=button_key or f"{key_prefix}_{safe_key}",
                 use_container_width=True,
                 on_click=on_click,
+                args=tuple(args),
                 icon=_icons.CLEAR,
             )
 
@@ -200,7 +226,7 @@ def _render_u1_waiver_answer(
     player_action_cb=None,
 ) -> None:
     """Your biggest needs, then the top three adds with why each helps. Buttons only plan or
-    compare — a move happens only through Confirm Waiver Move."""
+    compare — a move happens only through Review Waiver Move, then Confirm Waiver Move."""
     import u1_answers as u1a
     import ui_hierarchy as u1
 
@@ -348,13 +374,23 @@ def _resolve_waiver_stats_pool(session: dict[str, Any]) -> pd.DataFrame:
 
 
 def _planner_add_pick(session: dict[str, Any]) -> str:
-    manual = str(session.get("waiver_manual_add_select") or "").strip()
-    return str(session.get(WAIVER_PLANNER_ADD_KEY) or manual or "").strip()
+    """The add for "Add to Pending Moves": the hand-picked add, else the first planned add."""
+    manual = str(session.get(WAIVER_MANUAL_ADD_KEY) or "").strip()
+    if manual:
+        return manual
+    scope, _team = _active_plan_scope(session)
+    adds = [str(x.get("player") or "") for x in get_plan(session, scope)["adds"]]
+    return next((a for a in adds if a), str(session.get(WAIVER_PLANNER_ADD_KEY) or "").strip())
 
 
 def _planner_drop_pick(session: dict[str, Any]) -> str:
-    manual = str(session.get("waiver_manual_drop_select") or "").strip()
-    return str(session.get(WAIVER_PLANNER_DROP_KEY) or manual or "").strip()
+    """The drop for "Add to Pending Moves": the hand-picked drop, else the first planned drop."""
+    manual = str(session.get(WAIVER_MANUAL_DROP_KEY) or "").strip()
+    if manual:
+        return manual
+    scope, _team = _active_plan_scope(session)
+    drops = [str(x.get("player") or "") for x in get_plan(session, scope)["drops"]]
+    return next((d for d in drops if d), str(session.get(WAIVER_PLANNER_DROP_KEY) or "").strip())
 
 
 def purge_waiver_action_widget_keys(session: dict[str, Any]) -> None:
@@ -366,13 +402,21 @@ def purge_waiver_action_widget_keys(session: dict[str, Any]) -> None:
             "waiver_confirm_tx_btn",
             "waiver_save_pair_btn",
             "waiver_confirm_pending_btn",
+            "waiver_review_tx_btn",
+            "waiver_review_pending_btn",
+            "waiver_review_confirm_btn",
+            "waiver_review_cancel_btn",
+            "waiver_plan_clear_adds_btn",
+            "waiver_plan_clear_drops_btn",
         ):
             session.pop(key, None)
             continue
         if key.startswith("waiver_rm_pair_") and key.endswith("_btn"):
             session.pop(key, None)
             continue
-        if key.startswith(("waiver_rec_", "waiver_drop_", "waiver_planner_add_", "waiver_planner_drop_")):
+        if key.startswith(
+            ("waiver_rec_", "waiver_drop_", "waiver_planner_add_", "waiver_planner_drop_", "waiver_plan_rm_")
+        ):
             if key.endswith("_btn") or "_btn_" in key:
                 session.pop(key, None)
 
@@ -408,35 +452,116 @@ def _clear_manual_planner_widgets(session: dict[str, Any]) -> None:
     _request_waiver_widget_clear(session)
 
 
+def _active_plan_scope(session: dict[str, Any]) -> tuple[str, str]:
+    """(scope, team) the Waiver Wire page last rendered; resolved from the active league otherwise."""
+    info = session.get(WAIVER_PLAN_ACTIVE_SCOPE_KEY)
+    if isinstance(info, dict) and str(info.get("scope") or "").strip():
+        scope = str(info.get("scope") or "")
+        migrate_legacy_plan(session, scope)
+        return scope, str(info.get("team") or "")
+    try:
+        context = get_active_league_context(session)
+    except Exception:
+        context = None
+    managed = _managed_waiver_team(session, context)
+    scope = resolve_plan_scope(session, context, managed)
+    migrate_legacy_plan(session, scope)
+    return scope, scope.partition("||")[2]
+
+
+def _save_waiver_plan(reason: str) -> None:
+    try:
+        import streamlit as st
+        from baseball_persistent_state import force_save_baseball_state
+
+        force_save_baseball_state(st, reason=reason)
+    except Exception:
+        pass
+
+
+def _plan_player(session: dict[str, Any], side: str, player_name: str, *, quiet_duplicate: bool = False) -> bool:
+    name = str(player_name or "").strip()
+    scope, team = _active_plan_scope(session)
+    migrate_legacy_plan(session, scope)
+    added, reason = add_planned(session, scope, side, name, source="waiver_wire")
+    if added:
+        session[WAIVER_PLAN_SEED_WIDGETS_KEY] = {"side": side, "player": name, "scope": scope}
+        label = "planned adds" if side == SIDE_ADD else "planned drops"
+        set_waiver_tx_flash(session, level="success", message=f"{name} added to your {label} for {team}.")
+        _save_waiver_plan("waiver_planner_pick")
+        return True
+    if not (quiet_duplicate and "already in your" in reason):
+        set_waiver_tx_flash(session, level="warning", message=reason)
+    return False
+
+
 def _on_plan_add_click(player_name: str, *_args, **_kwargs) -> None:
     import streamlit as st
 
-    session = st.session_state
-    session[WAIVER_PLANNER_ADD_KEY] = str(player_name or "").strip()
-    _on_planner_pick_changed()
+    _plan_player(st.session_state, SIDE_ADD, player_name)
 
 
 def _on_plan_drop_click(player_name: str, *_args, **_kwargs) -> None:
     import streamlit as st
 
+    _plan_player(st.session_state, SIDE_DROP, player_name)
+
+
+def _on_remove_planned_click(side: str, player_name: str, *_args, **_kwargs) -> None:
+    import streamlit as st
+    from waiver_plan import remove_planned
+
     session = st.session_state
-    session[WAIVER_PLANNER_DROP_KEY] = str(player_name or "").strip()
-    _on_planner_pick_changed()
+    scope, _team = _active_plan_scope(session)
+    if remove_planned(session, scope, side, player_name):
+        for key, multi in ((WAIVER_MANUAL_ADD_KEY, "waiver_tx_add_players"), (WAIVER_MANUAL_DROP_KEY, "waiver_tx_drop_players")):
+            if (side == SIDE_ADD) != (key == WAIVER_MANUAL_ADD_KEY):
+                continue
+            if str(session.get(key) or "") == str(player_name):
+                session[key] = ""
+            current = session.get(multi)
+            if isinstance(current, list) and player_name in current:
+                session[multi] = [x for x in current if x != player_name]
+        _save_waiver_plan("waiver_planner_remove")
+
+
+def _on_manual_add_select_changed(*_args, **_kwargs) -> None:
+    import streamlit as st
+
+    pick = str(st.session_state.get(WAIVER_MANUAL_ADD_KEY) or "").strip()
+    if pick:
+        _plan_player(st.session_state, SIDE_ADD, pick, quiet_duplicate=True)
+
+
+def _on_manual_drop_select_changed(*_args, **_kwargs) -> None:
+    import streamlit as st
+
+    pick = str(st.session_state.get(WAIVER_MANUAL_DROP_KEY) or "").strip()
+    if pick:
+        _plan_player(st.session_state, SIDE_DROP, pick, quiet_duplicate=True)
 
 
 def _on_clear_planner_add_click(*_args, **_kwargs) -> None:
+    """Clear every planned add for this league/team."""
     import streamlit as st
 
     session = st.session_state
     session.pop(WAIVER_PLANNER_ADD_KEY, None)
+    scope, _team = _active_plan_scope(session)
+    clear_plan_side(session, scope, SIDE_ADD)
+    session[WAIVER_MANUAL_ADD_KEY] = ""
     _on_planner_pick_changed()
 
 
 def _on_clear_planner_drop_click(*_args, **_kwargs) -> None:
+    """Clear every planned drop for this league/team."""
     import streamlit as st
 
     session = st.session_state
     session.pop(WAIVER_PLANNER_DROP_KEY, None)
+    scope, _team = _active_plan_scope(session)
+    clear_plan_side(session, scope, SIDE_DROP)
+    session[WAIVER_MANUAL_DROP_KEY] = ""
     _on_planner_pick_changed()
 
 
@@ -486,17 +611,17 @@ def _render_waiver_manage_team(st: Any, session: dict[str, Any], context: dict[s
     return ""
 
 
-def _on_confirm_waiver_move_click(*_args, **_kwargs) -> None:
-    import streamlit as st
+REVIEW_SOURCE_TX = "tx"
+REVIEW_SOURCE_PENDING = "pending"
 
-    session = st.session_state
+
+def _current_tx_pairs(session: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
+    """Pairs from the Step 1 / Step 2 selectors, or ([], why-not)."""
     tx_adds = list(session.get("waiver_tx_add_players") or [])
     tx_drops = list(session.get("waiver_tx_drop_players") or [])
     if not tx_adds:
-        set_waiver_tx_flash(session, level="warning", message="Select at least one player to add.")
-        return
+        return [], "Select at least one player to add."
     try:
-        from fantasy_league_context import get_active_league_context
         from fantasy_waiver_wire import waiver_roster_transaction_mode
 
         context = get_active_league_context(session)
@@ -508,56 +633,135 @@ def _on_confirm_waiver_move_click(*_args, **_kwargs) -> None:
         tx_mode = "add_drop"
     if tx_mode == "add_drop":
         if not tx_drops:
-            set_waiver_tx_flash(
-                session,
-                level="warning",
-                message="Roster is full. Select a matching drop for each add.",
-            )
-            return
+            return [], "Roster is full. Select a matching drop for each add."
         if len(tx_adds) != len(tx_drops):
-            set_waiver_tx_flash(
-                session,
-                level="warning",
-                message="Adds and drops must match (Add 1/Drop 1 or Add 2/Drop 2).",
-            )
-            return
+            return [], "Adds and drops must match (Add 1/Drop 1 or Add 2/Drop 2)."
     elif tx_drops and len(tx_adds) != len(tx_drops):
-        set_waiver_tx_flash(
-            session,
-            level="warning",
-            message="When dropping players, match the number of adds and drops.",
-        )
-        return
+        return [], "When dropping players, match the number of adds and drops."
     if len(tx_adds) > MAX_WAIVER_MOVE_PAIRS:
-        set_waiver_tx_flash(
-            session,
-            level="warning",
-            message=(
-                f"At most {MAX_WAIVER_MOVE_PAIRS} add/drop pairs per transaction "
-                "(Add 1/Drop 1 or Add 2/Drop 2)."
-            ),
+        return [], (
+            f"At most {MAX_WAIVER_MOVE_PAIRS} add/drop pairs per transaction "
+            "(Add 1/Drop 1 or Add 2/Drop 2)."
         )
-        return
     if tx_drops:
-        pairs = [
-            {"add_player": add_name, "drop_player": drop_name}
-            for add_name, drop_name in zip(tx_adds, tx_drops)
-        ]
+        pairs = [{"add_player": a, "drop_player": d} for a, d in zip(tx_adds, tx_drops)]
     else:
-        pairs = [{"add_player": add_name, "drop_player": ""} for add_name in tx_adds]
-    stats_pool = _resolve_waiver_stats_pool(session)
-    try:
-        from fantasy_league_context import get_active_league_context as _active
+        pairs = [{"add_player": a, "drop_player": ""} for a in tx_adds]
+    return pairs, ""
 
-        managed = _managed_waiver_team(session, _active(session))
-    except ImportError:
-        managed = ""
+
+def _current_review_pairs(session: dict[str, Any], source: str) -> list[dict[str, Any]]:
+    if source == REVIEW_SOURCE_PENDING:
+        scope, _team = _active_plan_scope(session)
+        return pending_pairs(session, scope)
+    pairs, _ = _current_tx_pairs(session)
+    return pairs
+
+
+def _build_waiver_move_review(session: dict[str, Any], *, source: str, pairs: list[dict[str, Any]]) -> dict | None:
+    """Revalidate ``pairs`` now and record a review; stale moves are flagged, not executed."""
+    from fantasy_waiver_wire import _is_pitcher_add_blocked, waiver_roster_transaction_mode
+
+    context = get_active_league_context(session)
+    if not context:
+        set_waiver_tx_flash(session, level="warning", message="No active league context.")
+        return None
+    try:
+        from fantasy_waiver_wire import resolve_waiver_league_context
+
+        hydrated = resolve_waiver_league_context(session)
+        if isinstance(hydrated, dict):
+            context = hydrated
+    except Exception:
+        pass
+    scope, team = _active_plan_scope(session)
+    if not scope or not team:
+        set_waiver_tx_flash(session, level="warning", message="Claim your team in this league before making moves.")
+        return None
+    roster_df = my_team_roster_dataframe({**context, "my_team_name": team})
+    tx_mode = waiver_roster_transaction_mode(context, len(_player_names(roster_df)))
+    stats_pool = _resolve_waiver_stats_pool(session)
+    executable, flagged = validate_pairs_for_execution(
+        pairs,
+        owner_of=owner_lookup_for_context(context),
+        my_team=team,
+        tx_mode=tx_mode,
+        max_pairs=MAX_WAIVER_MOVE_PAIRS,
+        pitcher_blocked=lambda name: _is_pitcher_add_blocked(context, name, stats_pool),
+    )
+    return create_move_review(
+        session,
+        scope,
+        source=source,
+        pairs=executable,
+        flagged=flagged,
+        signature=selection_signature(pairs),
+    )
+
+
+def _on_review_waiver_move_click(*_args, **_kwargs) -> None:
+    """Step 3a: show exactly what the selected add/drop would do. Executes nothing."""
+    import streamlit as st
+
+    session = st.session_state
+    pairs, why_not = _current_tx_pairs(session)
+    if not pairs:
+        cancel_move_review(session)
+        set_waiver_tx_flash(session, level="warning", message=why_not)
+        return
+    _build_waiver_move_review(session, source=REVIEW_SOURCE_TX, pairs=pairs)
+
+
+def _on_review_pending_waiver_moves_click(*_args, **_kwargs) -> None:
+    """Review the saved pending pairs before any of them run. Executes nothing."""
+    import streamlit as st
+
+    session = st.session_state
+    pairs = _current_review_pairs(session, REVIEW_SOURCE_PENDING)
+    if not pairs:
+        cancel_move_review(session)
+        set_waiver_tx_flash(session, level="warning", message="No pending add/drop moves to confirm.")
+        return
+    _build_waiver_move_review(session, source=REVIEW_SOURCE_PENDING, pairs=pairs)
+
+
+# Back-compat names: these buttons now open the review; only the review's Confirm executes.
+_on_confirm_waiver_move_click = _on_review_waiver_move_click
+_on_confirm_pending_waiver_moves_click = _on_review_pending_waiver_moves_click
+
+
+def _on_cancel_waiver_review_click(*_args, **_kwargs) -> None:
+    import streamlit as st
+
+    cancel_move_review(st.session_state)
+
+
+def _on_confirm_reviewed_moves_click(token: str = "", *_args, **_kwargs) -> None:
+    """The only path that executes waiver moves: a reviewed, unchanged, one-time token."""
+    import streamlit as st
+
+    session = st.session_state
+    review = get_move_review(session) or {}
+    source = str(review.get("source") or "")
+    scope, team = _active_plan_scope(session)
+    pairs, reason = take_confirmed_review(
+        session,
+        str(token or ""),
+        scope=scope,
+        current_signature=selection_signature(_current_review_pairs(session, source)),
+    )
+    if pairs is None:
+        set_waiver_tx_flash(session, level="warning", message=reason)
+        return
+    stats_pool = _resolve_waiver_stats_pool(session)
+    managed = _managed_waiver_team(session, get_active_league_context(session))
     tx_result = apply_waiver_move_pairs(session, pairs, stats_pool=stats_pool, team=managed)
     _apply_waiver_tx_result(session, tx_result, stats_pool=stats_pool)
 
 
 def _on_add_pending_pair_click(*_args, **_kwargs) -> None:
     import streamlit as st
+    from fantasy_waiver_wire import add_pending_move_pair_with_reason
 
     session = st.session_state
     planner_add = _planner_add_pick(session)
@@ -569,12 +773,15 @@ def _on_add_pending_pair_click(*_args, **_kwargs) -> None:
             message="Select both an add target and a drop player before saving a pending move.",
         )
         return
-    if add_pending_move_pair(
+    _scope, team = _active_plan_scope(session)
+    ok, reason = add_pending_move_pair_with_reason(
         session,
         add_player=planner_add,
         drop_player=planner_drop,
         category_impact=[],
-    ):
+        team=team,
+    )
+    if ok:
         _clear_manual_planner_widgets(session)
         set_waiver_tx_flash(
             session,
@@ -585,33 +792,15 @@ def _on_add_pending_pair_click(*_args, **_kwargs) -> None:
         set_waiver_tx_flash(
             session,
             level="error",
-            message="Could not save pending move — check your active league context.",
+            message=reason or "Could not save pending move — check your active league context.",
         )
 
 
 def _on_remove_pending_pair_click(pair_index: int, *_args, **_kwargs) -> None:
     import streamlit as st
 
-    remove_pending_move_pair(st.session_state, int(pair_index))
-
-
-def _on_confirm_pending_waiver_moves_click(*_args, **_kwargs) -> None:
-    import streamlit as st
-
-    session = st.session_state
-    pairs = get_pending_move_pairs(session)
-    if not pairs:
-        set_waiver_tx_flash(session, level="warning", message="No pending add/drop moves to confirm.")
-        return
-    stats_pool = _resolve_waiver_stats_pool(session)
-    try:
-        from fantasy_league_context import get_active_league_context as _active
-
-        managed = _managed_waiver_team(session, _active(session))
-    except ImportError:
-        managed = ""
-    tx_result = apply_waiver_move_pairs(session, pairs, stats_pool=stats_pool, team=managed)
-    _apply_waiver_tx_result(session, tx_result, stats_pool=stats_pool)
+    _scope, team = _active_plan_scope(st.session_state)
+    remove_pending_move_pair(st.session_state, int(pair_index), team=team)
 
 
 def _apply_waiver_tx_result(
@@ -680,6 +869,225 @@ def _handle_waiver_tx_result(
         message="Waiver move could not be applied. Check your add/drop selections and try again.",
     )
     st.rerun()
+
+
+def _match_name(names: list[str], name: str) -> str:
+    """``name`` as spelled in ``names`` (accent/case-insensitive), else ``name``."""
+    from waiver_plan import player_identity
+
+    target = player_identity(name)
+    if name in names:
+        return name
+    return next((n for n in names if player_identity(n) == target), name)
+
+
+def _row_for_planned(frames: tuple[pd.DataFrame | None, ...], name: str) -> pd.Series | None:
+    """Row for a planned player from the first frame that has him (exact, then folded name)."""
+    from waiver_plan import player_identity
+
+    for df in frames:
+        row = _row_for_player(df, name) if df is not None else None
+        if row is not None:
+            return row
+    target = player_identity(name)
+    for df in frames:
+        if df is None or df.empty:
+            continue
+        for col in ("Player", "fullName", "player_name"):
+            if col not in df.columns:
+                continue
+            match = df[df[col].astype(str).map(player_identity) == target]
+            if not match.empty:
+                return match.iloc[0]
+    return None
+
+
+def _planned_move_statuses(
+    session: dict[str, Any],
+    plan_scope: str,
+    *,
+    context: dict[str, Any],
+    my_team: str,
+    stats_pool: pd.DataFrame,
+) -> tuple[dict[str, Any], dict[str, dict[str, dict[str, str]]]]:
+    from fantasy_waiver_wire import _is_pitcher_add_blocked
+
+    plan = get_plan(session, plan_scope)
+    statuses = revalidate_plan(
+        plan,
+        owner_of=owner_lookup_for_context(context),
+        my_team=my_team,
+        pitcher_blocked=lambda name: _is_pitcher_add_blocked(context, name, stats_pool),
+    )
+    return plan, statuses
+
+
+def _plan_option_lists(
+    plan: dict[str, Any],
+    statuses: dict[str, dict[str, dict[str, str]]],
+    *,
+    filtered_pool: pd.DataFrame,
+    waiver_pool: pd.DataFrame,
+    my_roster: pd.DataFrame,
+) -> tuple[list[str], list[str]]:
+    """Selector options: valid planned players first (even when a filter hides them), then the pool."""
+    pool_names = _player_names(filtered_pool)
+    all_pool_names = _player_names(waiver_pool)
+    roster_names = _player_names(my_roster)
+    planned_add_opts: list[str] = []
+    for item in plan.get("adds") or []:
+        name = str(item.get("player") or "")
+        if (statuses["adds"].get(name) or {}).get("status") != STATUS_OK:
+            continue
+        resolved = _match_name(all_pool_names + pool_names, name)
+        if resolved not in planned_add_opts:
+            planned_add_opts.append(resolved)
+    planned_drop_opts: list[str] = []
+    for item in plan.get("drops") or []:
+        name = str(item.get("player") or "")
+        if (statuses["drops"].get(name) or {}).get("status") != STATUS_OK:
+            continue
+        resolved = _match_name(roster_names, name)
+        if resolved not in planned_drop_opts:
+            planned_drop_opts.append(resolved)
+    add_options = planned_add_opts + [n for n in pool_names if n not in planned_add_opts]
+    drop_options = planned_drop_opts + [n for n in roster_names if n not in planned_drop_opts]
+    return add_options, drop_options
+
+
+def _sanitize_and_seed_plan_widgets(
+    session: dict[str, Any],
+    plan_scope: str,
+    *,
+    add_options: list[str],
+    drop_options: list[str],
+) -> None:
+    """Before the selectors exist: drop values no longer offered, then fill in a just-planned player."""
+    for key, options in (("waiver_tx_add_players", add_options), ("waiver_tx_drop_players", drop_options)):
+        current = session.get(key)
+        if isinstance(current, list):
+            kept = [x for x in current if x in options][:MAX_WAIVER_MOVE_PAIRS]
+            if kept != current:
+                session[key] = kept
+    for key, options in ((WAIVER_MANUAL_ADD_KEY, add_options), (WAIVER_MANUAL_DROP_KEY, drop_options)):
+        current = session.get(key)
+        if current and current not in options:
+            session[key] = ""
+    seed = session.get(WAIVER_PLAN_SEED_WIDGETS_KEY)
+    if not isinstance(seed, dict):
+        return
+    session.pop(WAIVER_PLAN_SEED_WIDGETS_KEY, None)
+    if str(seed.get("scope") or plan_scope) != plan_scope:
+        return
+    side = str(seed.get("side") or "")
+    options = add_options if side == SIDE_ADD else drop_options
+    name = _match_name(options, str(seed.get("player") or ""))
+    if name not in options:
+        return
+    session[WAIVER_MANUAL_ADD_KEY if side == SIDE_ADD else WAIVER_MANUAL_DROP_KEY] = name
+    multi_key = "waiver_tx_add_players" if side == SIDE_ADD else "waiver_tx_drop_players"
+    current = [x for x in (session.get(multi_key) or []) if x in options]
+    if name not in current and len(current) < MAX_WAIVER_MOVE_PAIRS:
+        current.append(name)
+    session[multi_key] = current
+
+
+def _render_planned_side(
+    st: Any,
+    *,
+    side: str,
+    plan: dict[str, Any],
+    statuses: dict[str, dict[str, dict[str, str]]],
+    frames: tuple[pd.DataFrame | None, ...],
+    visible_names: set[str],
+    position_filter: str,
+) -> None:
+    field = "adds" if side == SIDE_ADD else "drops"
+    items = [x for x in (plan.get(field) or []) if str(x.get("player") or "")]
+    st.markdown("**Planned adds**" if side == SIDE_ADD else "**Planned drops**")
+    if not items:
+        st.caption(
+            "No planned adds yet. Use **Plan Add** on any player, or pick one in the planner below."
+            if side == SIDE_ADD
+            else "No planned drops yet. Use **Plan Drop** on one of your players, or pick one below."
+        )
+        return
+    for i, item in enumerate(items):
+        name = str(item.get("player") or "")
+        status = statuses[field].get(name) or {}
+        notes: list[str] = []
+        if status.get("status") != STATUS_OK:
+            notes.append(f"Needs attention: {status.get('reason') or 'no longer valid'} It will not be executed.")
+        elif side == SIDE_ADD and name not in visible_names and str(position_filter or "All positions") != "All positions":
+            notes.append(f"Hidden from the player pool by the {position_filter} filter; kept in your plan.")
+        safe_key = "".join(ch if ch.isalnum() else "_" for ch in name)[:40]
+        button_key = f"waiver_plan_rm_{field}_{i}_{safe_key}_btn"
+        row = _row_for_planned(frames, name)
+        if row is not None:
+            row = row.copy()
+            row["Player"] = name
+            _render_player_card(
+                st,
+                row,
+                key_prefix=f"waiver_plan_{field}",
+                button_label="Remove",
+                on_click=_on_remove_planned_click,
+                args=(side, name),
+                button_key=button_key,
+                subtitle=" ".join(notes),
+            )
+            continue
+        with st.container(border=True, key=f"waiver-plan-item-{field}-{i}-{safe_key}"):
+            st.markdown(f"**{name}**")
+            for note in notes:
+                st.caption(note)
+            st.button(
+                "Remove",
+                key=button_key,
+                on_click=_on_remove_planned_click,
+                args=(side, name),
+                icon=_icons.REMOVE_FROM_LIST,
+            )
+
+
+def _render_move_review(st: Any, session: dict[str, Any], plan_scope: str, source: str) -> None:
+    """The review step: exactly what Confirm would add/drop, with stale moves flagged."""
+    review = get_move_review(session, plan_scope)
+    if not review or str(review.get("source") or "") != source:
+        return
+    current = selection_signature(_current_review_pairs(session, source))
+    if current != str(review.get("signature") or ""):
+        cancel_move_review(session)
+        st.info("Your selection changed, so the earlier review was cleared. Review the move again.")
+        return
+    pairs = list(review.get("pairs") or [])
+    flagged = list(review.get("flagged") or [])
+    with st.container(border=True, key=f"waiver-move-review-{source}"):
+        st.markdown("**Review before confirming: nothing has changed on your roster yet.**")
+        if pairs:
+            st.markdown("Confirm will make exactly these moves:")
+            for pair in pairs:
+                add_name = str(pair.get("add_player") or "")
+                drop_name = str(pair.get("drop_player") or "")
+                drop_txt = f" · **Drop** {drop_name}" if drop_name else " · no drop (open roster spot)"
+                st.markdown(f"- **Add** {add_name}{drop_txt}")
+        for item in flagged:
+            add_name = str(item.get("add_player") or "")
+            drop_name = str(item.get("drop_player") or "")
+            what = f"Add {add_name}" + (f" / Drop {drop_name}" if drop_name else "")
+            st.warning(f"Not included: {what}. {item.get('reason') or ''}".strip())
+        if pairs:
+            st.button(
+                "Confirm Waiver Move" if source == REVIEW_SOURCE_TX else "Confirm Pending Waiver Moves",
+                key="waiver_review_confirm_btn",
+                type="primary",
+                on_click=_on_confirm_reviewed_moves_click,
+                args=(str(review.get("token") or ""),),
+                icon=_icons.ACCEPT,
+            )
+        else:
+            st.caption("Nothing in this review can be executed. Fix or remove the flagged moves.")
+        st.button("Cancel", key="waiver_review_cancel_btn", on_click=_on_cancel_waiver_review_click)
 
 
 def render_waiver_wire_page(
@@ -815,6 +1223,17 @@ def render_waiver_wire_page(
     proxy_team = _render_waiver_manage_team(st, session, context, own_team=my_team)
     if proxy_team:
         my_team = proxy_team
+    # Planned moves belong to this league + team; callbacks read the scope rendered here.
+    plan_scope = resolve_plan_scope(session, context, my_team)
+    previous_scope = (session.get(WAIVER_PLAN_ACTIVE_SCOPE_KEY) or {}).get("scope") if isinstance(
+        session.get(WAIVER_PLAN_ACTIVE_SCOPE_KEY), dict
+    ) else ""
+    session[WAIVER_PLAN_ACTIVE_SCOPE_KEY] = {"scope": plan_scope, "team": plan_scope.partition("||")[2]}
+    if previous_scope and previous_scope != plan_scope:
+        # Another league/team: never carry its selections or review into this one.
+        cancel_move_review(session)
+        _request_waiver_widget_clear(session)
+    migrate_legacy_plan(session, plan_scope)
     league_df, my_roster = waiver_team_frames(context, league_df, my_team)
 
     waiver_cats = waiver_categories_for_context(context)
@@ -928,6 +1347,35 @@ def render_waiver_wire_page(
     except ImportError:
         tx_mode = "add_drop"
 
+    plan_team = plan_scope.partition("||")[2] or my_team
+    plan, plan_statuses = _planned_move_statuses(
+        session, plan_scope, context=context, my_team=plan_team, stats_pool=stats_pool
+    )
+    add_options, drop_options = _plan_option_lists(
+        plan, plan_statuses, filtered_pool=filtered_pool, waiver_pool=waiver_pool, my_roster=my_roster
+    )
+    _sanitize_and_seed_plan_widgets(session, plan_scope, add_options=add_options, drop_options=drop_options)
+
+    st.markdown("##### Your planned moves")
+    st.caption(
+        f"Saved for **{plan_team or 'your team'}** in this league and kept until you remove or execute them. "
+        "Planned players stay listed even when the position filter hides them. "
+        "Nothing changes on your roster until you review and confirm a move."
+    )
+    visible_names = set(_player_names(filtered_pool))
+    _render_planned_side(
+        st, side=SIDE_ADD, plan=plan, statuses=plan_statuses, frames=(waiver_pool, stats_pool),
+        visible_names=visible_names, position_filter=position_filter,
+    )
+    if plan.get("adds"):
+        st.button("Clear planned adds", key="waiver_plan_clear_adds_btn", on_click=_on_clear_planner_add_click)
+    _render_planned_side(
+        st, side=SIDE_DROP, plan=plan, statuses=plan_statuses, frames=(my_roster, stats_pool),
+        visible_names=set(_player_names(my_roster)), position_filter=position_filter,
+    )
+    if plan.get("drops"):
+        st.button("Clear planned drops", key="waiver_plan_clear_drops_btn", on_click=_on_clear_planner_drop_click)
+
     st.markdown("##### Make a move (add / drop)")
     if tx_mode == "add_only":
         st.caption(
@@ -939,10 +1387,8 @@ def render_waiver_wire_page(
     else:
         st.caption(
             "**Step 1:** Select waiver players to add (1–2). **Step 2:** Select roster players to drop "
-            "(same count). **Step 3:** Confirm the move. Allowed: Add 1/Drop 1 or Add 2/Drop 2."
+            "(same count). **Step 3:** Review, then Confirm. Allowed: Add 1/Drop 1 or Add 2/Drop 2."
         )
-    add_options = _player_names(filtered_pool)
-    drop_options = _player_names(my_roster)
     tx_adds = st.multiselect(
         "Players to ADD (waiver pool)",
         add_options,
@@ -994,12 +1440,13 @@ def render_waiver_wire_page(
             if bits:
                 st.caption(" · ".join(bits))
     st.button(
-        "Confirm Waiver Move",
-        key="waiver_confirm_tx_btn",
+        "Review Waiver Move",
+        key="waiver_review_tx_btn",
         type="primary",
-        on_click=_on_confirm_waiver_move_click,
+        on_click=_on_review_waiver_move_click,
         icon=_icons.ACCEPT,
     )
+    _render_move_review(st, session, plan_scope, REVIEW_SOURCE_TX)
 
     try:
         from fantasy_waiver_wire import rostered_player_names
@@ -1053,11 +1500,13 @@ def render_waiver_wire_page(
     if drops.empty:
         st.info("No drop candidates on your roster yet.")
     else:
-        selected_drop = str(session.get(WAIVER_PLANNER_DROP_KEY) or "").strip()
+        from waiver_plan import player_identity
+
+        planned_drop_ids = {player_identity(x.get("player")) for x in plan.get("drops") or []}
 
         for i, (_, row) in enumerate(drops.head(15).iterrows()):
             name = str(row.get("Player") or row.get("fullName") or "")
-            label = "Selected To Drop" if name == selected_drop else "Plan Drop"
+            label = "Planned Drop" if player_identity(name) in planned_drop_ids else "Plan Drop"
             _render_drop_player_card(
                 st,
                 row,
@@ -1105,47 +1554,34 @@ def render_waiver_wire_page(
         )
 
     st.markdown("##### Plan an add / drop by hand")
-    st.caption("Pick an add and a drop below, or use **Plan Add** / **Plan Drop** cards above.")
+    st.caption(
+        "Picking a player here also adds him to **Your planned moves** above. "
+        "Pair an add with a drop to save it as a pending move."
+    )
     manual_add_options = [""] + add_options
     manual_drop_options = [""] + drop_options
     manual_add_pick = st.selectbox(
         "Add player (waiver pool)",
         manual_add_options,
-        key="waiver_manual_add_select",
+        key=WAIVER_MANUAL_ADD_KEY,
         format_func=lambda name: "Select a waiver add…" if not name else name,
+        on_change=_on_manual_add_select_changed,
     )
     manual_drop_pick = st.selectbox(
         "Drop player (your roster)",
         manual_drop_options,
-        key="waiver_manual_drop_select",
+        key=WAIVER_MANUAL_DROP_KEY,
         format_func=lambda name: "Select a roster drop…" if not name else name,
+        on_change=_on_manual_drop_select_changed,
     )
-    planner_add = str(session.get(WAIVER_PLANNER_ADD_KEY) or manual_add_pick or "").strip()
-    planner_drop = str(session.get(WAIVER_PLANNER_DROP_KEY) or manual_drop_pick or "").strip()
-    if planner_add:
-        add_row = _row_for_player(filtered_pool, planner_add)
-        if add_row is not None:
-            st.markdown("**Add target**")
-            _render_player_card(
-                st,
-                add_row,
-                key_prefix="waiver_planner_add",
-                button_label="Clear Add",
-                on_click=_on_clear_planner_add_click,
-            )
-    if planner_drop:
-        drop_row = _row_for_player(my_roster, planner_drop)
-        if drop_row is not None:
-            st.markdown("**Drop candidate**")
-            _render_player_card(
-                st,
-                drop_row,
-                key_prefix="waiver_planner_drop",
-                button_label="Clear Drop",
-                on_click=_on_clear_planner_drop_click,
-            )
-    add_row = _row_for_player(filtered_pool, planner_add) if planner_add else None
-    drop_row = _row_for_player(my_roster, planner_drop) if planner_drop else None
+    planner_add = str(manual_add_pick or "").strip() or _planner_add_pick(session)
+    planner_drop = str(manual_drop_pick or "").strip() or _planner_drop_pick(session)
+    if planner_add or planner_drop:
+        st.caption(
+            f"Pending move to save: **Add** {planner_add or '—'} · **Drop** {planner_drop or '—'}"
+        )
+    add_row = _row_for_planned((waiver_pool, stats_pool), planner_add) if planner_add else None
+    drop_row = _row_for_planned((my_roster,), planner_drop) if planner_drop else None
     impact = compute_add_drop_category_impact(
         add_row,
         drop_row,
@@ -1162,16 +1598,29 @@ def render_waiver_wire_page(
     )
 
     st.markdown("##### Pending Add/Drop Moves")
-    pairs = get_pending_move_pairs(session)
+    pairs = pending_pairs(session, plan_scope)
     if not pairs:
         st.caption("No pending add/drop pairs yet.")
     else:
+        from waiver_plan import check_add, check_drop
+
+        owner_of = owner_lookup_for_context(context)
         for i, pair in enumerate(pairs):
             add_name = str(pair.get("add_player") or "")
             drop_name = str(pair.get("drop_player") or "")
             impact_txt = ", ".join(pair.get("category_impact") or []) or "—"
             st.markdown(f"**Add:** {add_name}  ·  **Drop:** {drop_name}")
             st.caption(f"Category impact: {impact_txt}")
+            stale = [
+                reason
+                for status, reason in (
+                    check_add(add_name, owner_of=owner_of, my_team=plan_team),
+                    check_drop(drop_name, owner_of=owner_of, my_team=plan_team),
+                )
+                if status != STATUS_OK
+            ]
+            if stale:
+                st.warning("Needs attention: " + " ".join(stale) + " This move will not be executed.")
             st.button(
                 "Remove pair",
                 key=f"waiver_rm_pair_{i}_btn",
@@ -1180,9 +1629,10 @@ def render_waiver_wire_page(
                 icon=_icons.REMOVE_FROM_LIST,
             )
         st.button(
-            "Confirm Pending Waiver Moves",
-            key="waiver_confirm_pending_btn",
+            "Review Pending Waiver Moves",
+            key="waiver_review_pending_btn",
             type="primary",
-            on_click=_on_confirm_pending_waiver_moves_click,
+            on_click=_on_review_pending_waiver_moves_click,
             icon=_icons.ACCEPT,
         )
+        _render_move_review(st, session, plan_scope, REVIEW_SOURCE_PENDING)
