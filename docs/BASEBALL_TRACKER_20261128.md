@@ -66,3 +66,25 @@ Free RAM stayed at ~2.1–2.6 GB (rule: ≥ 3 GB sustained; plan needs ≥ 4.5 G
 browser run was started. Every row above is **unit-tested, not browser-verified**. The QA plan for the integration
 candidate is in the report: Live Draft lifecycle (desktop + phone, signed in, QA project), Waiver Wire review/confirm,
 Draft Assistant contexts, Simulated Next Pick, AMI panel (proposal boxes, coaching caption, cross-page, Free vs Pro).
+
+## 2026-11-29 — Live Draft browser QA (owner: "still not loading")
+
+- Hosted Dev = `68d5391` (secured baseline + two AMI-emblem commits); **the Live Draft fix was not on Dev**, so the
+  owner was still running the original bug.
+- Signed-in QA impossible: the QA Supabase project host no longer resolves (DNS: non-existent domain) — owner to
+  restore it. Browser QA ran in local single-user mode (no sign-in, disk storage), one server + one Chromium,
+  memory-gated (≥ 4.5 GB), lock held, Music paused.
+- **Decisive reproduction:** Start Draft → server restarted before any pick (like a hosted restart). Dev `68d5391`
+  reopens the **Ready** screen (disk had `not_started`). The first fix (45ffc8e) was **not enough**: the durable save
+  ran but `force_autosave` refused it — a lingering **"post-restore cooldown"** (cleared only at the end of a full
+  script run, which Live Draft reruns rarely reach) silently dropped every Live Draft save.
+- **Fix:** `cab625a` — Live Draft commits (`live_draft_*`) pass that cooldown only (startup gate and "sync skipped"
+  still block); `4a91606` — no false "couldn't be saved" warning without cloud storage.
+- **Browser result on candidate `qa/integration-20261128` @ 1b12e47:** Start → restart → active draft reopens;
+  pick → saved (disk pick_index 1) → second restart on phone → reopens active with the pick kept; full flow
+  desktop + phone (setup, Ready, Start, picks, navigation, reload/resume) with no app/console/page errors.
+  Dev reproduces the failure every time.
+- Pre-existing (not caused): 3 `test_workflow_persist_guard` merge tests fail on clean Dev 68d5391 / 45d2d2d.
+- Still unverified: signed-in + Supabase path (QA project down), Shared draft invite/sync (needs two signed-in
+  accounts), completing and saving a full draft, existing saved drafts from the Saved Draft Library.
+- Evidence: `C:	mpb-qa-evidenceaseball-20261129\` (restart-test-5/6, local-mode-final: JSON + screenshots).
