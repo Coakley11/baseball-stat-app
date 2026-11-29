@@ -20763,6 +20763,9 @@ elif active_page == "Draft Assistant Simulator":
                         st.session_state.pop("_draft_assistant_scoring_cache", None)
                     st.session_state["da_effective_category_priorities"] = dict(_effective_priorities)
 
+                if roster_df_auto is None or getattr(roster_df_auto, "empty", True):
+                    st.caption("Not enough roster data yet for automatic category needs: they start at Medium "
+                               "and update as your team fills. You can set any category yourself.")
                 render_pro_note(st, st.session_state, "advanced_draft_intelligence", key="pro_da_categories",
                                 label="Category priorities")
                 st.caption("High / Medium / Low / Off. These values change recommendation scores, not just labels.")
