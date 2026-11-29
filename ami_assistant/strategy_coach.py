@@ -329,6 +329,14 @@ def _strategy_note(session: MutableMapping[str, Any], st: CoachState) -> str:
     if failure is not None:
         return ("**Saving it as a Draft Strategy** needs saved strategies: " + str(failure.message or "") +
                 " The research guidance above works either way.")
+    if not st.strategy_name:
+        import draft_strategy_work as work
+
+        open_id = str(session.get(work.OPEN_KEY) or "")
+        selected = next((r for r in rows or [] if str(r.get("id")) == open_id), None)
+        if selected is not None:
+            st.strategy_name = str(selected.get("name") or "")
+            save_coach(session, st)
     if st.strategy_name:
         hits, _ = ts.match_strategy(st.strategy_name, rows or [])
         if hits:
@@ -337,6 +345,41 @@ def _strategy_note(session: MutableMapping[str, Any], st: CoachState) -> str:
                 "with these category priorities.")
     return ("Want a strategy for this? Say “create a strategy called Power Hitters” (any name) and I'll propose it "
             "with these category priorities, or name one of yours (“…into my Power strategy”).")
+
+
+def draft_section(objs: list[Objective], st: CoachState, call: Call, session: MutableMapping[str, Any]) -> str:
+    """During a draft: pick, open positions, category needs, and the goal's candidates still available."""
+    ctx = call("get_active_draft_context", {})
+    data = (ctx.data or {}) if getattr(ctx, "ok", False) else {}
+    if not data.get("current_pick"):
+        return ""
+    recs = call("get_draft_recommendations", {"limit": 40})
+    rows = ((recs.data or {}).get("recommendations") or []) if getattr(recs, "ok", False) else []
+    available = {str(r.get("player") or ""): r for r in rows if r.get("player")}
+    fits = [c for c in st.candidates if c["name"] in available][:5]
+    parts = [f"**This draft (pick {data.get('current_pick')}):** open positions "
+             f"{', '.join(data.get('needed_positions') or []) or 'none'}; categories to strengthen "
+             f"{', '.join(data.get('category_needs') or []) or 'none flagged'}."]
+    if fits:
+        parts.append("Available now and fitting this goal: " + "; ".join(
+            f"**{c['name']}** ({available[c['name']].get('Primary Position') or '?'}, Player Grade "
+            f"{available[c['name']].get('Player Grade', '—')})" for c in fits) + ".")
+    else:
+        parts.append("None of the goal's top candidates is in Draft Assistant's available list right now; "
+                     "use **Draft Assistant** with your category priorities set to these categories.")
+    try:
+        from ami_assistant.tools import strategy as ts
+
+        res = call("get_my_strategy", {"name": st.strategy_name}) if st.strategy_name else None
+        view = ((res.data or {}).get("unsaved") or (res.data or {}).get("saved")) if res is not None and res.ok else None
+        entries = (view or {}).get("entries")
+        if entries:
+            nxt = [e["name"] for e in entries if e.get("name") in available][:3]
+            if nxt:
+                parts.append(f"From your **{st.strategy_name}** ranking, still available: " + ", ".join(nxt) + ".")
+    except Exception:
+        pass
+    return "\n\n".join(parts)
 
 
 def _named_strategy(question: str) -> str:
@@ -367,7 +410,10 @@ def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: A
         cands, sources = find_candidates(objs, call, int(getattr(dataset, "latest_season", 0) or time.gmtime().tm_year))
         st.candidates, st.shown = cands, min(6, len(cands))
         save_coach(session, st)
-        return _intake_answer(objs, st, cands, sources, _strategy_note(session, st))
+        note = _strategy_note(session, st)
+        answer = _intake_answer(objs, st, cands, sources, note)
+        drafting = draft_section(objs, st, call, session)
+        return answer + ("\n\n" + drafting if drafting else "")
     if st is None:
         return None
     objs = [_BY_ID[i] for i in st.objectives if i in _BY_ID]

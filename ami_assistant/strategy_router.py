@@ -81,6 +81,9 @@ def strategy_name_hint(question: str) -> str:
             continue
         name = re.sub(r"^(?:the|my|saved|selected|current|draft|pro)\s+", "", m.group("n").strip())
         name = re.sub(r"\s+(?:draft|pro)$", "", name).strip()
+        # "in my strategy" / "this strategy": a pronoun or article is never a strategy name.
+        if name in ("my", "this", "the", "our", "your", "a", "that", "which", "what"):
+            continue
         if name not in _GENERIC_NAME and not re.fullmatch(r"(?:saved|selected|current|draft|pro|\s)+", name):
             return name
     return ""
