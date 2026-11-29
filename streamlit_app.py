@@ -27413,6 +27413,7 @@ elif active_page == "Live Draft Room":
         # The recommendation cards and Manual Pick follow in their own slots (filled from their
         # call sites in the rec column, after the cards are prepared for this pick).
         _shared_top_clock = _shared_top_cards = _shared_top_manual = None
+        _solo_cards_loading_note = None
         if _shared_drafting_view and not _solo_recs_here:
             _shared_top_clock = st.container()
             if str(user_team or "").strip() not in ("", "—"):
@@ -27781,7 +27782,14 @@ elif active_page == "Live Draft Room":
                     # race manual Draft Player commits. End-of-page deferred upgrade
                     # owns the Player Grade attach (after interactive controls paint).
                 else:
-                    st.info("Loading recommendation cards…")
+                    _solo_cards_loading_note = st.empty()
+                    _solo_cards_loading_note.info("Loading recommendation cards…")
+                    # Reserve the full-width card row here. The cards are scored further down this run (after a
+                    # refresh / restore nothing is cached yet) and used to paint in the narrow board |
+                    # recommendations column — the "old layout" with letter-wrapped names (owner QA 2026-11-29).
+                    # The Shared drafting screen already fills a top slot from the same call sites.
+                    if _shared_top_cards is None:
+                        _shared_top_cards = st.container()
                     if _cache_only_recs:
                         st.session_state["_solo_deferred_pool_after_clock"] = True
                         st.session_state["_solo_deferred_full_rerun_pending"] = True
@@ -29292,6 +29300,8 @@ elif active_page == "Live Draft Room":
                                                     )
                                                 )
                                             st.session_state["_live_draft_rec_cards_inline"] = _inline_ok
+                                            if _inline_ok and _solo_cards_loading_note is not None:
+                                                _solo_cards_loading_note.empty()  # the cards are in the top row now
                                             st.session_state[
                                                 "_live_draft_rec_queue_interactive_owner"
                                             ] = "paint_body_script_run_inline"
