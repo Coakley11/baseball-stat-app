@@ -68,7 +68,7 @@ class DropEndedCodeTests(unittest.TestCase):
     def test_an_ended_code_is_dropped(self) -> None:
         session = {"active_shared_draft_room_code": ENDED, "live_draft_room": solo_room(), **tombstones()}
         self.assertEqual(drop_ended_shared_room_code(session, reason="t"), ENDED)
-        self.assertNotIn("active_shared_draft_room_code", session)
+        self.assertFalse(session.get("active_shared_draft_room_code"))
 
     def test_a_live_shared_rooms_code_is_kept(self) -> None:
         session = {"active_shared_draft_room_code": "LIVE01", "live_draft_room": shared_room("LIVE01"), **tombstones()}
@@ -82,7 +82,7 @@ class DropEndedCodeTests(unittest.TestCase):
     def test_starting_solo_clears_any_shared_code_but_a_shared_room_never_does(self) -> None:
         session = {"active_shared_draft_room_code": "LIVE01"}
         self.assertEqual(clear_shared_code_for_solo(session, solo_room(), reason="t"), "LIVE01")
-        self.assertNotIn("active_shared_draft_room_code", session)
+        self.assertFalse(session.get("active_shared_draft_room_code"))
         session = {"active_shared_draft_room_code": "LIVE01"}
         self.assertEqual(clear_shared_code_for_solo(session, shared_room("LIVE01"), reason="t"), "")
         self.assertEqual(session["active_shared_draft_room_code"], "LIVE01")
@@ -146,7 +146,10 @@ class EveryRemovalPathKeepsTheSoloDraftTests(unittest.TestCase):
         session = self._session()
         self.assertEqual(drop_ended_shared_room_code(session, reason="t"), ENDED)
         for key in ("active_shared_draft_room_code", "shared_room_code", "draft_room_shared_meta"):
-            self.assertNotIn(key, session)
+            self.assertFalse(session.get(key), key)
+            # Overwritten, not removed: the cloud save merges onto the stored record, so a removed key would survive
+            # there and come back on the next sign-in.
+            self.assertIn(key, session)
         from draft_room_context import resolve_shared_room_code
 
         self.assertEqual(resolve_shared_room_code(session), "")
@@ -180,6 +183,20 @@ class EveryRemovalPathKeepsTheSoloDraftTests(unittest.TestCase):
         resolve_live_draft_lifecycle(session)
         self.assertIs(session.get("live_draft_room"), room)
         self.assertIn("live_draft_state", session)
+
+
+class StoredRecordTests(unittest.TestCase):
+    def test_the_cleared_code_replaces_the_stored_value_in_the_cloud_merge(self) -> None:
+        from suite_storage_supabase import _merge_full_session_preserve_richer_draft
+
+        stored = {"active_shared_draft_room_code": ENDED, "draft_room_shared_meta": {"room_code": ENDED}}
+        session = {"active_shared_draft_room_code": ENDED, "draft_room_shared_meta": {"room_code": ENDED},
+                   "live_draft_room": solo_room(), **tombstones()}
+        drop_ended_shared_room_code(session, reason="t")
+        outgoing = {k: session[k] for k in ("active_shared_draft_room_code", "draft_room_shared_meta")}
+        merged = _merge_full_session_preserve_richer_draft(stored, outgoing)
+        self.assertFalse(merged.get("active_shared_draft_room_code"))
+        self.assertFalse((merged.get("draft_room_shared_meta") or {}).get("room_code"))
 
 
 if __name__ == "__main__":

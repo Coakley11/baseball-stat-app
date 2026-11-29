@@ -855,6 +855,15 @@ def shared_room_pool_is_rebuildable(session: dict[str, Any]) -> bool:
     (session stash, local pool file, unified pool), as every guest already does, so the
     workspace save need not carry it. Solo has no such rebuild and keeps its pool."""
     try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(session.get(LIVE_DRAFT_ROOM_KEY)) or room_is_solo(session.get(LIVE_DRAFT_STATE_KEY)):
+            # A leftover Shared code must never make a Solo save drop the only pool it has (QA 2026-11-29: the
+            # canonical save carried 0 pool rows while an ended room's code was still in the session).
+            return False
+    except ImportError:
+        pass
+    try:
         from draft_room_context import is_multiplayer_draft_active
 
         return bool(is_multiplayer_draft_active(session))

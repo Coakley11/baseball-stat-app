@@ -78,10 +78,16 @@ def _session_codes(session: dict[str, Any]) -> dict[str, str]:
 
 
 def _clear_code_keys(session: dict[str, Any], codes: set[str]) -> list[str]:
+    """Overwrite (never just remove) the keys holding these codes.
+
+    The cloud save merges the outgoing workspace onto the stored one (``dict(stored).update(outgoing)``), so a key
+    that is merely popped from the session is absent from the save and the stale value survives in the stored
+    record — the next sign-in restored it (QA trace 2026-11-29). An empty value is saved and replaces it.
+    """
     cleared = []
     for key, value in _session_codes(session).items():
         if value and value in codes:
-            session.pop(key, None)
+            session[key] = {} if key == SHARED_META_KEY else ""
             cleared.append(key)
     return cleared
 
