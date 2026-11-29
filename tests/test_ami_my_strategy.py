@@ -264,10 +264,15 @@ class ReadOnlyTests(_Base):
 
     def test_no_question_writes_storage_or_the_session(self) -> None:
         work.edit(self.s, "P", v2.move, "Pete Alonso", 0)  # an unsaved working copy must survive untouched
+        # A3/A4 (2026-11-28): a request to change a strategy leaves only a session-only *proposal*; nothing is
+        # stored until the user presses Save (tests/test_ami_a3_confirmed_saves.py, test_ami_a4_ranking_changes.py).
+        from ami_assistant.strategy_proposals import PROPOSAL_KEY, RESULT_KEY
+
+        skip = {SESSION_KEY, PROPOSAL_KEY, RESULT_KEY}
         for q in self.QUESTIONS:
-            before = copy.deepcopy({k: v for k, v in self.s.items() if k != SESSION_KEY})
+            before = copy.deepcopy({k: v for k, v in self.s.items() if k not in skip})
             self.ask(q)
-            self.assertEqual({k: v for k, v in self.s.items() if k != SESSION_KEY}, before, q)
+            self.assertEqual({k: v for k, v in self.s.items() if k not in skip}, before, q)
         self.assertEqual(self.writes(), [])
 
     def test_every_strategy_tool_is_registered_read_only(self) -> None:
