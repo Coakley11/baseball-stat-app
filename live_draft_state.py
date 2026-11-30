@@ -803,12 +803,19 @@ def live_draft_get_available(room: dict[str, Any] | None) -> pd.DataFrame:
         if isinstance(row, dict) and str(row.get("fullName") or row.get("Player") or "").strip()
     }
     out = pool.copy()
-    if drafted_ids and "playerID" in out.columns:
-        out = out[~out["playerID"].astype(str).str.strip().isin(drafted_ids)].copy()
-    name_col = "fullName" if "fullName" in out.columns else ("Player" if "Player" in out.columns else None)
-    if name_col and drafted_names:
-        # Always apply name fallback so ID mismatches cannot leave drafted stars available.
-        out = out[~out[name_col].astype(str).str.strip().str.lower().isin(drafted_names)].copy()
+    try:
+        from live_draft_player_identity import drafted_pool_mask
+
+        # By stable ID when the board row's ID is in this pool; by exact / normalized name only when it is not
+        # (fast-pool synthetic IDs, "Bobby Witt Jr." vs "Bobby Witt"). Two players sharing a name (the two Max
+        # Muncys) stay apart because the drafted one is matched by its ID (QA 2026-11-29).
+        out = out[~drafted_pool_mask(out, list(room.get("draft_board") or []), drafted_ids)].copy()
+    except ImportError:
+        if drafted_ids and "playerID" in out.columns:
+            out = out[~out["playerID"].astype(str).str.strip().isin(drafted_ids)].copy()
+        name_col = "fullName" if "fullName" in out.columns else ("Player" if "Player" in out.columns else None)
+        if name_col and drafted_names:
+            out = out[~out[name_col].astype(str).str.strip().str.lower().isin(drafted_names)].copy()
     if isinstance(out, pd.DataFrame) and out.columns.duplicated().any():
         dupes = [str(c) for c in out.columns[out.columns.duplicated()].tolist()]
         room["_live_draft_pool_column_diag"] = {
@@ -854,6 +861,15 @@ def shared_room_pool_is_rebuildable(session: dict[str, Any]) -> bool:
     """True for a Shared room: its player pool is rebuilt from the room's pool sources
     (session stash, local pool file, unified pool), as every guest already does, so the
     workspace save need not carry it. Solo has no such rebuild and keeps its pool."""
+    try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(session.get(LIVE_DRAFT_ROOM_KEY)) or room_is_solo(session.get(LIVE_DRAFT_STATE_KEY)):
+            # A leftover Shared code must never make a Solo save drop the only pool it has (QA 2026-11-29: the
+            # canonical save carried 0 pool rows while an ended room's code was still in the session).
+            return False
+    except ImportError:
+        pass
     try:
         from draft_room_context import is_multiplayer_draft_active
 
@@ -1492,6 +1508,14 @@ def _room_blocked_from_auto_restore(
     except ImportError:
         pass
     try:
+        from live_draft_stale_shared_code import room_is_solo
+
+        if room_is_solo(room):
+            # A Solo room has no share code: the session's (possibly ended) Shared code is not its identity.
+            code = ""
+    except ImportError:
+        pass
+    try:
         from live_draft_termination import is_live_draft_permanently_retired
 
         if is_live_draft_permanently_retired(
@@ -1582,6 +1606,12 @@ def clear_uninhabitable_in_progress_stub(
 
 
 def _prepare_live_draft_state_body(session: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        from live_draft_stale_shared_code import drop_ended_shared_room_code
+
+        drop_ended_shared_room_code(session, reason="prepare_live_draft_state")
+    except Exception:
+        pass
     try:
         import streamlit as st_mod  # noqa: WPS433
 
@@ -1931,6 +1961,25 @@ def apply_cloud_live_draft_state_if_allowed(session: dict[str, Any], state: dict
     return True
 
 
+def _page_room_with_canonical_pool(session: dict[str, Any], blob: Any) -> Any:
+    """The page-filter room copy is saved without its pool; the canonical blob of the same draft carries it.
+
+    When the page copy has no pool and the canonical live draft (restored from the same save) is the same draft
+    with a pool, restore from the canonical blob so a Solo draft never comes back with an empty pool.
+    """
+    if not isinstance(blob, dict) or (blob.get("pool_records") or blob.get("pool") is not None):
+        return blob
+    canon = session.get(LIVE_DRAFT_STATE_KEY)
+    if not isinstance(canon, dict):
+        return blob
+    same = str(canon.get("draft_room_id") or "") == str(blob.get("draft_room_id") or "") and bool(
+        blob.get("draft_room_id")
+    )
+    if same and canon.get("pool_records"):
+        return canon
+    return blob
+
+
 def restore_live_draft_page_filters(session: dict[str, Any], store: dict[str, Any]) -> bool:
     """Restore Live Draft Room settings and (when available) the active draft room state.
 
@@ -1978,6 +2027,7 @@ def restore_live_draft_page_filters(session: dict[str, Any], store: dict[str, An
     blob = snapshot.get(LIVE_DRAFT_ROOM_KEY)
     if not is_persisted_room_blob(blob):
         return settings_restored
+    blob = _page_room_with_canonical_pool(session, blob)
     allowed, block_reason = live_draft_restore_allowed(session, blob if isinstance(blob, dict) else None, source="page_filter")
     if not allowed:
         preserved = _apply_auth_blocked_restore_without_clearing_runtime(
@@ -2110,14 +2160,19 @@ def enrich_save_payload_with_live_draft(
     had_payload = bool(_peek_live_draft_blob(state))
     out = copy.deepcopy(state) if copy_input else state
     out[LIVE_DRAFT_STATE_KEY] = copy.deepcopy(safe_blob)
-    out[LIVE_DRAFT_ROOM_KEY] = copy.deepcopy(safe_blob)
+    # The player pool is saved once, in the canonical blob above. The two mirror copies used to carry it too:
+    # three ~3 MB copies made every save ~10 MB, and signed-in saves to Supabase timed out (client 15 s read
+    # timeout / Postgres statement timeout), so picks never reached the cloud (QA 2026-11-29). Restore reads the
+    # canonical blob first and the page-filter restore takes the pool from it (restore_live_draft_page_filters).
+    mirror = copy_room_without_pool(safe_blob)
+    out[LIVE_DRAFT_ROOM_KEY] = mirror
     pf = out.setdefault("page_filter_state", {})
     if not isinstance(pf, dict):
         pf = {}
         out["page_filter_state"] = pf
     block = pf.setdefault(LIVE_DRAFT_PAGE_BLOCK, {})
     if isinstance(block, dict):
-        block[LIVE_DRAFT_ROOM_KEY] = copy.deepcopy(safe_blob)
+        block[LIVE_DRAFT_ROOM_KEY] = copy.deepcopy(mirror)
         # Never read back (restore uses the top-level canonical blob); older saves carried
         # a full room + pool here.
         block.pop(LIVE_DRAFT_STATE_KEY, None)

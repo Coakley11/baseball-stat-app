@@ -212,6 +212,12 @@ def prepare_global_draft_context(session: dict[str, Any]) -> dict[str, Any]:
             session.pop("active_shared_draft_room_code", None)
             return get_global_draft_context(session)
 
+    try:
+        from live_draft_stale_shared_code import drop_ended_shared_room_code
+
+        drop_ended_shared_room_code(session, reason="prepare_global_draft_context")
+    except Exception:
+        pass
     restored_code = restore_persisted_shared_room_membership(session)
     try:
         from draft_room_runtime_diagnostics import note_prepare_global_rehydrate

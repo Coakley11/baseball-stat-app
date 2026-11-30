@@ -24875,6 +24875,14 @@ elif active_page == "Live Draft Room":
                                 pass
 
                         stamp_room_setup_mode(new_room, st.session_state)
+                        # A new Solo draft leaves any Shared room (a leftover ended code made the
+                        # new draft look ended after the next sync — owner QA 2026-11-29).
+                        try:
+                            from live_draft_stale_shared_code import clear_shared_code_for_solo
+
+                            clear_shared_code_for_solo(st.session_state, new_room, reason="solo_create")
+                        except Exception:
+                            pass
                         try:
                             from live_draft_solo_create import note_timed_step
 
@@ -27219,6 +27227,14 @@ elif active_page == "Live Draft Room":
                         f"**{cfg.get('league_name', 'League')}** · "
                         f"Pick {pick_num} of {total_picks}"
                     )
+            # Cloud-save status (saved / saving / not saved + Retry). Always one keyed container so the elements
+            # below, including the clock fragment, keep a stable position on every run.
+            try:
+                from live_draft_save_status import render_save_status
+
+                render_save_status(st, st.session_state, room)
+            except Exception:
+                pass
             if _draft_in_progress and not _draft_is_complete:
                 # Same strip in Solo and Shared: on the clock, up next, your next pick, recent picks.
                 # Read-only on the room; the viewer's team is the one resolved above (Shared: the seat).
@@ -27405,6 +27421,7 @@ elif active_page == "Live Draft Room":
         # The recommendation cards and Manual Pick follow in their own slots (filled from their
         # call sites in the rec column, after the cards are prepared for this pick).
         _shared_top_clock = _shared_top_cards = _shared_top_manual = None
+        _solo_cards_loading_note = None
         if _shared_drafting_view and not _solo_recs_here:
             _shared_top_clock = st.container()
             if str(user_team or "").strip() not in ("", "—"):
@@ -27773,7 +27790,14 @@ elif active_page == "Live Draft Room":
                     # race manual Draft Player commits. End-of-page deferred upgrade
                     # owns the Player Grade attach (after interactive controls paint).
                 else:
-                    st.info("Loading recommendation cards…")
+                    _solo_cards_loading_note = st.empty()
+                    _solo_cards_loading_note.info("Loading recommendation cards…")
+                    # Reserve the full-width card row here. The cards are scored further down this run (after a
+                    # refresh / restore nothing is cached yet) and used to paint in the narrow board |
+                    # recommendations column — the "old layout" with letter-wrapped names (owner QA 2026-11-29).
+                    # The Shared drafting screen already fills a top slot from the same call sites.
+                    if _shared_top_cards is None:
+                        _shared_top_cards = st.container()
                     if _cache_only_recs:
                         st.session_state["_solo_deferred_pool_after_clock"] = True
                         st.session_state["_solo_deferred_full_rerun_pending"] = True
@@ -29284,6 +29308,8 @@ elif active_page == "Live Draft Room":
                                                     )
                                                 )
                                             st.session_state["_live_draft_rec_cards_inline"] = _inline_ok
+                                            if _inline_ok and _solo_cards_loading_note is not None:
+                                                _solo_cards_loading_note.empty()  # the cards are in the top row now
                                             st.session_state[
                                                 "_live_draft_rec_queue_interactive_owner"
                                             ] = "paint_body_script_run_inline"
@@ -29866,19 +29892,37 @@ elif active_page == "Live Draft Room":
                     st.session_state.pop("_pending_manual_draft_pick", None)
                 _pending_manual_pick = False
             # Force workspace disk save so browser reload keeps Draft Complete.
-            if st.session_state.pop("_live_draft_complete_persist_pending", None) or not st.session_state.get(
-                "_live_draft_complete_disk_committed"
+            # The completed draft must reach the account, not just be attempted once: the flag was set even when
+            # that save failed (and was not per draft), so an immediate refresh reopened the draft at its last
+            # pick (signed-in QA 2026-11-29). Mark this draft committed only once its save is confirmed; until
+            # then retry on later runs (at most every 5 s).
+            _complete_did = str(room.get("draft_room_id") or "")
+            _complete_pending = bool(st.session_state.pop("_live_draft_complete_persist_pending", None))
+            _complete_done = st.session_state.get("_live_draft_complete_disk_committed") == _complete_did
+            _complete_last = float(st.session_state.get("_live_draft_complete_commit_last_try") or 0)
+            if _complete_pending or (
+                not _complete_done and (__import__("time").time() - _complete_last) >= 5.0
             ):
                 try:
                     from live_draft_state import commit_live_draft_room
 
-                    commit_live_draft_room(
+                    st.session_state["_live_draft_complete_commit_last_try"] = __import__("time").time()
+                    _complete_trace = commit_live_draft_room(
                         st,
                         st.session_state,
                         room,
                         reason="draft_complete",
                     )
-                    st.session_state["_live_draft_complete_disk_committed"] = True
+                    try:
+                        from suite_storage_config import cloud_storage_enabled as _cse
+
+                        _complete_cloud_on = bool(_cse())
+                    except Exception:
+                        _complete_cloud_on = False
+                    if bool((_complete_trace or {}).get("cloud")) or (
+                        not _complete_cloud_on and bool((_complete_trace or {}).get("saved"))
+                    ):
+                        st.session_state["_live_draft_complete_disk_committed"] = _complete_did
                 except Exception:
                     pass
             try:
@@ -30281,6 +30325,23 @@ elif active_page == "Live Draft Room":
         except ImportError:
             pass
     except ImportError:
+        pass
+
+    # The final pick can be committed late in this run (expired-clock Auto Pick) after the top of the page was
+    # painted with that pick still on the clock; nothing else reruns a Solo page whose timer owns the clock, so
+    # it stayed on "Pick N of N" instead of Draft Complete (signed-in QA 2026-11-29). Once per draft, rerun.
+    try:
+        _end_room = st.session_state.get("live_draft_room")
+        _end_id = str((_end_room or {}).get("draft_room_id") or "") if isinstance(_end_room, dict) else ""
+        if (
+            _end_id
+            and str((_end_room or {}).get("status") or "").strip().lower() in ("complete", "completed")
+            and not bool(globals().get("_draft_is_complete", True))
+            and st.session_state.get("_solo_completion_full_rerun_for") != _end_id
+        ):
+            st.session_state["_solo_completion_full_rerun_for"] = _end_id
+            st.rerun()
+    except Exception:
         pass
 
     if st.session_state.pop("_live_draft_defer_full_rerun", None):

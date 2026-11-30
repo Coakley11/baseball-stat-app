@@ -620,6 +620,12 @@ def save_cloud_full_session(
     failure = cloud_read_failure(ss)
     if failure is not None:
         try:
+            from live_draft_save_status import record_cloud_failed
+
+            record_cloud_failed(ss, "cloud_read_failed")
+        except Exception:
+            pass
+        try:
             if ss is not None:
                 ss[CLOUD_WRITE_BLOCKED_KEY] = {"reason": "cloud_read_failed", "since": failure.get("at")}
                 _note_write_refused(ss, "cloud_read_failed")
@@ -642,6 +648,8 @@ def save_cloud_full_session(
             _record_cloud_write_error("cloud_app_key_not_writable")
             return False
         fresh = load_cloud_full_session_status(app_id, force=True)
+        if fresh.status == CLOUD_READ_OK:
+            adopt_interrupted_own_write(ss, fresh.updated_at, app_id=app_id)
         if fresh.status in (CLOUD_READ_ERROR, CLOUD_READ_NOT_READY):
             if ss is not None:
                 ss[CLOUD_WRITE_BLOCKED_KEY] = {
@@ -697,6 +705,12 @@ def save_cloud_full_session(
                         allow_empty=allow_empty,
                     )
             if not plan.allowed:
+                try:
+                    from live_draft_save_status import record_cloud_failed
+
+                    record_cloud_failed(ss, f"{plan.reason}:{plan.detail}")
+                except Exception:
+                    pass
                 if ss is not None:
                     ss[CLOUD_WRITE_BLOCKED_KEY] = {"reason": plan.reason, "detail": plan.detail}
                     _note_write_refused(ss, plan.reason, plan.detail)
@@ -713,12 +727,23 @@ def save_cloud_full_session(
                 metrics=metrics,
                 skip_metrics_merge_read=skip_metrics_merge_read,
                 expected_updated_at="" if plan.expected_updated_at is None else str(plan.expected_updated_at),
+                session=ss if writable else None,
             )
             if wrote is not False:
+                if getattr(plan, "kept_newer_live_draft", False) and ss is not None:
+                    # The account had more picks of this draft than this session: show them on the next rerun.
+                    ss[wm.REAPPLY_KEY_PREFIX + app_id] = True
+                    ss["_suite_cloud_kept_newer_live_draft"] = True
                 break
             # Another write landed between our read and our write: read again and merge once more.
             fresh = load_cloud_full_session_status(app_id, force=True)
             if attempt or fresh.status != CLOUD_READ_OK or wm.merge_base(ss, app_id) is None:
+                try:
+                    from live_draft_save_status import record_cloud_failed
+
+                    record_cloud_failed(ss, "cloud_revision_conflict")
+                except Exception:
+                    pass
                 _record_cloud_write_error("cloud_revision_conflict")
                 if ss is not None:
                     ss[CLOUD_WRITE_BLOCKED_KEY] = {"reason": "cloud_revision_conflict"}
@@ -726,6 +751,14 @@ def save_cloud_full_session(
                 return False
         invalidate_cloud_full_session_cache(app_id)
         observed = load_cloud_full_session_status(app_id, force=True)
+        if ss is not None:
+            ss.pop(PENDING_OWN_WRITE_KEY, None)
+            try:
+                from live_draft_save_status import record_cloud_saved
+
+                record_cloud_saved(ss, plan.state)
+            except Exception:
+                pass
         if writable and observed.status in (CLOUD_READ_OK, CLOUD_READ_NOT_FOUND):
             note_cloud_revision_seen(
                 ss,
@@ -744,6 +777,12 @@ def save_cloud_full_session(
             ss.pop(CLOUD_WRITE_BLOCKED_KEY, None)
         return True
     except Exception as exc:
+        try:
+            from live_draft_save_status import record_cloud_failed
+
+            record_cloud_failed(_streamlit_session(), f"{type(exc).__name__}: {exc}")
+        except Exception:
+            pass
         _record_cloud_write_error(exc)
         return False
 
@@ -780,6 +819,7 @@ def _rebase_onto_cloud(
     if base is None or not seen_cloud_revision(ss):
         return None
     merged, conflicts = wm.three_way_merge(base, local, fresh.state)
+    conflicts = wm.prefer_newer_live_draft(merged, conflicts, local, fresh.state)
     if wm.board_conflicted(conflicts):
         return None
     if _reason_base(save_reason) in BOARD_MUTATION_REASONS and any(
@@ -813,6 +853,71 @@ def _metrics_snapshot(storage: Any, app_id: str) -> dict[str, Any] | None:
     return snapshot if isinstance(snapshot, dict) else None
 
 
+PENDING_OWN_WRITE_KEY = "_suite_cloud_pending_own_write"
+
+
+def _same_instant(a: str | None, b: str | None) -> bool:
+    """Two revision strings for the same instant (PostgREST trims trailing zeros of the microseconds)."""
+    if not a or not b:
+        return False
+    if str(a).strip() == str(b).strip():
+        return True
+    return abs(parse_persist_timestamp(a) - parse_persist_timestamp(b)) < 5e-7
+
+
+def adopt_interrupted_own_write(ss: Any, fresh_updated_at: str | None, *, app_id: str = "baseball") -> bool:
+    """A save stopped by a Streamlit rerun after its write landed never recorded the new revision, so every
+    later save in that session was refused as "stale" and nothing reached the cloud again (QA 2026-11-29).
+
+    The revision each conditional write will store is recorded in the session before the write is sent. When
+    the stored revision is exactly that token, for this account record, and this session's seen revision is the
+    one that write expected, it is this session's own write: adopt it as seen. Any other newer revision (another
+    tab or device) is still refused as before. The pending record is always cleared.
+    """
+    try:
+        from workspace_cloud_guard import cloud_record_identity, note_cloud_revision_seen, seen_cloud_revision
+
+        if ss is None or not hasattr(ss, "get"):
+            return False
+        pending = ss.get(PENDING_OWN_WRITE_KEY)
+        if not isinstance(pending, dict):
+            return False
+        ss.pop(PENDING_OWN_WRITE_KEY, None)
+        if str(pending.get("record") or "") != cloud_record_identity(ss):
+            return False
+        if not _same_instant(fresh_updated_at, pending.get("token")):
+            return False
+        if not _same_instant(seen_cloud_revision(ss), pending.get("expected")):
+            return False
+        note_cloud_revision_seen(ss, fresh_updated_at)
+        written = pending.get("state")
+        if isinstance(written, dict):
+            # As after any successful write: the merge base is what this session wrote. Left stale, the next
+            # workspace merge saw both sides change the Live Draft and pinned saves to the account's side.
+            try:
+                import workspace_merge as wm
+
+                wm.record_base(ss, app_id, written)
+            except Exception:
+                pass
+        ss["_suite_cloud_adopted_own_write"] = {"revision": str(fresh_updated_at or "")}
+        return True
+    except Exception:
+        return False
+
+
+def _note_pending_own_write(ss: Any, token: str | None, expected: str | None, state: Any = None) -> None:
+    try:
+        from workspace_cloud_guard import cloud_record_identity
+
+        if ss is not None and hasattr(ss, "__setitem__") and token and expected:
+            ss[PENDING_OWN_WRITE_KEY] = {"token": str(token), "expected": str(expected),
+                                         "record": cloud_record_identity(ss),
+                                         "state": state if isinstance(state, dict) else None}
+    except Exception:
+        pass
+
+
 def _save_guarded_state(
     storage: Any,
     app_key: str,
@@ -822,6 +927,7 @@ def _save_guarded_state(
     metrics: dict[str, Any],
     skip_metrics_merge_read: bool,
     expected_updated_at: str | None,
+    session: Any = None,
 ) -> bool:
     import inspect
 
@@ -832,8 +938,16 @@ def _save_guarded_state(
         "skip_metrics_merge_read": skip_metrics_merge_read,
     }
     try:
-        if "expected_updated_at" in inspect.signature(storage.save_current_state).parameters:
+        params = inspect.signature(storage.save_current_state).parameters
+        if "expected_updated_at" in params:
             kwargs["expected_updated_at"] = expected_updated_at
+            token_fn = getattr(storage, "next_state_revision", None)
+            if expected_updated_at and "revision_token" in params and callable(token_fn):
+                token = token_fn(expected_updated_at)
+                kwargs["revision_token"] = token
+                # Recorded before the write is sent: a rerun can stop this run right after the write lands.
+                _note_pending_own_write(session, token, expected_updated_at,
+                                        (metrics or {}).get(FULL_SESSION_KEY) if isinstance(metrics, dict) else None)
     except (TypeError, ValueError):
         pass
     wrote = storage.save_current_state(app_key, **kwargs)
