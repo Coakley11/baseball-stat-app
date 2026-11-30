@@ -88,3 +88,65 @@ Draft Assistant contexts, Simulated Next Pick, AMI panel (proposal boxes, coachi
 - Still unverified: signed-in + Supabase path (QA project down), Shared draft invite/sync (needs two signed-in
   accounts), completing and saving a full draft, existing saved drafts from the Saved Draft Library.
 - Evidence: `C:\tmp\bb-qa-evidence\baseball-20261129\` (restart-test-5/6, local-mode-final: JSON + screenshots).
+
+## 2026-11-29 evening — Live Draft stabilization merged to Dev `49539eb` (owner-approved)
+
+Owner's hosted test of Dev `6db0d2f` failed (layout switching mid-draft, refresh → setup, Draft Room Simulator
+navigation). With the QA Supabase project restored, signed-in browser QA reproduced every symptom and traced the
+causes (diagnostic hook outside the app code + temporary in-code logging in a never-committed copy).
+
+| Root cause | Fix (branch `fix/live-draft-stale-shared-code`) |
+|---|---|
+| An ended Shared room's code stayed saved and was restored next to a Solo draft: tombstone checks, the sidebar return card and the stale-membership repair removed the Solo room; the page used the Shared layout; Solo saves dropped the pool. Popped keys survived the cloud merge. | `68b01b8` `95ba20c` `1240b5c` `c590562` |
+| The player pool was saved three times (~10.6 MB per save): Supabase ReadTimeout / statement timeout, 0 of 9 cloud saves in one session | `815ef0a` (pool once, ~0.8 MB) |
+| First page after a refresh/restore painted cards in the narrow board column | `b42fb96` |
+| A rerun stopping a save after its write landed left the seen revision behind → every later save refused as "stale" | `abd5cfe` |
+| Fast market pool (FantasyPros spellings, synthetic IDs) → projection pool swap made drafted players available again (Bobby Witt / Bobby Witt Jr.); exact-name fallback hid the second Max Muncy | `9bb53a8` |
+| A stale read + rebase merge wrote an older snapshot (15 picks over 16) and pinned later saves to it | `8e68edb` |
+| Completion save marked done even when it failed; page stayed on "Pick N of N" when the final pick landed in the clock fragment / late in a run | `8be6cc7` `0b15aef` `8838a2b` |
+| No visibility of failed cloud saves | `8be6cc7` (Saved / Saving / Not saved + Retry) |
+
+Stale-write rule scope: only `live_draft_state` of the same draft, only when one non-empty pick list is an exact prefix
+of the other. Live Draft has no undo; Simulator undo / pick corrections act on the Simulator board (and fork a
+live-derived board into a mock); resets empty the board and are never treated as older.
+
+**Signed-in browser verification (QA project, final commit `8838a2b`)** — 🔬
+
+| Step | Desktop | Phone |
+|---|---|---|
+| Start, every pick saved (Supabase ≤ 1 pick behind) | ✅ | ✅ |
+| Full-width cards at every pick incl. after reloads | ✅ | ✅ |
+| Draft Assistant / Draft Room Simulator mid-draft and back | ✅ | ✅ |
+| Refresh + sign-in mid-draft and near the end: all picks kept | ✅ | ✅ |
+| Restart with local disk wiped (Supabase only): all picks kept | ✅ | ✅ |
+| Final pick: completed draft in Supabase within 0.3 s, Draft Complete shown | ✅ | ✅ |
+| Refresh / restart after completion restore Draft Complete | ✅ | ✅ |
+| Simulator and Saved Draft Library after completion | ✅ | ✅ |
+
+Shared (host qa_danny desktop + guest qa_other phone): join by room code ✅, both screens in sync for 28 picks ✅,
+guest and host refresh + sign-in back at the same pick ✅, both see Draft Complete and Supabase holds the completed
+room ✅, host's next Solo draft is Solo with no stored Shared code and the guest's record is untouched ✅.
+
+Tests: 210 related files — no new failures vs Dev (fix 2155 passed / 109 failed vs Dev 2097 / 112; 3
+`test_workflow_persist_guard` tests now pass). Merge checks on `49539eb`: 83 stabilization tests pass; account /
+workspace / anonymous / cross-user / fantasy-context isolation suites pass; 2 failures in
+`test_baseball_auth_workspace_regression.py` are pre-existing on Dev `6db0d2f` (billing widget / account controls).
+
+**Still to do / known minor issues**
+- 🚧 Natural timer-expiration test on the final version: the final runs used Auto Pick Now for computer teams; 60 s
+  clock expiry passed only on earlier commits of the branch. Run one full natural-clock draft on Dev `49539eb`.
+- Minor: AMI context TypeError logged on Draft Assistant (`your_next_pick` None; caught, page works).
+- Minor: the large clock banner can lag one pick behind the header right after a computer pick.
+- Minor: `draft_pick_deferred:*` saves are not covered by the post-restore cooldown bypass (the next pick save
+  carries the pick).
+- Minor: other Shared clean-ups still pop shared-code keys; the save now writes empty values, which covers the stored
+  record.
+- Owner: recovery of the 2026-11-29 hosted draft (read-only production query
+  `C:\tmp\bb-qa-evidence\baseball-20261129\owner_draft_recovery_check_READONLY.sql`).
+
+Kept separate (not on Dev): AMI A3–A5, Waiver Wire planned moves, fantasy context / Draft Assistant slots, research
+filter, Simulated Next Pick (`qa/integration-20261128`), ML fix + E4 (`resume/ml-e4-on-secure-dev`), monetization.
+
+Evidence: `C:\tmp\bb-qa-evidence\baseball-20261129\` — signed-in-*, start-trace-*, code-trace-*, completion-diag-1,
+final-desktop-3, final-phone-2, shared-final (JSON results, screenshots, server logs); test scripts in `qa-scripts/`,
+diagnostic hook in `diag-hook/`.
