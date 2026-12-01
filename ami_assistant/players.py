@@ -195,7 +195,7 @@ def find_player_mentions(
     i = 0
     while i < len(tokens):
         matched = False
-        for n in (3, 2):
+        for n in (4, 3, 2):
             chunk = tokens[i:i + n]
             if len(chunk) < n:
                 continue

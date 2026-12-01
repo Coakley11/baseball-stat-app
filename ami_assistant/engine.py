@@ -70,6 +70,51 @@ def ask(
             dataset = dataset_from_yearly(yearly_df) if yearly_df is not None else load_standalone_dataset()
         timings["dataset_ms"] = _ms(t)
 
+        # A3: "save this finding to my Power-Hitting strategy" → a proposal the user confirms (or dismisses)
+        # in the panel. Building it reads only; the write happens in the Save button's handler. Not added
+        # as a conversation turn, so "save that" keeps meaning the research answer the user just read.
+        if session_state is not None:
+            from ami_assistant.strategy_proposals import handle_save_request
+
+            t = time.perf_counter()
+            proposed = handle_save_request(session, q, dataset=dataset)
+            if proposed is not None:
+                timings["proposal_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                return AmiResponse(
+                    answer=proposed, intent="strategy_save", grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                    tools=[{"tool": "strategy_save_proposal", "ok": True, "ms": timings["proposal_ms"],
+                            "error_code": ""}],
+                    context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
+                )
+
+        # A5: a strategic objective ("I want to build a strategy around power hitters") or a coaching
+        # follow-up. Read-only: candidates come from the registry's tools; saving goes through proposals.
+        if session_state is not None:
+            from ami_assistant.strategy_coach import handle_coach
+
+            coach_log: list[dict[str, Any]] = []
+
+            def _coach_call(name: str, args: dict[str, Any]) -> Any:
+                res = REGISTRY.call(name, args, dataset=dataset, session=session, entitlement=entitlement)
+                coach_log.append({"tool": name, "ok": res.ok, "ms": res.elapsed_ms, "error_code": res.error_code})
+                return res
+
+            t = time.perf_counter()
+            coached = handle_coach(session, q, dataset=dataset, call=_coach_call, page=ctx.page)
+            if coached is not None:
+                timings["coach_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                if remember:
+                    conv.add_turn(Turn(q, coached, "strategy_coach", "app_data", [c["tool"] for c in coach_log]))
+                    save_conversation(session_state, conv)
+                return AmiResponse(
+                    answer=coached, intent="strategy_coach", grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""), tools=coach_log,
+                    context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
+                )
+
         # A2: "compare my top two first basemen" → players resolved from the user's own strategy first.
         t = time.perf_counter()
         from ami_assistant.strategy_research import (
