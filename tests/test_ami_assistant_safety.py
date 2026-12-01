@@ -225,7 +225,15 @@ class EntitlementGateTests(unittest.TestCase):
 
         tagged = {s.name: s.plan_capability for s in REGISTRY.specs() if s.plan_capability}
         draft_tools = {"get_draft_recommendations": "draft_recommendations",
-                       "explain_draft_recommendation": "draft_recommendation_explanation"}
+                       "explain_draft_recommendation": "draft_recommendation_explanation",
+                       # A6 (2026-11-30): live-draft recommendations, under the same Pro capability.
+                       # Available category leaders and category standing stay Free, like team needs.
+                       "simulate_draft_pick_effect": "draft_recommendations",
+                       "get_position_outlook": "draft_recommendations",
+                       "get_draft_alternatives": "draft_recommendations",
+                       "rank_available_for_categories": "draft_recommendations"}
+        for free_tool in ("get_available_category_leaders", "get_team_category_standing"):
+            self.assertIsNone(REGISTRY.get(free_tool).plan_capability or None)
         self.assertIsNone(REGISTRY.get("get_team_needs").plan_capability or None)  # Free, like the pages
         # A1 (2026-11-08): the user's saved strategies, gated like Draft Strategy · PRO itself.
         strategy_tools = {"list_my_strategies": "draft_strategy_library", "get_my_strategy": "draft_strategy_library",
