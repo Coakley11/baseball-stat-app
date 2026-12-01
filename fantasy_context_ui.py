@@ -24,10 +24,10 @@ FANTASY_RESEARCH_SYNC_KEY = "use_active_league_context_waiver_filter"
 # Shown as "Available Players Only" (formerly "Research Mode"); same setting, same behaviour.
 FANTASY_RESEARCH_SYNC_LABEL = "Available Players Only — hide drafted and rostered players on Insights pages"
 FANTASY_RESEARCH_SYNC_HELP = (
-    "ON: Trend Value, Valuation, Sleepers & Busts and Compare Players list only players who are "
+    "ON: Trend Value, Valuation and Sleepers & Busts list only players who are "
     "still available in your current draft source (Live Draft, Simulator board, or Active Draft / "
     "League). OFF: those pages show every player, including drafted ones, for general analysis. "
-    "Historical Explorer, Career Totals and Leaderboards always show everyone. Draft Assistant "
+    "Compare Players, Historical Explorer, Career Totals and Leaderboards always show everyone. Draft Assistant "
     "always hides players already drafted, whichever way this is set."
 )
 
@@ -53,12 +53,11 @@ FANTASY_CONTEXT_OVERRIDE_FOOTER = "Turn the override off to go back to your Acti
 
 RESEARCH_SYNC_INTRO = (
     "Available Players Only (formerly Research Mode) affects the Insights pages: Sleepers, "
-    "Trends, Valuation, Comparison. Historical pages always show the full database. Draft "
+    "Trends, Valuation. Compare Players and the historical pages always show every player. Draft "
     "Assistant always hides drafted players, whichever way this is set."
 )
 
 RESEARCH_SYNC_PAGES: tuple[str, ...] = (
-    "Comparison Tool",
     "Trend Value",
     "Valuation",
     "Fantasy Sleepers & Busts",

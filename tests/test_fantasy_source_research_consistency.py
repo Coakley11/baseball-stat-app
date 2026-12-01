@@ -113,7 +113,11 @@ class FantasySourceResearchConsistencyTests(unittest.TestCase):
                 ]
             }
         )
-        for page in ("Fantasy Sleepers & Busts", "Trend Value", "Valuation", "Comparison Tool"):
+        # Compare Players keeps every player (e.g. Royce Lewis vs Matt Olson on the user's roster).
+        self.assertFalse(fantasy_drafted_pool_filter_applies(session, "Comparison Tool"))
+        kept = filter_unrostered_players(session, pool, name_col="fullName", page_name="Comparison Tool")
+        self.assertIn("Francisco Lindor", set(kept["fullName"]))
+        for page in ("Fantasy Sleepers & Busts", "Trend Value", "Valuation"):
             self.assertTrue(fantasy_drafted_pool_filter_applies(session, page))
             filtered = filter_unrostered_players(session, pool, name_col="fullName", page_name=page)
             self.assertNotIn("Francisco Lindor", set(filtered["fullName"]))

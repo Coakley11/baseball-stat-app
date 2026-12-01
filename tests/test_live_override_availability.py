@@ -294,8 +294,10 @@ class StableIdExclusion(unittest.TestCase):
 
 
 class ResearchModeGatesOnlyInsights(unittest.TestCase):
-    INSIGHTS = ("Trend Value", "Valuation", "Fantasy Sleepers & Busts", "Comparison Tool")
-    HISTORICAL = ("Historical Explorer", "Career Totals", "Leaderboards", "Statistical Leaderboards")
+    INSIGHTS = ("Trend Value", "Valuation", "Fantasy Sleepers & Busts")
+    # Never narrowed (owner, 2026-11-28): research reaches drafted, rostered and opponents' players.
+    HISTORICAL = ("Historical Explorer", "Career Totals", "Leaderboards", "Statistical Leaderboards",
+                  "Comparison Tool")
 
     def _sources(self) -> dict[str, dict]:
         live = _live_session(status="complete")

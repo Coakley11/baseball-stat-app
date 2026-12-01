@@ -30,8 +30,11 @@ CORE_FANTASY_PAGES: frozenset[str] = frozenset({
 })
 
 # Draft-related research pages — Research Mode Sync only (never historical pages).
+# Available Players Only narrows these pages to players still available in the draft source.
+# Compare Players is deliberately NOT here (owner, 2026-11-28): research must reach drafted,
+# rostered and opponents' players (e.g. Royce Lewis vs Matt Olson on the user's own roster), like
+# Historical Explorer and Career Totals.
 BROADER_RESEARCH_FANTASY_PAGES: frozenset[str] = frozenset({
-    "Comparison Tool",
     "Trend Value",
     "Valuation",
     "Fantasy Sleepers & Busts",
