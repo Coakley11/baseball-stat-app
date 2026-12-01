@@ -169,3 +169,30 @@ class IsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StandingsTests(unittest.TestCase):
+    def test_room_standings_match_league_standings_for_the_stored_document(self) -> None:
+        from fantasy_season_results import finalize_period, official_standings
+        from league_discussion_ui import standings_summary
+        from tests import test_season_results as sr
+
+        ctx = sr._league()
+        sr._lineup(ctx, 1, "A", {"C": "Cal Raleigh", "OF": "Aaron Judge"}, ["Aaron Judge", "Cal Raleigh", "Bench Guy"])
+        sr._lineup(ctx, 1, "B", {"C": "Adley Rutschman", "OF": "Juan Soto"}, ["Juan Soto", "Adley Rutschman"])
+        ok, err, _ = finalize_period(ctx, 1, stats_df=sr.WEEK1, actor=sr.COMM, is_commissioner=True, now=sr.AFTER_SEASON)
+        self.assertTrue(ok, err)
+        expected, weeks = official_standings(ctx)
+        # The shared league document keeps the ledger at the top level (not under workflow).
+        stored = {k: v for k, v in ctx.items() if k != "workflow"}
+        stored["season_ledger"] = ctx["workflow"]["season_ledger"]
+        table, stored_weeks = standings_summary(stored)
+        self.assertEqual(stored_weeks, weeks)
+        self.assertEqual(table.to_dict("records"), expected.to_dict("records"))
+
+    def test_no_finalized_weeks_means_no_table(self) -> None:
+        from league_discussion_ui import standings_summary
+
+        table, weeks = standings_summary({"league_rosters": {"A": {}, "B": {}}})
+        self.assertTrue(table.empty)
+        self.assertEqual(weeks, [])

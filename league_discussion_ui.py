@@ -157,9 +157,11 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
              for m in access.members]
     st.caption("Members: " + " · ".join(names))
 
-    tab_chat, tab_rosters, tab_trades = st.tabs(["Discussion", "Rosters", "Trades"])
+    tab_chat, tab_standings, tab_rosters, tab_trades = st.tabs(["Discussion", "Standings", "Rosters", "Trades"])
     with tab_chat:
         _render_discussion(st, session, access)
+    with tab_standings:
+        _render_standings(st, access)
     with tab_rosters:
         _render_rosters(st, access)
     with tab_trades:
@@ -222,3 +224,30 @@ def _render_rosters(st: Any, access: ld.RoomAccess) -> None:
             names.append(str(p.get("player_name") or p.get("fullName") or p.get("name") or "") if isinstance(p, dict) else str(p))
         with st.expander(f"{team} ({len([n for n in names if n])} players)"):
             st.write(", ".join(n for n in names if n) or "—")
+
+
+def standings_summary(document: dict | None):
+    """(table, finalized weeks) — the league's official standings, the same numbers as League Standings."""
+    try:
+        from fantasy_season_results import official_standings
+
+        doc = dict(document or {})
+        workflow = dict(doc.get("workflow") or {})
+        if isinstance(doc.get("season_ledger"), dict):  # the shared document keeps it at the top level
+            workflow.setdefault("season_ledger", doc["season_ledger"])
+        doc["workflow"] = workflow
+        return official_standings(doc)
+    except Exception:
+        import pandas as pd
+
+        return pd.DataFrame(), []
+
+
+def _render_standings(st: Any, access: ld.RoomAccess) -> None:
+    table, weeks = standings_summary(access.document)
+    if table is None or getattr(table, "empty", True):
+        st.info("No finalized weeks yet. Official standings appear here once the commissioner finalizes a week.")
+        return
+    st.caption(f"Official standings after {len(weeks)} finalized week{'s' if len(weeks) != 1 else ''} "
+               "(same as League Standings).")
+    st.dataframe(table, hide_index=True, use_container_width=True)
