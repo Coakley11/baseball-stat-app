@@ -27,6 +27,7 @@ TRADE_ERROR_KEY = "_league_discussion_trade_error"
 RULE_ERROR_KEY = "_league_discussion_rule_error"  # its own key: the Discussion tab renders first
 INPUT_KEY = "league_discussion_input"
 REFRESH_SEC = 3.0
+PRESENCE_REFRESH_SEC = 15.0
 
 _CSS = """
 <style>
@@ -164,18 +165,14 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     if store_mode(store) != "league database":
         st.warning("League messages are being saved on this device only (no cloud storage configured). "
                    "Other managers won't see them.")
-    ld.heartbeat(session, access=access)
-    presence_err = session.get(ld.PRESENCE_ERROR_KEY)
-    if presence_err:
-        st.warning(presence_err)
-    try:
-        online = ld.online_member_ids(store.presence(access.league_id))
-    except Exception as exc:
-        online = set()
-        st.warning(f"Couldn't load who's online ({type(exc).__name__}).")
-    names = [f"{'🟢' if m['member_id'] in online else '⚪'} {m['name']}{' — ' + m['team'] if m['team'] else ''}"
-             for m in access.members]
-    st.caption("Members: " + " · ".join(names))
+    online = _presence_line(st, session, access, store, draw=False)  # for the Rosters tab
+
+    # Refreshes on its own (QA 2026-12-01: a manager who arrived after you opened the room never showed online).
+    @st.fragment(run_every=PRESENCE_REFRESH_SEC)
+    def _presence() -> None:
+        _presence_line(st, session, access, store)
+
+    _presence()
 
     tab_chat, tab_standings, tab_rosters, tab_trades, tab_rules = st.tabs(
         ["Discussion", "Standings", "Rosters", "Trades", "Rules"])
@@ -189,6 +186,28 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
         _render_trades(st, session, access)
     with tab_rules:
         _render_rules(st, session, access)
+
+
+def presence_names(access: ld.RoomAccess, online: set[str]) -> list[str]:
+    return [f"{'🟢' if m['member_id'] in online else '⚪'} {m['name']}{' — ' + m['team'] if m['team'] else ''}"
+            for m in access.members]
+
+
+def _presence_line(st: Any, session: dict[str, Any], access: ld.RoomAccess, store: Any, *, draw: bool = True) -> set[str]:
+    """Heartbeat (throttled), read who's online, and (when drawing) show the Members line. Errors are shown."""
+    ld.heartbeat(session, access=access, store=store)
+    try:
+        online = ld.online_member_ids(store.presence(access.league_id))
+    except Exception as exc:
+        online = set()
+        if draw:
+            st.warning(f"Couldn't load who's online ({type(exc).__name__}).")
+    if draw:
+        presence_err = session.get(ld.PRESENCE_ERROR_KEY)
+        if presence_err:
+            st.warning(presence_err)
+        st.caption("Members: " + " · ".join(presence_names(access, online)))
+    return online
 
 
 def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:

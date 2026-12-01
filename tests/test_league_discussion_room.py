@@ -617,3 +617,27 @@ class SeasonLongRoomTests(unittest.TestCase):
         pre = src[src.index(head) - 600:src.index(head)]
         self.assertIn("render_room_entry_compact(st, st.session_state)", pre)
         self.assertNotIn('LIFECYCLE_SETUP and st.session_state.get("_league_discussion_open")', src)
+
+
+class PresenceRefreshTests(unittest.TestCase):
+    def test_presence_line_heartbeats_reads_online_and_shows_members(self) -> None:
+        import league_discussion_ui as ui
+        from datetime import datetime, timezone
+
+        access = ld.RoomAccess(True, league_id="L", member_id="u1", members=[
+            {"member_id": "u1", "name": "danny", "team": "Danny"}, {"member_id": "u2", "name": "barry", "team": "Barry"}])
+        store = mock.Mock()
+        store.presence.return_value = [{"member_id": "u2", "last_seen_at": datetime.now(timezone.utc).isoformat()}]
+        st = mock.Mock()
+        online = ui._presence_line(st, {}, access, store)
+        self.assertEqual(online, {"u2"})
+        store.touch_presence.assert_called_once()
+        shown = st.caption.call_args.args[0]
+        self.assertIn("🟢 barry — Barry", shown)
+        self.assertIn("⚪ danny — Danny", shown)
+
+    def test_presence_refreshes_in_its_own_fragment(self) -> None:
+        from pathlib import Path
+
+        src = Path(ld.__file__).with_name("league_discussion_ui.py").read_text(encoding="utf-8")
+        self.assertIn("@st.fragment(run_every=PRESENCE_REFRESH_SEC)", src)
