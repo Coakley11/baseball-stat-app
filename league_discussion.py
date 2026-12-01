@@ -106,7 +106,9 @@ def resolve_room(session: MutableMapping[str, Any], league_id: str = "") -> Room
         return RoomAccess(False, "Sign in to enter your league's discussion room.")
     document = load_shared_league(lid)  # returns nothing to a non-member (store-level read check)
     if not isinstance(document, dict):
-        return RoomAccess(False, "This league's discussion room is only open to its members.", league_id=lid)
+        return RoomAccess(False, "This league's discussion room is only open to its members. If this is your own "
+                                 "league, it may not be a Shared League yet (Saved Draft Library → Create Shared League).",
+                          league_id=lid)
     commissioner = is_league_commissioner(session, document)
     teams = sorted(owned_teams(session, document))
     if not commissioner and not teams:
