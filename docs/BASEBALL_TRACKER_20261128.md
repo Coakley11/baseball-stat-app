@@ -150,3 +150,50 @@ filter, Simulated Next Pick (`qa/integration-20261128`), ML fix + E4 (`resume/ml
 Evidence: `C:\tmp\bb-qa-evidence\baseball-20261129\` — signed-in-*, start-trace-*, code-trace-*, completion-diag-1,
 final-desktop-3, final-phone-2, shared-final (JSON results, screenshots, server logs); test scripts in `qa-scripts/`,
 diagnostic hook in `diag-hook/`.
+
+## 2026-12-01 — AMI merged to Dev `b6c47ed` (owner-approved, AMI-only); multiplayer held
+
+**Dev: `49539eb` → `b6c47ed`** (merge of `qa/ami-only-20261201` @ `7d00293`). Main is unchanged at `147ed95`.
+
+Scope: the owner approved `qa/ami-20261130` @ `444dfeb` "AMI only". The pre-merge check found that this candidate also
+carried four non-AMI fixes inherited from the integration baseline `f62e5fc`. On the owner's choice, an AMI-only build
+was made on Dev instead:
+- AMI A3–A5 (merge of `0fa3cae`);
+- A6, cherry-picked: `f9562a6`, `7887ba4`, `485f98b`, `1aae983`.
+
+Its tree is byte-identical to the tested probe. Non-AMI changes on Dev:
+- 2 lines in `streamlit_app.py`: the Draft Assistant `int(None)` snapshot crash, i.e. the "AMI context TypeError"
+  listed above, now fixed;
+- the Notes & research tab in `draft_strategy_pro_ui.py`.
+
+No Live Draft, auth, account-isolation, security or billing files are touched. `URL_AUTH_RESTORE_ENABLED = False`.
+
+Checks before the merge:
+
+| Check | AMI-only | Dev `49539eb` |
+|---|---|---|
+| AMI tests (`tests/test_ami*.py`) | 377 passed / 13 failed | 303 / 13 (same 13) |
+| 91 Draft Strategy, Live Draft stabilization/timer/setup, auth, isolation, security, billing, entitlement and account test files | 873 / 18 | 873 / 18 (same 18) |
+
+What this commit includes was browser-verified on `444dfeb`: 21/21 signed-in checks on 2026-12-01. The AMI code is the
+same; `b6c47ed` itself still needs the owner's hosted check.
+
+**Not on Dev**
+- The four non-AMI fixes (Research filter, Draft Assistant league slots, Simulated Next Pick, Waiver planned moves) on
+  `qa/integration-20261130` @ `f62e5fc`. They need their own decision.
+- Multiplayer `qa/multiplayer-only-20261130` @ `d3afe2b` (pushed): Discussion Room 18/21 browser-verified.
+
+**Next-session priorities (owner, in order)**
+1. Restore the active league right after refresh + sign-in (the room shows "Choose a Shared League first").
+2. Complete trade acceptance and verify that both official rosters update.
+3. Find why creating a 3-seat Shared Live Draft Room gives no room code.
+4. Signed-in verification of Live Draft Chat, private messages, commissioner announcements and the synchronized
+   countdown.
+5. Private-message isolation from another authorized participant.
+6. A genuine cross-league authorization test, using an account that belongs to a different league.
+7. 🚧 The natural 60-second timer-expiration draft (still outstanding).
+8. The original completed draft unchanged after official trades.
+9. Keep the requirements on official league settings and waiver scheduling (no waiver-day setting exists; house rule
+   only).
+
+Details: `C:\tmp\bb-qa-evidence\baseball-20261130\NEXT_SESSION_PRIORITIES_20261201.md` and `CHECKPOINT_20261130.md`.
