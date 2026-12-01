@@ -168,6 +168,15 @@ class StrategyComposer:
             if entry is None and d.get("elsewhere"):
                 typed = d["elsewhere"][0]["name"]  # the spelling the user saved
             if focus == sr.F_NOTE:
+                if entry is None:
+                    want = ts.player_key(subject or self.question)
+                    loose = [n for n in view.get("unqueued_notes") or []
+                             if n["player_key"] == want or (n["player_key"] and f" {n['player_key']} " in f" {ts.player_key(self.question)} ")]
+                    if len(loose) == 1:
+                        n = loose[0]
+                        by = " (saved with AMI after you confirmed it)" if n.get("note_source") == "ami_confirmed" else ""
+                        return (f"Your note on **{n['name']}** in {who}: “{n['note']}”{by}\n\n"
+                                f"_{n['name']} isn't in this strategy's ranked queue; the note is kept anyway._")
                 return self._note_one(entry, typed, who, research, label, d.get("elsewhere") or [])
             if entry is None:
                 if not subject:

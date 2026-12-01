@@ -191,6 +191,7 @@ class CoachState:
     asked: list[str] = field(default_factory=list)
     started_at: float = 0.0
     page: str = ""
+    floors: dict[str, float] = field(default_factory=dict)  # A6: "without sacrificing OPS" → {"OPS": 0.800}
 
     def objective_names(self) -> str:
         return " + ".join(_BY_ID[i].name for i in self.objectives if i in _BY_ID)
@@ -237,6 +238,64 @@ def coach_summary(session: MutableMapping[str, Any]) -> str:
 # --- candidates from the app's own data (read-only tools) -------------------------------------------------
 
 Call = Callable[[str, dict[str, Any]], Any]
+
+
+# --- A6: rate-stat floors ("power, but don't sacrifice OPS") ---------------------------------------------
+
+FLOOR_DEFAULTS = {"OPS": 0.800, "OBP": 0.340, "BA": 0.260, "SLG": 0.470}
+_FLOOR_WORDS = {"ops": "OPS", "obp": "OBP", "on base": "OBP", "on-base": "OBP", "on base percentage": "OBP",
+                "on-base percentage": "OBP", "batting average": "BA", "average": "BA", "avg": "BA", "ba": "BA",
+                "slugging": "SLG", "slg": "SLG"}
+_FLOOR_STAT = r"(?:ops|obp|on[- ]base(?: percentage)?|batting average|average|avg|slugging|slg)"
+_FLOOR_RE = re.compile(
+    rf"\b(?:without|not|n't|never|no)\b[\w\s']{{0,24}}?\b(?:sacrific\w*|hurt\w*|los\w*|giv\w* up|tank\w*|kill\w*|cost\w*|drop\w*)"
+    rf"(?:\s+(?:my|our|the|much|any|too|a lot of))*\s+(?P<a>{_FLOOR_STAT})\b"
+    rf"|\b(?:keep|protect|maintain|preserve|hold)\w*(?:\s+(?:a|an|my|our|the|good|high|strong|solid|decent))*\s+(?P<b>{_FLOOR_STAT})\b"
+    rf"|\b(?:not|n't|without)\s+(?:at\s+)?(?:the\s+)?(?:cost|expense)\s+of\s+(?:my\s+|our\s+|the\s+)?(?P<d>{_FLOOR_STAT})\b"
+    rf"|\b(?P<c>{_FLOOR_STAT})\s*(?:of\s+)?(?:at least|above|over|>=?|≥|no lower than|not below)\s*(?P<v>0?\.\d{{3}}|1\.\d{{3}})",
+    re.I)
+
+
+def detect_floors(question: str) -> dict[str, float]:
+    """{"OPS": 0.800} for "power hitters but not at the cost of OPS" / "OPS of at least .820"."""
+    out: dict[str, float] = {}
+    for m in _FLOOR_RE.finditer(str(question or "")):
+        word = (m.group("a") or m.group("b") or m.group("c") or m.group("d") or "").lower()
+        stat = _FLOOR_WORDS.get(word) or _FLOOR_WORDS.get(word.replace("-", " "))
+        if not stat:
+            continue
+        out[stat] = float(m.group("v")) if m.group("v") else FLOOR_DEFAULTS[stat]
+    return out
+
+
+def apply_floors(cands: list[dict[str, Any]], floors: dict[str, float], dataset: Any
+                 ) -> tuple[list[dict[str, Any]], list[tuple[str, str, float]]]:
+    """Keep candidates whose per-season average (last 3 seasons) meets every floor; report who was removed."""
+    if not floors:
+        return cands, []
+    from ami_assistant.tools.draft_board import profile
+
+    kept, removed = [], []
+    for c in cands:
+        prof = profile(dataset, c["name"]) or {}
+        miss = next(((stat, prof.get(stat)) for stat, floor in floors.items()
+                     if prof.get(stat) is None or prof.get(stat) < floor), None)
+        if miss is None:
+            vals = [f"{stat} {prof[stat]:.3f}".replace("0.", ".", 1) for stat in floors]
+            kept.append({**c, "why": list(dict.fromkeys([c["why"][0]] + vals + c["why"][1:])) if c["why"] else vals})
+        else:
+            removed.append((c["name"], miss[0], miss[1] if miss[1] is not None else float("nan")))
+    return kept, removed
+
+
+def floors_paragraph(floors: dict[str, float], removed: list[tuple[str, str, float]], window: str) -> str:
+    rule = " and ".join(f"{stat} ≥ {floor:.3f}".replace("0.", ".", 1) for stat, floor in floors.items())
+    text = (f"**Your condition:** {rule} (each player's per-season average, {window}). "
+            "Candidates below are filtered to it.")
+    shown = [r for r in removed if r[2] == r[2]][:5]
+    if shown:
+        text += " Left out: " + ", ".join(f"{n} ({stat} {v:.3f})".replace("0.", ".", 1) for n, stat, v in shown) + "."
+    return text
 
 
 def find_candidates(objs: list[Objective], call: Call, latest: int, limit: int = 12) -> tuple[list[dict[str, Any]], list[str]]:
@@ -405,15 +464,30 @@ def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: A
     # (its name may well contain an objective word).
     objs = [] if (st is not None and _FOLLOW["create"].search(q)) else detect_objective(q)
     if objs:
+        floors = detect_floors(q)
         st = CoachState(objectives=[o.id for o in objs], strategy_name=_named_strategy(q), started_at=time.time(),
-                        page=page)
-        cands, sources = find_candidates(objs, call, int(getattr(dataset, "latest_season", 0) or time.gmtime().tm_year))
+                        page=page, floors=floors)
+        latest = int(getattr(dataset, "latest_season", 0) or time.gmtime().tm_year)
+        cands, sources = find_candidates(objs, call, latest, limit=30 if floors else 12)
+        removed: list[tuple[str, str, float]] = []
+        if floors:
+            cands, removed = apply_floors(cands, floors, dataset)
+            cands = cands[:12]
         st.candidates, st.shown = cands, min(6, len(cands))
         save_coach(session, st)
         note = _strategy_note(session, st)
         answer = _intake_answer(objs, st, cands, sources, note)
+        if floors:
+            para = floors_paragraph(floors, removed, f"{latest - 2}–{latest}")
+            marker = "**Candidates from the app's data**"
+            answer = answer.replace(marker, para + "\n\n" + marker, 1) if marker in answer else answer + "\n\n" + para
         drafting = draft_section(objs, st, call, session)
-        return answer + ("\n\n" + drafting if drafting else "")
+        # A6 (Part 2-A): say whether this is general or tailored to the user's draft.
+        scope = ("_Tailored to your open draft: “In your draft” below uses its pick, open positions and who's still "
+                 "available._" if drafting else
+                 "_General advice: these candidates come from MLB data, not your league. Open your draft (or ask "
+                 "during it) for advice tailored to your roster and who's still available._")
+        return answer + ("\n\n" + drafting if drafting else "") + "\n\n" + scope
     if st is None:
         return None
     objs = [_BY_ID[i] for i in st.objectives if i in _BY_ID]

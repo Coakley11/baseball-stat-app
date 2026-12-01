@@ -266,8 +266,14 @@ def build_proposal(session: MutableMapping[str, Any], *, kind: str, hint: str = 
         entries = _entries(s)
         # The player named in the note's own words wins; otherwise the subject of the last answer.
         entry = find_entry("", entries, text) or (find_entry(player, entries, player) if player else None)
-        if entry is None:
-            # A note belongs to a player in the strategy; anything else is kept as a finding about them.
+        if entry is None and player:
+            # Part 2-C (2026-11-30): a note can be about a player who isn't queued. It's kept on the
+            # strategy's notes and never adds him to the queue.
+            p.player = clean_text(player, 80)
+            existing = v2.note_for(s, p.player, None) or {}
+            p.replaces = clean_text(existing.get("text"), v2.NOTE_MAX)
+        elif entry is None:
+            # No player named at all: keep it as a finding.
             p.kind = FINDING
         else:
             p.player = entry["name"]
@@ -426,6 +432,14 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
         proposal, why = build_proposal(session, kind=kind, hint=hint, approach=_approach_from(question))
     else:
         text, player = _request_text(question, kind, answer, players)
+        if kind == NOTE and dataset is not None:
+            # The player named in the note's own words, when exactly one resolves (queued or not).
+            from ami_assistant.players import RESOLVED, find_player_mentions
+
+            named = [m.resolution.player.name for m in find_player_mentions(dataset, text)
+                     if m.resolution.status == RESOLVED and m.resolution.player is not None]
+            if len(named) == 1:
+                player = named[0]
         proposal, why = build_proposal(session, kind=kind, hint=hint, text=text, player=player)
     if proposal is None:
         session.pop(PROPOSAL_KEY, None)
