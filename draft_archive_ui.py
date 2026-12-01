@@ -3758,6 +3758,13 @@ def _shared_league_create_blocked_reason(session: dict[str, Any], room: dict[str
     return reason
 
 
+def _end_session_and_open_room(session: dict[str, Any], end_session: Any, league_id: str = "") -> None:
+    end_session()
+    session["_league_discussion_open"] = True
+    if league_id:
+        session["_league_discussion_league_id"] = league_id  # this draft's league, even if not yet active
+
+
 def render_live_draft_completion_panel(
     st: Any,
     session: dict[str, Any],
@@ -3974,6 +3981,23 @@ def render_live_draft_completion_panel(
             help="Close this completed draft session and return to the Live Draft home screen.",
             icon=_icons.START,
         )
+        # Part 9: after the draft, the league's permanent room (trades, rules, chat). Same end-of-session
+        # callback, then the room opens on the setup screen. Only when this draft's league exists and
+        # this account may read it.
+        try:
+            from league_discussion_ui import completed_draft_room_league
+
+            if completed_draft_room_league(session, room):
+                st.button(
+                    "End Draft & Open League Discussion Room",
+                    key=f"{key_prefix}_open_room_btn",
+                    use_container_width=True,
+                    on_click=_end_session_and_open_room,
+                    args=(session, on_end_live_draft_session, completed_draft_room_league(session, room)),
+                    help="Trades, official rosters, standings, rules and league chat — available year-round.",
+                )
+        except Exception:
+            pass
 
     _merge_shared_league_diag(
         session,

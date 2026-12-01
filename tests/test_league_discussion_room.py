@@ -282,3 +282,200 @@ class RuleWorkflowTests(_Base):
         lr.record({}, status=lr.PROPOSED, title="Innings cap", text="1400 IP max.", store=self.store, access=comm)
         _, _, rows = ld.fetch_new({}, access=comm, store=self.store)
         self.assertNotIn("rule_id", transcript_html(comm, rows))
+
+
+class LineupRuleTests(_Base):
+    SLOTS = ["C", "1B", "2B", "3B", "SS", "OF", "OF", "UTIL"]
+
+    def _propose(self, comm):
+        import league_rules as lr
+
+        ok, err, rid = lr.record({}, status=lr.PROPOSED, kind=lr.LINEUP_SLOTS,
+                                 config={"lineup_slots": self.SLOTS, "roster_capacity": 23}, store=self.store, access=comm)
+        self.assertTrue(ok, err)
+        return rid
+
+    def test_confirming_applies_through_league_settings_and_verifies_the_stored_league(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        calls = {}
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={"league_id": LEAGUE}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value="live_draft"), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format",
+                           side_effect=lambda s, **kw: calls.setdefault("save", kw) and {"ok": True}), \
+                mock.patch("fantasy_league_lineup_format.clear_saved_lineup_assignments_for_format_change",
+                           side_effect=lambda s: calls.setdefault("cleared", True)), \
+                mock.patch.object(lr, "stored_lineup", return_value={"lineup_slots": self.SLOTS, "roster_capacity": 23}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertTrue(ok, err)
+        self.assertEqual(calls["save"]["lineup_slots"], self.SLOTS)
+        self.assertEqual(calls["save"]["roster_capacity"], 23)
+        self.assertTrue(calls["cleared"])  # future weeks' saved lineups reset, as League settings does
+        rule = lr.rule_states(self.store.fetch(LEAGUE, ["suite:comm"]))[0]
+        self.assertEqual(rule["status"], lr.CONFIRMED)
+        self.assertTrue(rule["history"][-1]["applied"]["verified"])
+
+    def test_a_silently_failed_push_leaves_the_rule_unconfirmed(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value=""), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format", return_value={"ok": True}), \
+                mock.patch("fantasy_league_lineup_format.clear_saved_lineup_assignments_for_format_change"), \
+                mock.patch.object(lr, "stored_lineup", return_value={"lineup_slots": ["C"], "roster_capacity": 23}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("NOT confirmed", err)
+        self.assertEqual(lr.rule_states(self.store.fetch(LEAGUE, ["suite:comm"]))[0]["status"], lr.PROPOSED)
+
+    def test_refused_when_another_league_is_active_or_settings_refuse(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:other"):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("active league", err)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value=""), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format",
+                           return_value={"ok": False, "errors": ["Only the league commissioner can set the lineup format."]}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("Only the league commissioner", err)
+
+    def test_invalid_lineups_are_refused_at_proposal(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        for cfg in ({"lineup_slots": ["C", "XX"], "roster_capacity": 23}, {"lineup_slots": ["C"] * 30, "roster_capacity": 23},
+                    {"lineup_slots": [], "roster_capacity": 23}):
+            self.assertFalse(lr.record({}, status=lr.PROPOSED, kind=lr.LINEUP_SLOTS, config=cfg, store=self.store,
+                                       access=comm)[0], cfg)
+
+    def test_members_cannot_confirm_a_settings_change(self) -> None:
+        import league_rules as lr
+
+        rid = self._propose(self.as_("suite:comm"))
+        with mock.patch("fantasy_league_lineup_format.save_league_lineup_format") as save:
+            ok, _, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=self.as_("suite:bbb"))
+        self.assertFalse(ok)
+        save.assert_not_called()
+
+
+class RoomTradeTests(_Base):
+    ROSTERS = {"Aces": {"players": [{"player_name": "Aaron Judge"}, {"player_name": "Cal Raleigh"}]},
+               "Bats": {"players": [{"player_name": "Juan Soto"}, {"player_name": "Ben Rice"}]},
+               "Cards": {"players": [{"player_name": "Pete Alonso"}]}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        doc = dict(DOC, league_rosters=self.ROSTERS)
+        self.doc = doc
+        p = mock.patch("fantasy_shared_league_store.load_shared_league", side_effect=lambda lid: doc)
+        p.start()
+        self.addCleanup(p.stop)
+        for target in ("fantasy_league_context.get_active_league_context",):
+            q = mock.patch(target, return_value={})
+            q.start()
+            self.addCleanup(q.stop)
+        q = mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE)
+        q.start()
+        self.addCleanup(q.stop)
+
+    def test_propose_checks_players_against_the_stored_rosters_then_uses_the_trade_center(self) -> None:
+        import league_trades as lt
+
+        b = self.as_("suite:bbb")
+        self.assertFalse(lt.propose({}, b, partner="Aces", give=["Aaron Judge"], receive=["Cal Raleigh"])[0])  # not mine
+        self.assertFalse(lt.propose({}, b, partner="Aces", give=["Juan Soto"], receive=["Pete Alonso"])[0])  # not theirs
+        self.assertFalse(lt.propose({}, b, partner="Bats", give=["Juan Soto"], receive=["Ben Rice"])[0])     # self
+        with mock.patch("fantasy_trade_proposals.create_trade_proposal",
+                        return_value=({"proposal_id": "tp:1"}, "")) as create:
+            ok, err, _ = lt.propose({}, b, partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])
+        self.assertTrue(ok, err)
+        kw = create.call_args.kwargs
+        self.assertEqual((kw["proposer_team"], kw["recipient_team"], kw["proposer_gives"], kw["proposer_receives"]),
+                         ("Bats", "Aces", ["Juan Soto"], ["Cal Raleigh"]))
+
+    def test_only_with_this_league_active_and_a_team(self) -> None:
+        import league_trades as lt
+
+        with mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:other"):
+            ok, err, _ = lt.propose({}, self.as_("suite:bbb"), partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])
+        self.assertFalse(ok)
+        self.assertIn("active league", err)
+        access = self.as_("suite:bbb")
+        access.teams = []
+        self.assertFalse(lt.propose({}, access, partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])[0])
+
+    def test_accept_is_announced_only_after_the_stored_rosters_show_it(self) -> None:
+        import league_trades as lt
+
+        proposal = {"proposal_id": "tp:1", "proposer_team": "Bats", "recipient_team": "Aces",
+                    "proposer_gives": [{"player_name": "Juan Soto"}], "proposer_receives": [{"player_name": "Cal Raleigh"}]}
+        swapped = {"league_rosters": {"Aces": {"players": [{"player_name": "Aaron Judge"}, {"player_name": "Juan Soto"}]},
+                                      "Bats": {"players": [{"player_name": "Cal Raleigh"}, {"player_name": "Ben Rice"}]}}}
+        a = self.as_("suite:comm")  # owns Aces (the recipient)
+        with mock.patch("fantasy_trade_proposals.accept_trade_proposal", return_value=(proposal, "")), \
+                mock.patch.object(lt, "_fresh_document", return_value={"league_rosters": self.ROSTERS}):
+            ok, err, _ = lt.respond({}, a, "tp:1", "accept")
+        self.assertFalse(ok)
+        self.assertIn("official rosters don't show it", err)
+        self.assertEqual(ld.fetch_new({}, access=a, store=self.store)[2], [])  # nothing announced
+        with mock.patch("fantasy_trade_proposals.accept_trade_proposal", return_value=(proposal, "")), \
+                mock.patch.object(lt, "_fresh_document", return_value=swapped), \
+                mock.patch("league_discussion.get_league_discussion_store", return_value=self.store):
+            ok, err, _ = lt.respond({}, a, "tp:1", "accept")
+        self.assertTrue(ok, err)
+        rows = ld.fetch_new({}, access=self.as_("suite:ccc"), store=self.store)[2]
+        self.assertIn("Trade completed: Bats sends Juan Soto to Aces for Cal Raleigh.", [r["body"] for r in rows])
+
+    def test_decline_cancel_and_counter_go_through_the_trade_center(self) -> None:
+        import league_trades as lt
+
+        a = self.as_("suite:comm")
+        with mock.patch("fantasy_trade_proposals.decline_trade_proposal", return_value=({"proposal_id": "tp:1"}, "")) as d:
+            self.assertTrue(lt.respond({}, a, "tp:1", "decline")[0])
+        d.assert_called_once()
+        with mock.patch("fantasy_trade_proposals.cancel_trade_proposal", return_value=(None, "Only the proposer can cancel.")):
+            ok, err, _ = lt.respond({}, a, "tp:1", "cancel")
+        self.assertFalse(ok)
+        self.assertIn("Only the proposer", err)
+        with mock.patch("fantasy_trade_proposals.counter_trade_proposal", return_value=({"proposal_id": "tp:2"}, "")) as c:
+            ok, _, _ = lt.counter({}, a, "tp:1", give=["Cal Raleigh"], receive=["Ben Rice"])
+        self.assertTrue(ok)
+        self.assertEqual(c.call_args.kwargs["countered_by_team"], "Aces")
+        self.assertFalse(lt.respond({}, a, "tp:1", "veto")[0])
+
+
+class RoomLeagueTargetTests(_Base):
+    def test_every_action_targets_the_league_the_room_was_opened_for(self) -> None:
+        self.who = "suite:bbb"
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:another"):
+            self.assertFalse(ld.resolve_room({}).ok)  # the active league isn't this one
+            session = {ld.ROOM_LEAGUE_KEY: LEAGUE}
+            access = ld.resolve_room(session)
+        self.assertTrue(access.ok)
+        self.assertEqual(access.league_id, LEAGUE)
+
+    def test_draft_complete_offers_the_room_only_for_a_readable_league(self) -> None:
+        from league_discussion_ui import completed_draft_room_league
+
+        with mock.patch("shared_draft_identity.shared_room_code", return_value="ABC123"), \
+                mock.patch("shared_draft_identity.league_for_room", return_value=LEAGUE):
+            self.assertEqual(completed_draft_room_league({}, {}), LEAGUE)
+            with mock.patch("fantasy_shared_league_store.load_shared_league", return_value=None):
+                self.assertEqual(completed_draft_room_league({}, {}), "")
+        with mock.patch("shared_draft_identity.shared_room_code", return_value=""):
+            self.assertEqual(completed_draft_room_league({}, {}), "")
