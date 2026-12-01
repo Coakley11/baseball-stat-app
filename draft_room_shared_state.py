@@ -698,6 +698,7 @@ class SharedRoomStore(Protocol):
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        expected_chat_revision: int | None = None,
     ) -> tuple[bool, dict[str, Any] | None]: ...
 
 
@@ -812,9 +813,11 @@ class LocalFileSharedRoomStore:
             return None
         if not isinstance(raw, dict):
             return None
+        chat_raw = raw.get("chat") if isinstance(raw.get("chat"), dict) else None
         head = {
             "room_code": str(raw.get("room_code") or room_code).upper(),
             "revision": int(raw.get("revision") or 1),
+            "chat_revision": int(chat_raw.get("chat_revision") or 0) if chat_raw is not None else None,
             "status": str(raw.get("status") or ""),
             "updated_at": str(raw.get("updated_at") or ""),
         }
@@ -879,8 +882,9 @@ class LocalFileSharedRoomStore:
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        expected_chat_revision: int | None = None,
     ) -> tuple[bool, dict[str, Any] | None]:
-        """Optimistic concurrency — refuse stale writes.
+        """Optimistic concurrency — refuse stale writes (board revision, and chat revision for chat writers).
 
         The check and the write happen under one cross-process lock. Host and guest
         run in separate server processes; without it a timer-lease renewal could pass
@@ -896,6 +900,10 @@ class LocalFileSharedRoomStore:
             current_rev = int(current.get("revision") or 0)
             if expected_revision is not None and current_rev != int(expected_revision):
                 return False, current
+            if expected_chat_revision is not None:
+                chat = current.get("chat") if isinstance(current.get("chat"), dict) else {}
+                if int(chat.get("chat_revision") or 0) != int(expected_chat_revision):
+                    return False, current
             return True, self._save_unlocked(preserve_shared_room_sidecars(document, current))
 
 

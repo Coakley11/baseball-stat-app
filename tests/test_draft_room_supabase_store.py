@@ -84,15 +84,89 @@ class SupabaseSharedRoomStoreTests(unittest.TestCase):
 
         with patch("draft_room_supabase_store._request") as mock_request:
             mock_request.side_effect = [
-                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": ""}],  # head
-                [],  # PATCH return=minimal
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 1}],  # head
+                [{"room_code": "ABC123"}],  # PATCH matched the row (only the key comes back)
             ]
             ok, saved = store.save_if_revision(doc, expected_revision=1)
         self.assertTrue(ok)
         self.assertIsNotNone(saved)
         assert saved is not None
         self.assertEqual(saved["revision"], 1)
-        self.assertEqual(mock_request.call_args_list[1].kwargs.get("prefer"), "return=minimal")
+        patch_call = mock_request.call_args_list[1]
+        self.assertEqual(patch_call.kwargs.get("prefer"), "return=representation")
+        self.assertEqual(patch_call.kwargs["params"]["select"], "room_code")  # never the room body
+        self.assertEqual(patch_call.kwargs["params"]["shared_room_json->chat->>chat_revision"], "eq.1")
+
+    def test_save_if_revision_patch_matching_no_row_is_a_conflict(self) -> None:
+        """Audit 2026-11-30: an empty PATCH result used to count as saved, so a chat message
+        written while another client's write landed was reported sent and silently lost."""
+        store = SupabaseSharedRoomStore()
+        doc = _sample_document(revision=1)
+        doc["chat"] = {"messages": [{"id": "m1", "text": "hi"}], "chat_revision": 2}
+        stored = document_to_row(_sample_document(revision=1))
+        with patch("draft_room_supabase_store._request") as mock_request:
+            mock_request.side_effect = [
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 1}],
+                [],          # PATCH matched nothing (someone wrote in between)
+                [stored],    # reload for the caller
+            ]
+            ok, current = store.save_if_revision(doc, expected_revision=1, expected_chat_revision=1)
+        self.assertFalse(ok)
+        self.assertIsNotNone(current)
+
+    def test_chat_writer_conflicts_when_chat_moved_on(self) -> None:
+        store = SupabaseSharedRoomStore()
+        doc = _sample_document(revision=1)
+        doc["chat"] = {"messages": [], "chat_revision": 2}
+        stored = document_to_row(_sample_document(revision=1))
+        with patch("draft_room_supabase_store._request") as mock_request:
+            mock_request.side_effect = [
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 5}],
+                [stored],
+            ]
+            ok, _ = store.save_if_revision(doc, expected_revision=1, expected_chat_revision=1)
+        self.assertFalse(ok)
+        self.assertEqual([c.args[0] for c in mock_request.call_args_list], ["GET", "GET"])  # no PATCH sent
+
+    def test_board_writer_with_stale_chat_merges_the_stored_chat(self) -> None:
+        """A pick commit holding a soft-cached room must not wipe messages posted since."""
+        store = SupabaseSharedRoomStore()
+        stale = _sample_document(revision=2)
+        stale["chat"] = {"messages": [{"id": "old", "text": "old"}], "chat_revision": 1}
+        newer = _sample_document(revision=1)
+        newer["chat"] = {"messages": [{"id": "old", "text": "old"}, {"id": "new", "text": "new"}], "chat_revision": 2}
+        with patch("draft_room_supabase_store._request") as mock_request:
+            mock_request.side_effect = [
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 2}],
+                [document_to_row(newer)],      # full load because the stored chat is newer
+                [{"room_code": "ABC123"}],     # PATCH
+            ]
+            ok, saved = store.save_if_revision(stale, expected_revision=1)
+        self.assertTrue(ok)
+        assert saved is not None
+        self.assertEqual([m["id"] for m in saved["chat"]["messages"]], ["old", "new"])
+        self.assertEqual(saved["revision"], 2)  # the board change still lands
+        body = mock_request.call_args_list[2].kwargs["json_body"]["shared_room_json"]
+        self.assertEqual(len(body["chat"]["messages"]), 2)
+
+    def test_board_writer_retries_itself_when_a_chat_write_lands_mid_save(self) -> None:
+        store = SupabaseSharedRoomStore()
+        doc = _sample_document(revision=2)
+        doc["chat"] = {"messages": [], "chat_revision": 1}
+        newer = _sample_document(revision=1)
+        newer["chat"] = {"messages": [{"id": "new", "text": "new"}], "chat_revision": 2}
+        with patch("draft_room_supabase_store._request") as mock_request:
+            mock_request.side_effect = [
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 1}],
+                [],                                  # PATCH lost the race to a chat write
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 2}],
+                [document_to_row(newer)],
+                [{"room_code": "ABC123"}],
+            ]
+            ok, saved = store.save_if_revision(doc, expected_revision=1)
+        self.assertTrue(ok)
+        assert saved is not None
+        self.assertEqual([m["id"] for m in saved["chat"]["messages"]], ["new"])
 
     def test_exists_and_load(self) -> None:
         store = SupabaseSharedRoomStore()
