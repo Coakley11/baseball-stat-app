@@ -687,3 +687,26 @@ class LibraryLoadTests(unittest.TestCase):
         with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
                         side_effect=RuntimeError("Supabase GET failed")):
             self.assertIn("Couldn't load your Shared Leagues", ui.ensure_library_leagues({}))
+
+    def test_a_mark_restored_from_saved_state_does_not_skip_loading(self) -> None:
+        import league_discussion_ui as ui
+
+        restored = {ui.LIBRARY_SYNC_KEY: True}  # what a reload restores from the saved session
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        return_value={"errors": []}) as sync:
+            ui.ensure_library_leagues(restored)
+            other_process = {ui.LIBRARY_SYNC_KEY: {"process": "another-server", "session": 1}}
+            ui.ensure_library_leagues(other_process)
+        self.assertEqual(sync.call_count, 2)
+
+    def test_a_reload_is_a_new_browser_session_and_loads_again(self) -> None:
+        import league_discussion_ui as ui
+
+        session: dict = {}
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        return_value={"errors": []}) as sync, \
+                mock.patch.object(ui, "_browser_session_id", side_effect=["conn-1", "conn-1", "conn-2"]):
+            ui.ensure_library_leagues(session)   # first visit
+            ui.ensure_library_leagues(session)   # same connection: skipped
+            ui.ensure_library_leagues(session)   # after a reload (same saved state, new connection)
+        self.assertEqual(sync.call_count, 2)

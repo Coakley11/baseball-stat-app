@@ -62,15 +62,33 @@ def _open(session: dict[str, Any]) -> None:
 
 
 LIBRARY_SYNC_KEY = "_league_discussion_library_synced"
+# This server process's identity: a "synced" mark restored from saved state (an earlier session or
+# server) never counts, so a reload always loads the leagues again (QA run 8, 2026-12-01).
+_PROCESS_MARK = uuid.uuid4().hex
+
+
+def _browser_session_id(session: Any) -> str:
+    """Streamlit's id for this browser connection (new on every reload); outside Streamlit, the object id."""
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+        if ctx is not None and getattr(ctx, "session_id", ""):
+            return str(ctx.session_id)
+    except Exception:
+        pass
+    return str(id(session))
 
 
 def ensure_library_leagues(session: dict[str, Any]) -> str:
     """Load this account's Shared Leagues into its library, exactly as Saved Draft Library does on render
     (QA 2026-12-01: straight after sign-in the room saw no leagues until the library page had been opened).
-    Once per room visit. Returns an error to show, or ""."""
-    if session.get(LIBRARY_SYNC_KEY):
+    Once per room visit in this browser session. Returns an error to show, or ""."""
+    mark = session.get(LIBRARY_SYNC_KEY)
+    browser = _browser_session_id(session)
+    if isinstance(mark, dict) and mark.get("process") == _PROCESS_MARK and mark.get("session") == browser:
         return ""
-    session[LIBRARY_SYNC_KEY] = True
+    session[LIBRARY_SYNC_KEY] = {"process": _PROCESS_MARK, "session": browser}
     try:
         from fantasy_shared_league_library_sync import materialize_owned_shared_leagues_for_session
 
