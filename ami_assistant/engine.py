@@ -36,6 +36,8 @@ class AmiResponse:
     timings_ms: dict[str, float] = field(default_factory=dict)
     provider: str = ""
     error: bool = False
+    # A6: up to three contextual next questions (the panel shows them as buttons on desktop and phone).
+    followups: list[str] = field(default_factory=list)
 
 
 def _ms(start: float) -> float:
@@ -69,6 +71,81 @@ def ask(
         if dataset is None:
             dataset = dataset_from_yearly(yearly_df) if yearly_df is not None else load_standalone_dataset()
         timings["dataset_ms"] = _ms(t)
+
+        # A3: "save this finding to my Power-Hitting strategy" → a proposal the user confirms (or dismisses)
+        # in the panel. Building it reads only; the write happens in the Save button's handler. Not added
+        # as a conversation turn, so "save that" keeps meaning the research answer the user just read.
+        if session_state is not None:
+            from ami_assistant.strategy_proposals import handle_save_request
+
+            t = time.perf_counter()
+            proposed = handle_save_request(session, q, dataset=dataset)
+            if proposed is not None:
+                timings["proposal_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                return AmiResponse(
+                    answer=proposed, intent="strategy_save", grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                    tools=[{"tool": "strategy_save_proposal", "ok": True, "ms": timings["proposal_ms"],
+                            "error_code": ""}],
+                    context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
+                )
+
+        # A6: live-draft questions (available-only category leaders, strategy fit, now-or-wait, category
+        # standing, pick effect, alternatives) and positional depth. Read-only; never drafts or queues.
+        if session_state is not None:
+            from ami_assistant.draft_coach import DRAFT_COACH, handle_draft_question
+
+            dc_log: list[dict[str, Any]] = []
+
+            def _dc_call(name: str, args: dict[str, Any]) -> Any:
+                res = REGISTRY.call(name, args, dataset=dataset, session=session, entitlement=entitlement)
+                dc_log.append({"tool": name, "ok": res.ok, "ms": res.elapsed_ms, "error_code": res.error_code})
+                return res
+
+            t = time.perf_counter()
+            drafted = handle_draft_question(session, q, dataset=dataset, call=_dc_call)
+            if drafted is not None:
+                timings["draft_coach_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                if remember:
+                    conv.add_turn(Turn(q, drafted.text, DRAFT_COACH, "app_data", [c["tool"] for c in dc_log]))
+                    save_conversation(session_state, conv)
+                return AmiResponse(
+                    answer=drafted.text, intent=DRAFT_COACH, grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""), tools=dc_log,
+                    context_summary=ctx.summary(), used_context=[drafted.kind], timings_ms=timings,
+                    provider="deterministic", followups=drafted.followups[:3],
+                )
+
+        # A5: a strategic objective ("I want to build a strategy around power hitters") or a coaching
+        # follow-up. Read-only: candidates come from the registry's tools; saving goes through proposals.
+        if session_state is not None:
+            from ami_assistant.strategy_coach import handle_coach
+
+            coach_log: list[dict[str, Any]] = []
+
+            def _coach_call(name: str, args: dict[str, Any]) -> Any:
+                res = REGISTRY.call(name, args, dataset=dataset, session=session, entitlement=entitlement)
+                coach_log.append({"tool": name, "ok": res.ok, "ms": res.elapsed_ms, "error_code": res.error_code})
+                return res
+
+            t = time.perf_counter()
+            coached = handle_coach(session, q, dataset=dataset, call=_coach_call, page=ctx.page)
+            if coached is not None:
+                timings["coach_ms"] = _ms(t)
+                timings["total_ms"] = _ms(t_all)
+                if remember:
+                    conv.add_turn(Turn(q, coached, "strategy_coach", "app_data", [c["tool"] for c in coach_log]))
+                    save_conversation(session_state, conv)
+                from ami_assistant.followups import suggest_followups
+
+                return AmiResponse(
+                    answer=coached, intent="strategy_coach", grounding="app_data",
+                    grounding_label=GROUNDING_LABELS.get("app_data", ""), tools=coach_log,
+                    context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
+                    followups=suggest_followups("strategy_coach", None, session),
+                )
 
         # A2: "compare my top two first basemen" → players resolved from the user's own strategy first.
         t = time.perf_counter()
@@ -159,8 +236,13 @@ def ask(
                               subject_player=plan.subject, week=plan.week)
             conv.add_turn(Turn(q, answer_text, plan.intent, plan.grounding, [e["tool"] for e in tool_log]))
             save_conversation(session_state, conv)
+        from ami_assistant.followups import suggest_followups
+
+        followups = suggest_followups(plan.intent, plan, session,
+                                      answer_ok=ok and not getattr(plan, "clarification", ""))
         timings["total_ms"] = _ms(t_all)
         return AmiResponse(
+            followups=followups,
             answer=answer_text,
             intent=plan.intent,
             grounding=plan.grounding,
