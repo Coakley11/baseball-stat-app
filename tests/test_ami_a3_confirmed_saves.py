@@ -79,6 +79,20 @@ class ConfirmedSaveTests(_Base):
         self.assertEqual(self.writes(), [("put", "P")])
         self.assertIsNone(sp.pending(self.s))
 
+    def test_a_note_on_a_player_who_is_not_queued_is_kept_without_queuing_him(self) -> None:
+        """Part 2-C (2026-11-30): notes for any player, queued or not; the queue is never changed."""
+        queue_before = [e.get("name") for e in self.stores["A"][v2.ITEM_TYPE].rows["P"].get("queue") or []]
+        self.ask("Note that Juan Soto is my fallback if the power bats go early in my Power-Hitting strategy")
+        p = sp.pending(self.s)
+        self.assertIsNotNone(p)
+        self.assertEqual((p.kind, p.player), (sp.NOTE, "Juan Soto"))
+        self.assertNotIn("Juan Soto", queue_before)
+        out = sp.apply_proposal(self.s, p.id)
+        self.assertTrue(out["ok"], out)
+        row = self.stores["A"][v2.ITEM_TYPE].rows["P"]
+        self.assertIn("fallback", row["notes"]["juan soto"]["text"])
+        self.assertEqual([e.get("name") for e in row.get("queue") or []], queue_before)
+
     def test_the_user_can_edit_the_text_before_saving(self) -> None:
         self.research_then("Save this finding to my Power-Hitting strategy")
         p = sp.pending(self.s)
