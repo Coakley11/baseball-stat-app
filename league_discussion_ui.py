@@ -58,6 +58,27 @@ def _open(session: dict[str, Any]) -> None:
     # Entering from the setup page always starts on the active league (Saved Draft Library).
     session.pop(LEAGUE_ID_KEY, None)
     session.pop("lgd_league_pick", None)
+    session.pop(LIBRARY_SYNC_KEY, None)  # load this account's Shared Leagues once per visit
+
+
+LIBRARY_SYNC_KEY = "_league_discussion_library_synced"
+
+
+def ensure_library_leagues(session: dict[str, Any]) -> str:
+    """Load this account's Shared Leagues into its library, exactly as Saved Draft Library does on render
+    (QA 2026-12-01: straight after sign-in the room saw no leagues until the library page had been opened).
+    Once per room visit. Returns an error to show, or ""."""
+    if session.get(LIBRARY_SYNC_KEY):
+        return ""
+    session[LIBRARY_SYNC_KEY] = True
+    try:
+        from fantasy_shared_league_library_sync import materialize_owned_shared_leagues_for_session
+
+        trace = materialize_owned_shared_leagues_for_session(session) or {}
+    except Exception as exc:
+        return f"Couldn't load your Shared Leagues ({type(exc).__name__})."
+    errors = [e for e in trace.get("errors") or [] if "shared_doc_not_found" not in str(e)]
+    return f"Some of your Shared Leagues couldn't be loaded ({len(errors)})." if errors else ""
 
 
 def _close(session: dict[str, Any]) -> None:
@@ -149,6 +170,9 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with top[1]:
         st.button("Back to Live Draft", key="lgd_back", on_click=_close, args=(session,),
                   use_container_width=True, help="Your draft is exactly where you left it.")
+    library_err = ensure_library_leagues(session)
+    if library_err:
+        st.warning(library_err)
     _league_picker(st, session)
     access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
     with top[0]:
