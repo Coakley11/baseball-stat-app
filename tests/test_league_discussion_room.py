@@ -603,13 +603,17 @@ class OwnerRequirementTests(unittest.TestCase):
 
 
 class SeasonLongRoomTests(unittest.TestCase):
-    def test_room_needs_no_draft_only_the_setup_screen_and_its_own_flag(self) -> None:
+    def test_room_opens_from_any_live_draft_screen_without_touching_the_draft(self) -> None:
         from pathlib import Path
 
         src = Path(ld.__file__).with_name("streamlit_app.py").read_text(encoding="utf-8")
-        branch = 'elif _live_draft_lifecycle == LIFECYCLE_SETUP and st.session_state.get("_league_discussion_open"):'
-        self.assertEqual(src.count(branch), 1)
-        body = src[src.index(branch):src.index("elif _live_draft_lifecycle == LIFECYCLE_SETUP:\n")]
+        head = 'if st.session_state.get("_league_discussion_open") and _live_draft_lifecycle != LIFECYCLE_DELETING:'
+        self.assertEqual(src.count(head), 1)
+        body = src[src.index(head):src.index('elif st.session_state.get("_simulator_to_live_show_confirm"):')]
         self.assertIn("render_league_discussion_room(st, st.session_state)", body)
         for draft_key in ("live_draft_room", "draft_room_table", "commit_shared_room_state", "live_draft_state"):
             self.assertNotIn(draft_key, body)  # nothing of a draft is read or written to show the room
+        # A way in from every non-setup screen (an unfinished draft used to hide the room).
+        pre = src[src.index(head) - 600:src.index(head)]
+        self.assertIn("render_room_entry_compact(st, st.session_state)", pre)
+        self.assertNotIn('LIFECYCLE_SETUP and st.session_state.get("_league_discussion_open")', src)
