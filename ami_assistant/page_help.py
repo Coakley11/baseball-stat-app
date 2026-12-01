@@ -379,7 +379,7 @@ PAGES: tuple[PageHelp, ...] = (
         "Waiver Wire / Add-Drop Center",
         controls=("Consider add", "Compare", "See trend", "Manage team", "Search available players",
                   "Filter available players by position", "Add player (waiver pool)", "Drop player (your roster)",
-                  "Add to Pending Moves", "Confirm Pending Waiver Moves", "Plan Add"),
+                  "Add to Pending Moves", "Review Pending Waiver Moves", "Confirm Pending Waiver Moves", "Plan Add"),
         questions=("Who should I consider adding?", "Which position needs the most help?", "What does Consider add do?"),
         terms=("consider_add", "commissioner_tools"),
         sources=(MONOLITH, "fantasy_waiver_wire_ui.py"),
@@ -440,10 +440,12 @@ HOWTOS: tuple[HowTo, ...] = (
         "add_waiver", "Add or drop a player", "Waiver Wire / Add-Drop Center",
         ("Find someone with **Search available players** or **Filter available players by position**.",
          "Pick them in **Add player (waiver pool)** and who goes in **Drop player (your roster)**.",
-         "Click **Add to Pending Moves**, review, then **Confirm Pending Waiver Moves**."),
+         "Click **Add to Pending Moves**, then **Review Pending Waiver Moves**, check the list, then "
+         "**Confirm Pending Waiver Moves**."),
         ("waiver", "waivers", "add someone", "add a player", "drop", "free agent", "pick up", "pickup", "add/drop"),
         ("Search available players", "Filter available players by position", "Add player (waiver pool)",
-         "Drop player (your roster)", "Add to Pending Moves", "Confirm Pending Waiver Moves"),
+         "Drop player (your roster)", "Add to Pending Moves", "Review Pending Waiver Moves",
+         "Confirm Pending Waiver Moves"),
         note="Uses your Active Draft from Saved Draft Library. AMI can't make roster moves for you.",
     ),
     HowTo(
@@ -586,7 +588,8 @@ HOWTOS: tuple[HowTo, ...] = (
         "consider_add", "Consider a waiver add", "Waiver Wire / Add-Drop Center",
         ("Each recommended player card has **Consider add**, **Compare** and **See trend**.",
          "**Consider add** only puts the player in the move planner below; nothing changes yet.",
-         "Pick who to drop if needed, then confirm the move in the planner (**Confirm Pending Waiver Moves**)."),
+         "Pick who to drop if needed, then review and confirm the move in the planner "
+         "(**Review Pending Waiver Moves**, then **Confirm Pending Waiver Moves**)."),
         ("consider add",),
         ("Consider add", "Compare", "See trend", "Confirm Pending Waiver Moves"),
         note="AMI can't make roster moves for you.",

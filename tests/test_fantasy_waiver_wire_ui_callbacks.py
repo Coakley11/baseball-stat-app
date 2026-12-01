@@ -18,6 +18,7 @@ from fantasy_waiver_wire_ui import (
     _on_clear_planner_add_click,
     _on_clear_planner_drop_click,
     _on_confirm_pending_waiver_moves_click,
+    _on_confirm_reviewed_moves_click,
     _on_confirm_waiver_move_click,
     _on_plan_add_click,
     _on_plan_drop_click,
@@ -26,6 +27,7 @@ from fantasy_waiver_wire_ui import (
     purge_waiver_action_widget_keys,
     render_waiver_wire_page,
 )
+from waiver_plan import WAIVER_PLAN_REVIEW_KEY, planned_adds, resolve_plan_scope
 
 
 class WaiverCallbackSignatureTests(unittest.TestCase):
@@ -51,11 +53,23 @@ class WaiverCallbackSignatureTests(unittest.TestCase):
         with self.subTest(handler=_on_remove_pending_pair_click.__name__):
             _on_remove_pending_pair_click(0, widget_key="ignored", key="ignored")
 
-    def test_plan_add_click_sets_session_planner_key(self) -> None:
+    def test_plan_add_click_adds_to_planned_list(self) -> None:
+        session: dict = {}
+        board = pd.DataFrame([{"Team": "Daniel", "Player": "Aaron Judge", "Pick": 1}])
+        save_simulator_league_context(session, board, my_team_name="Daniel")
+        with patch("streamlit.session_state", session, create=True):
+            _on_plan_add_click("Mike Trout")
+            _on_plan_add_click("Juan Soto")
+        self.assertEqual(planned_adds(session, resolve_plan_scope(session)), ["Mike Trout", "Juan Soto"])
+        self.assertNotIn(WAIVER_PLANNER_ADD_KEY, session)
+
+    def test_plan_add_click_without_league_explains_instead_of_confirming(self) -> None:
         session: dict = {}
         with patch("streamlit.session_state", session, create=True):
             _on_plan_add_click("Mike Trout")
-        self.assertEqual(session[WAIVER_PLANNER_ADD_KEY], "Mike Trout")
+        flash = session.get(WAIVER_TX_FLASH_KEY) or {}
+        self.assertEqual(flash.get("level"), "warning")
+        self.assertIn("active league", flash.get("message", ""))
 
     def test_confirm_waiver_move_requires_matching_pairs(self) -> None:
         session: dict = {
@@ -140,8 +154,13 @@ class WaiverCallbackSignatureTests(unittest.TestCase):
         tx_ok = {"ok": True, "added_players": ["Mike Trout"], "dropped_players": ["Aaron Judge"]}
         with patch("streamlit.session_state", session, create=True), patch(
             "fantasy_waiver_wire_ui.apply_waiver_move_pairs", return_value=tx_ok
-        ), patch("fantasy_waiver_wire_ui.sync_waiver_roster_views"):
-            _on_confirm_waiver_move_click()
+        ) as apply_mock, patch("fantasy_waiver_wire_ui.sync_waiver_roster_views"):
+            _on_confirm_waiver_move_click()  # now the review step: nothing executes
+            apply_mock.assert_not_called()
+            review = session[WAIVER_PLAN_REVIEW_KEY]
+            self.assertEqual(review["pairs"], [{"add_player": "Mike Trout", "drop_player": "Aaron Judge"}])
+            _on_confirm_reviewed_moves_click(review["token"])
+            apply_mock.assert_called_once()
         self.assertTrue(session.get(WAIVER_TX_CLEAR_WIDGETS_KEY))
         flash = session.get(WAIVER_TX_FLASH_KEY)
         self.assertIsInstance(flash, dict)
@@ -165,8 +184,12 @@ class WaiverCallbackSignatureTests(unittest.TestCase):
         tx_ok = {"ok": True, "added_players": ["Mike Trout"], "dropped_players": ["Aaron Judge"]}
         with patch("streamlit.session_state", session, create=True), patch(
             "fantasy_waiver_wire_ui.apply_waiver_move_pairs", return_value=tx_ok
-        ), patch("fantasy_waiver_wire_ui.sync_waiver_roster_views"):
-            _on_confirm_pending_waiver_moves_click()
+        ) as apply_mock, patch("fantasy_waiver_wire_ui.sync_waiver_roster_views"):
+            _on_confirm_pending_waiver_moves_click()  # review only
+            apply_mock.assert_not_called()
+            token = session[WAIVER_PLAN_REVIEW_KEY]["token"]
+            _on_confirm_reviewed_moves_click(token)
+            apply_mock.assert_called_once()
         self.assertTrue(session.get(WAIVER_TX_CLEAR_WIDGETS_KEY))
         flash = session.get(WAIVER_TX_FLASH_KEY)
         self.assertIsInstance(flash, dict)
@@ -232,7 +255,7 @@ class WaiverRenderCallbackTests(unittest.TestCase):
             if call.kwargs.get("on_click") is not None
         ]
         handler_names = {getattr(fn, "__name__", str(fn)) for fn in on_click_handlers}
-        self.assertIn("_on_confirm_waiver_move_click", handler_names)
+        self.assertIn("_on_review_waiver_move_click", handler_names)
         self.assertIn("_on_add_pending_pair_click", handler_names)
         for fn in on_click_handlers:
             params = inspect.signature(fn).parameters.values()
