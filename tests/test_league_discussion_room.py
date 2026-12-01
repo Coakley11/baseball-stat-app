@@ -641,3 +641,27 @@ class PresenceRefreshTests(unittest.TestCase):
 
         src = Path(ld.__file__).with_name("league_discussion_ui.py").read_text(encoding="utf-8")
         self.assertIn("@st.fragment(run_every=PRESENCE_REFRESH_SEC)", src)
+
+
+class RunSixFixTests(unittest.TestCase):
+    def test_rules_list_refreshes_but_the_commissioner_form_does_not(self) -> None:
+        from pathlib import Path
+
+        src = Path(ld.__file__).with_name("league_discussion_ui.py").read_text(encoding="utf-8")
+        render = src[src.index("def _render_rules("):src.index("def _draw_rules(")]
+        self.assertIn("@st.fragment(run_every=RULES_REFRESH_SEC)", render)
+        self.assertIn('st.expander("New rule (commissioner)")', render)      # form outside the fragment
+        draw = src[src.index("def _draw_rules("):]
+        draw = draw[:draw.find("\ndef ", 10)]
+        self.assertNotIn("New rule (commissioner)", draw)
+
+    def test_switching_league_in_the_room_saves_immediately(self) -> None:
+        import league_discussion_ui as ui
+
+        session = {"lgd_league_pick": "c-keeper"}
+        with mock.patch.object(ld, "switch_active_league", return_value=(True, "Keeper")), \
+                mock.patch("baseball_persistent_state.force_save_baseball_state", return_value=True) as save:
+            ui._switch_league(session)
+        save.assert_called_once()
+        self.assertEqual(save.call_args.kwargs.get("reason"), "league_room_set_active")
+        self.assertIn("Active league is now Keeper", session["_lgd_switch_flash"])
