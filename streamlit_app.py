@@ -21182,8 +21182,8 @@ elif active_page == "Draft Assistant Simulator":
                 roster_means=roster_means,
                 pool_means=pool_means,
                 position_summary_rows=list(position_summary_rows) if position_summary_rows is not None else None,
-                draft_slot=int(draft_summary.get("your_draft_slot", 0)) or None,
-                my_next_pick=int(draft_summary.get("your_next_pick", 0)) or None,
+                draft_slot=int(draft_summary.get("your_draft_slot") or 0) or None,  # a stored None is "no slot", not a crash
+                my_next_pick=int(draft_summary.get("your_next_pick") or 0) or None,  # None before you have a next pick
             )
         except Exception as exc:
             import logging
