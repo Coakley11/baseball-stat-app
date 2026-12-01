@@ -665,3 +665,25 @@ class RunSixFixTests(unittest.TestCase):
         save.assert_called_once()
         self.assertEqual(save.call_args.kwargs.get("reason"), "league_room_set_active")
         self.assertIn("Active league is now Keeper", session["_lgd_switch_flash"])
+
+
+class LibraryLoadTests(unittest.TestCase):
+    def test_room_loads_the_accounts_shared_leagues_once_per_visit(self) -> None:
+        import league_discussion_ui as ui
+
+        session: dict = {}
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        return_value={"errors": []}) as sync:
+            self.assertEqual(ui.ensure_library_leagues(session), "")
+            self.assertEqual(ui.ensure_library_leagues(session), "")
+            self.assertEqual(sync.call_count, 1)  # once per visit
+            ui._open(session)                      # a new visit loads again
+            ui.ensure_library_leagues(session)
+            self.assertEqual(sync.call_count, 2)
+
+    def test_a_failed_load_is_shown(self) -> None:
+        import league_discussion_ui as ui
+
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        side_effect=RuntimeError("Supabase GET failed")):
+            self.assertIn("Couldn't load your Shared Leagues", ui.ensure_library_leagues({}))
