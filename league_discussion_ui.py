@@ -1,0 +1,224 @@
+"""League Discussion Room page body (Part 9), opened from the Live Draft setup page.
+
+Desktop and phone share this layout (Streamlit columns stack on narrow screens). Everything shown is
+decided on the server by ``league_discussion`` (membership) and the store query (private visibility).
+The transcript refreshes in a small fragment every few seconds with an incremental read; it never
+reruns the whole app and never touches Live Draft state.
+"""
+
+from __future__ import annotations
+
+import html
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+import league_discussion as ld
+
+MODE_KEY = "_league_discussion_open"
+TO_KEY = "_league_discussion_to"
+ANNOUNCE_KEY = "_league_discussion_announce"
+ANNOUNCE_RESET_KEY = "_league_discussion_announce_reset"
+UNSENT_KEY = "_league_discussion_unsent"
+CLIENT_ID_KEY = "_league_discussion_client_id"
+ERROR_KEY = "_league_discussion_error"
+INPUT_KEY = "league_discussion_input"
+REFRESH_SEC = 3.0
+
+_CSS = """
+<style>
+.lgd-log {max-height: 420px; overflow-y: auto; border: 1px solid #d5dde5; border-radius: 8px; padding: 8px;
+  background: #fbfcfd;}
+.lgd-row {margin: 0 0 8px 0;}
+.lgd-meta {font-size: 12px; color: #5a6f82;}
+.lgd-text {font-size: 14px; white-space: pre-wrap; word-break: break-word;}
+.lgd-private {border-left: 3px solid #2f5fb3; padding-left: 6px;}
+.lgd-announce {background: #fff7d6; border: 1px solid #c9a227; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px;}
+.lgd-online {color: #1d7a3a;}
+@media (prefers-color-scheme: dark) {
+  .lgd-log {background: #14181d; border-color: #2a3139;}
+  .lgd-meta {color: #9aa8b5;}
+  .lgd-announce {background: #3a3110; border-color: #8a7420; color: #f3e6b8;}
+}
+</style>
+"""
+
+
+def is_open(session: dict[str, Any]) -> bool:
+    return bool(session.get(MODE_KEY))
+
+
+def _open(session: dict[str, Any]) -> None:
+    session[MODE_KEY] = True
+
+
+def _close(session: dict[str, Any]) -> None:
+    session.pop(MODE_KEY, None)
+
+
+def render_entry_choice(st: Any, session: dict[str, Any]) -> None:
+    """Two ways in from the Live Draft setup page."""
+    c1, c2 = st.columns(2)
+    with c1:
+        st.button("Configure or Resume Live Draft", key="lgd_entry_draft", type="primary",
+                  use_container_width=True, disabled=True,
+                  help="You're here: set up a new draft or resume one below.")
+    with c2:
+        st.button("Enter League Discussion Room", key="lgd_entry_room", use_container_width=True,
+                  on_click=_open, args=(session,),
+                  help="Your active Shared League's permanent room: messages, announcements, rosters and trades.")
+
+
+def _ts(value: Any) -> str:
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return dt.astimezone(timezone.utc).strftime("%b %d %H:%M UTC")
+    except ValueError:
+        return ""
+
+
+def _label(access: ld.RoomAccess, member_id: str) -> str:
+    for m in access.members:
+        if m["member_id"] == member_id:
+            return f"{m['name']} — {m['team']}" if m["team"] else m["name"]
+    return "Manager"
+
+
+def transcript_html(access: ld.RoomAccess, rows: list[dict[str, Any]]) -> str:
+    esc = html.escape
+    out = ['<div class="lgd-log">']
+    if not rows:
+        out.append('<div class="lgd-meta">No messages yet. Start the conversation.</div>')
+    for r in rows[-100:]:
+        sender = esc(str(r.get("sender_name") or "Manager"))
+        team = esc(str(r.get("sender_team") or ""))
+        meta = f"<strong>{sender}</strong>{' — ' + team if team else ''} · {esc(_ts(r.get('created_at')))}"
+        cls = "lgd-row"
+        if r.get("visibility") == "private":
+            cls += " lgd-private"
+            to = esc(_label(access, str(r.get("recipient_id") or "")))
+            meta += f" · 🔒 private{' to ' + to if str(r.get('sender_id')) in access.viewer_ids else ' to you'}"
+        if r.get("kind") == "announcement":
+            meta = "📣 " + meta
+        out.append(f'<div class="{cls}"><div class="lgd-meta">{meta}</div>'
+                   f'<div class="lgd-text">{esc(str(r.get("body") or ""))}</div></div>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def _send(session: dict[str, Any]) -> None:
+    text = str(session.get(INPUT_KEY) or "")
+    if not text.strip():
+        return
+    client_id = str(session.get(CLIENT_ID_KEY) or "") or uuid.uuid4().hex
+    session[CLIENT_ID_KEY] = client_id
+    ok, err, _ = ld.post(session, text, recipient_id=str(session.get(TO_KEY) or ""),
+                         announcement=bool(session.get(ANNOUNCE_KEY)), client_message_id=client_id)
+    if ok:
+        session[INPUT_KEY] = ""  # a callback runs before the widget is drawn again
+        session.pop(CLIENT_ID_KEY, None)
+        if session.get(ANNOUNCE_KEY):
+            session[ANNOUNCE_KEY] = False
+    else:
+        session[ERROR_KEY] = err  # the typed text stays in the box
+
+
+def _remove(session: dict[str, Any], message_id: str) -> None:
+    ok, err = ld.delete(session, message_id)
+    if not ok:
+        session[ERROR_KEY] = err
+
+
+def _open_trade_center(session: dict[str, Any]) -> None:
+    session["_lineup_focus_trade_center"] = True
+    session["_navigate_to_page"] = "Trade Center"
+
+
+def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
+    st.markdown(_CSS, unsafe_allow_html=True)
+    top = st.columns([3, 1])
+    with top[1]:
+        st.button("Back to Live Draft setup", key="lgd_back", on_click=_close, args=(session,),
+                  use_container_width=True)
+    access = ld.resolve_room(session)
+    with top[0]:
+        st.markdown(f"### 💬 {html.escape(access.league_name) if access.ok else 'League Discussion Room'}")
+    if not access.ok:
+        st.info(access.reason)
+        return
+    ld.heartbeat(session, access=access)
+    try:
+        from league_discussion_store import get_league_discussion_store
+
+        online = ld.online_member_ids(get_league_discussion_store().presence(access.league_id))
+    except Exception:
+        online = set()
+    names = [f"{'🟢' if m['member_id'] in online else '⚪'} {m['name']}{' — ' + m['team'] if m['team'] else ''}"
+             for m in access.members]
+    st.caption("Members: " + " · ".join(names))
+
+    tab_chat, tab_rosters, tab_trades = st.tabs(["Discussion", "Rosters", "Trades"])
+    with tab_chat:
+        _render_discussion(st, session, access)
+    with tab_rosters:
+        _render_rosters(st, access)
+    with tab_trades:
+        st.write("Propose and review trades in the league's **Trade Center** (same rules and approvals as always).")
+        st.button("Open Trade Center", key="lgd_trades", on_click=_open_trade_center, args=(session,))
+
+
+def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    @st.fragment(run_every=REFRESH_SEC)
+    def _log() -> None:
+        ok, err, rows = ld.fetch_new(session, access=access)
+        if not ok and err:
+            st.caption(err)
+        latest = next((r for r in reversed(rows) if r.get("kind") == "announcement"), None)
+        if latest:
+            st.markdown(f'<div class="lgd-announce"><strong>📣 Commissioner announcement</strong> · '
+                        f'{html.escape(_ts(latest.get("created_at")))}<br>{html.escape(str(latest.get("body") or ""))}'
+                        "</div>", unsafe_allow_html=True)
+        st.markdown(transcript_html(access, rows), unsafe_allow_html=True)
+        if access.is_commissioner and rows:
+            with st.expander("Remove a message (commissioner)"):
+                recent = list(reversed(rows[-15:]))
+                pick = st.selectbox("Message", [r["message_id"] for r in recent], key="lgd_remove_pick",
+                                    format_func=lambda mid: next(
+                                        (f"{r.get('sender_name')}: {str(r.get('body'))[:60]}" for r in recent
+                                         if r["message_id"] == mid), mid))
+                st.button("Remove", key="lgd_remove_btn", on_click=_remove, args=(session, pick))
+
+    _log()
+    err = session.pop(ERROR_KEY, "")
+    if err:
+        st.error(err)
+    if session.pop(ANNOUNCE_RESET_KEY, False):
+        session[ANNOUNCE_KEY] = False
+    announcing = False
+    if access.is_commissioner:
+        announcing = bool(st.toggle("📣 Post as announcement", key=ANNOUNCE_KEY,
+                                    help="Pinned at the top of the room for every member. Commissioner only."))
+    if not announcing:
+        ids = [""] + [m["member_id"] for m in access.members if m["member_id"] not in access.viewer_ids]
+        labels = {"": "Everyone"} | {mid: f"🔒 {_label(access, mid)} (private)" for mid in ids[1:]}
+        if str(session.get(TO_KEY) or "") not in ids:
+            session[TO_KEY] = ""
+        st.selectbox("Send to", ids, format_func=lambda v: labels.get(v, v), key=TO_KEY,
+                     help="Private messages are visible only to you and the member you choose.")
+    st.text_area("Message", key=INPUT_KEY, max_chars=1000, height=80, label_visibility="collapsed",
+                 placeholder="Message your league…")
+    st.button("Send", key="lgd_send", type="primary", on_click=_send, args=(session,))
+
+
+def _render_rosters(st: Any, access: ld.RoomAccess) -> None:
+    rosters = (access.document or {}).get("league_rosters") or {}
+    if not isinstance(rosters, dict) or not rosters:
+        st.info("No official rosters stored for this league yet.")
+        return
+    for team in sorted(rosters):
+        players = rosters.get(team) or []
+        names = []
+        for p in players if isinstance(players, list) else []:
+            names.append(str(p.get("player_name") or p.get("fullName") or p.get("name") or "") if isinstance(p, dict) else str(p))
+        with st.expander(f"{team} ({len([n for n in names if n])} players)"):
+            st.write(", ".join(n for n in names if n) or "—")
