@@ -196,3 +196,31 @@ class StandingsTests(unittest.TestCase):
         table, weeks = standings_summary({"league_rosters": {"A": {}, "B": {}}})
         self.assertTrue(table.empty)
         self.assertEqual(weeks, [])
+
+
+class TradeSummaryTests(_Base):
+    def _doc_with_trades(self):
+        doc = dict(DOC)
+        doc["trade_proposals"] = [
+            {"proposal_id": "t1", "status": "accepted", "proposer_team": "Cards", "recipient_team": "Aces",
+             "proposer_gives": [{"player_name": "Pete Alonso"}], "proposer_receives": [{"player_name": "Juan Soto"}],
+             "accepted_at": "2026-11-30T20:00:00+00:00"},
+            {"proposal_id": "t2", "status": "pending", "proposer_team": "Bats", "recipient_team": "Cards",
+             "proposer_gives": [{"player_name": "Cal Raleigh"}], "proposer_receives": [{"player_name": "Ben Rice"}],
+             "created_at": "2026-11-30T21:00:00+00:00"},
+            {"proposal_id": "t3", "status": "declined", "proposer_team": "Aces", "recipient_team": "Bats",
+             "proposer_gives": [], "proposer_receives": []},
+        ]
+        return doc
+
+    def test_completed_trades_are_public_and_pending_offers_private(self) -> None:
+        doc = self._doc_with_trades()
+        with mock.patch("fantasy_shared_league_store.load_shared_league", side_effect=lambda lid: doc):
+            b = self.as_("suite:bbb")
+            comm = self.as_("suite:comm")
+        sb, sc = ld.trade_summary(b), ld.trade_summary(comm)
+        self.assertEqual([r["proposal_id"] for r in sb["completed"]], ["t1"])
+        self.assertEqual([r["proposal_id"] for r in sc["completed"]], ["t1"])
+        self.assertEqual([(r["proposal_id"], r["direction"]) for r in sb["pending"]], [("t2", "sent")])
+        self.assertEqual(sc["pending"], [])  # the commissioner isn't shown other managers' open offers
+        self.assertEqual(sb["completed"][0]["a_gives"], ["Pete Alonso"])

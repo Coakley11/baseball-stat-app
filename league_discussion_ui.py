@@ -165,8 +165,7 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with tab_rosters:
         _render_rosters(st, access)
     with tab_trades:
-        st.write("Propose and review trades in the league's **Trade Center** (same rules and approvals as always).")
-        st.button("Open Trade Center", key="lgd_trades", on_click=_open_trade_center, args=(session,))
+        _render_trades(st, session, access)
 
 
 def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
@@ -251,3 +250,24 @@ def _render_standings(st: Any, access: ld.RoomAccess) -> None:
     st.caption(f"Official standings after {len(weeks)} finalized week{'s' if len(weeks) != 1 else ''} "
                "(same as League Standings).")
     st.dataframe(table, hide_index=True, use_container_width=True)
+
+
+
+def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    summary = ld.trade_summary(access)
+    st.button("Propose or review a trade in the Trade Center", key="lgd_trades", type="primary",
+              on_click=_open_trade_center, args=(session,),
+              help="Trades use the Trade Center's own checks: your team, roster limits and league rules.")
+    if summary["pending"]:
+        st.markdown("**Your open offers**")
+        for r in summary["pending"]:
+            arrow = "you offered" if r["direction"] == "sent" else "offered to you"
+            st.markdown(f"- {html.escape(r['a'])} ↔ {html.escape(r['b'])} ({arrow}): "
+                        f"{html.escape(', '.join(r['a_gives']) or '—')} for {html.escape(', '.join(r['b_gives']) or '—')}")
+    st.markdown("**Completed trades**")
+    if not summary["completed"]:
+        st.caption("No completed trades yet.")
+    for r in summary["completed"]:
+        st.markdown(f"- {html.escape(_ts(r['when']))}: **{html.escape(r['a'])}** sent "
+                    f"{html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** for "
+                    f"{html.escape(', '.join(r['b_gives']) or '—')}")

@@ -36,6 +36,7 @@ class RoomAccess:
     viewer_ids: list[str] = field(default_factory=list)
     display_name: str = ""
     team: str = ""
+    teams: list[str] = field(default_factory=list)
     is_commissioner: bool = False
     members: list[dict[str, str]] = field(default_factory=list)
     document: dict[str, Any] | None = None
@@ -113,7 +114,7 @@ def resolve_room(session: MutableMapping[str, Any], league_id: str = "") -> Room
     return RoomAccess(
         True, league_id=lid, league_name=str(meta.get("league_name") or document.get("league_name") or "League"),
         member_id=member_id, viewer_ids=list(dict.fromkeys([member_id, *ids])), display_name=_display_name(session),
-        team=teams[0] if teams else "", is_commissioner=commissioner, members=members, document=document,
+        team=teams[0] if teams else "", teams=teams, is_commissioner=commissioner, members=members, document=document,
     )
 
 
@@ -211,3 +212,36 @@ def online_member_ids(presence_rows: list[dict[str, Any]], *, now_utc: float | N
         if now_utc - seen <= ONLINE_WITHIN_SEC:
             out.add(str(row.get("member_id") or ""))
     return out
+
+
+def _names(refs: Any) -> list[str]:
+    out = []
+    for r in refs if isinstance(refs, list) else []:
+        name = str(r.get("player_name") or r.get("name") or "") if isinstance(r, dict) else str(r or "")
+        if name.strip():
+            out.append(name.strip())
+    return out
+
+
+def trade_summary(access: RoomAccess, *, limit: int = 10) -> dict[str, list[dict[str, Any]]]:
+    """Completed trades (public league news) and, privately, the viewer's own pending offers.
+
+    Read from the stored league only; proposing, accepting and countering stay in the Trade Center
+    with its existing checks (ownership, roster legality, commissioner rules)."""
+    proposals = [p for p in ((access.document or {}).get("trade_proposals") or []) if isinstance(p, dict)]
+    mine = set(access.teams)
+    completed, pending = [], []
+    for p in proposals:
+        status = str(p.get("status") or "").lower()
+        a, b = str(p.get("proposer_team") or ""), str(p.get("recipient_team") or "")
+        row = {"proposal_id": str(p.get("proposal_id") or ""), "a": a, "b": b, "a_gives": _names(p.get("proposer_gives")),
+               "b_gives": _names(p.get("proposer_receives")), "when": str(p.get("accepted_at") or p.get("updated_at")
+                                                                       or p.get("created_at") or "")}
+        if status == "accepted":
+            completed.append(row)
+        elif status == "pending" and (a in mine or b in mine):
+            row["direction"] = "sent" if a in mine else "received"
+            pending.append(row)
+    completed.sort(key=lambda r: r["when"], reverse=True)
+    pending.sort(key=lambda r: r["when"], reverse=True)
+    return {"completed": completed[:limit], "pending": pending[:limit]}
