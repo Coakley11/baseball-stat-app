@@ -370,3 +370,89 @@ class LineupRuleTests(_Base):
             ok, _, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=self.as_("suite:bbb"))
         self.assertFalse(ok)
         save.assert_not_called()
+
+
+class RoomTradeTests(_Base):
+    ROSTERS = {"Aces": {"players": [{"player_name": "Aaron Judge"}, {"player_name": "Cal Raleigh"}]},
+               "Bats": {"players": [{"player_name": "Juan Soto"}, {"player_name": "Ben Rice"}]},
+               "Cards": {"players": [{"player_name": "Pete Alonso"}]}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        doc = dict(DOC, league_rosters=self.ROSTERS)
+        self.doc = doc
+        p = mock.patch("fantasy_shared_league_store.load_shared_league", side_effect=lambda lid: doc)
+        p.start()
+        self.addCleanup(p.stop)
+        for target in ("fantasy_league_context.get_active_league_context",):
+            q = mock.patch(target, return_value={})
+            q.start()
+            self.addCleanup(q.stop)
+        q = mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE)
+        q.start()
+        self.addCleanup(q.stop)
+
+    def test_propose_checks_players_against_the_stored_rosters_then_uses_the_trade_center(self) -> None:
+        import league_trades as lt
+
+        b = self.as_("suite:bbb")
+        self.assertFalse(lt.propose({}, b, partner="Aces", give=["Aaron Judge"], receive=["Cal Raleigh"])[0])  # not mine
+        self.assertFalse(lt.propose({}, b, partner="Aces", give=["Juan Soto"], receive=["Pete Alonso"])[0])  # not theirs
+        self.assertFalse(lt.propose({}, b, partner="Bats", give=["Juan Soto"], receive=["Ben Rice"])[0])     # self
+        with mock.patch("fantasy_trade_proposals.create_trade_proposal",
+                        return_value=({"proposal_id": "tp:1"}, "")) as create:
+            ok, err, _ = lt.propose({}, b, partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])
+        self.assertTrue(ok, err)
+        kw = create.call_args.kwargs
+        self.assertEqual((kw["proposer_team"], kw["recipient_team"], kw["proposer_gives"], kw["proposer_receives"]),
+                         ("Bats", "Aces", ["Juan Soto"], ["Cal Raleigh"]))
+
+    def test_only_with_this_league_active_and_a_team(self) -> None:
+        import league_trades as lt
+
+        with mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:other"):
+            ok, err, _ = lt.propose({}, self.as_("suite:bbb"), partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])
+        self.assertFalse(ok)
+        self.assertIn("active league", err)
+        access = self.as_("suite:bbb")
+        access.teams = []
+        self.assertFalse(lt.propose({}, access, partner="Aces", give=["Juan Soto"], receive=["Cal Raleigh"])[0])
+
+    def test_accept_is_announced_only_after_the_stored_rosters_show_it(self) -> None:
+        import league_trades as lt
+
+        proposal = {"proposal_id": "tp:1", "proposer_team": "Bats", "recipient_team": "Aces",
+                    "proposer_gives": [{"player_name": "Juan Soto"}], "proposer_receives": [{"player_name": "Cal Raleigh"}]}
+        swapped = {"league_rosters": {"Aces": {"players": [{"player_name": "Aaron Judge"}, {"player_name": "Juan Soto"}]},
+                                      "Bats": {"players": [{"player_name": "Cal Raleigh"}, {"player_name": "Ben Rice"}]}}}
+        a = self.as_("suite:comm")  # owns Aces (the recipient)
+        with mock.patch("fantasy_trade_proposals.accept_trade_proposal", return_value=(proposal, "")), \
+                mock.patch.object(lt, "_fresh_document", return_value={"league_rosters": self.ROSTERS}):
+            ok, err, _ = lt.respond({}, a, "tp:1", "accept")
+        self.assertFalse(ok)
+        self.assertIn("official rosters don't show it", err)
+        self.assertEqual(ld.fetch_new({}, access=a, store=self.store)[2], [])  # nothing announced
+        with mock.patch("fantasy_trade_proposals.accept_trade_proposal", return_value=(proposal, "")), \
+                mock.patch.object(lt, "_fresh_document", return_value=swapped), \
+                mock.patch("league_discussion.get_league_discussion_store", return_value=self.store):
+            ok, err, _ = lt.respond({}, a, "tp:1", "accept")
+        self.assertTrue(ok, err)
+        rows = ld.fetch_new({}, access=self.as_("suite:ccc"), store=self.store)[2]
+        self.assertIn("Trade completed: Bats sends Juan Soto to Aces for Cal Raleigh.", [r["body"] for r in rows])
+
+    def test_decline_cancel_and_counter_go_through_the_trade_center(self) -> None:
+        import league_trades as lt
+
+        a = self.as_("suite:comm")
+        with mock.patch("fantasy_trade_proposals.decline_trade_proposal", return_value=({"proposal_id": "tp:1"}, "")) as d:
+            self.assertTrue(lt.respond({}, a, "tp:1", "decline")[0])
+        d.assert_called_once()
+        with mock.patch("fantasy_trade_proposals.cancel_trade_proposal", return_value=(None, "Only the proposer can cancel.")):
+            ok, err, _ = lt.respond({}, a, "tp:1", "cancel")
+        self.assertFalse(ok)
+        self.assertIn("Only the proposer", err)
+        with mock.patch("fantasy_trade_proposals.counter_trade_proposal", return_value=({"proposal_id": "tp:2"}, "")) as c:
+            ok, _, _ = lt.counter({}, a, "tp:1", give=["Cal Raleigh"], receive=["Ben Rice"])
+        self.assertTrue(ok)
+        self.assertEqual(c.call_args.kwargs["countered_by_team"], "Aces")
+        self.assertFalse(lt.respond({}, a, "tp:1", "veto")[0])

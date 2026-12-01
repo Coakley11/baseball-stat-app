@@ -22,6 +22,8 @@ ANNOUNCE_RESET_KEY = "_league_discussion_announce_reset"
 UNSENT_KEY = "_league_discussion_unsent"
 CLIENT_ID_KEY = "_league_discussion_client_id"
 ERROR_KEY = "_league_discussion_error"
+TRADE_ERROR_KEY = "_league_discussion_trade_error"
+RULE_ERROR_KEY = "_league_discussion_rule_error"  # its own key: the Discussion tab renders first
 INPUT_KEY = "league_discussion_input"
 REFRESH_SEC = 3.0
 
@@ -256,17 +258,73 @@ def _render_standings(st: Any, access: ld.RoomAccess) -> None:
 
 
 
+def _trade_action(session: dict[str, Any], action: str, proposal_id: str = "") -> None:
+    import league_trades as lt
+
+    access = ld.resolve_room(session)
+    if action == "propose":
+        ok, err, _ = lt.propose(session, access, partner=str(session.get("lgd_trade_partner") or ""),
+                                give=list(session.get("lgd_trade_give") or []),
+                                receive=list(session.get("lgd_trade_get") or []))
+        if ok:
+            session["lgd_trade_give"], session["lgd_trade_get"] = [], []
+    elif action == "counter":
+        ok, err, _ = lt.counter(session, access, proposal_id,
+                                give=list(session.get(f"lgd_ctr_give_{proposal_id}") or []),
+                                receive=list(session.get(f"lgd_ctr_get_{proposal_id}") or []))
+    else:
+        ok, err, _ = lt.respond(session, access, proposal_id, action)
+    session[TRADE_ERROR_KEY if not ok else "_lgd_trade_ok"] = err if not ok else {
+        "propose": "Offer sent.", "accept": "Trade accepted — official rosters updated.", "decline": "Offer declined.",
+        "cancel": "Offer canceled.", "counter": "Counteroffer sent."}.get(action, "Done.")
+
+
 def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    import league_trades as lt
+
+    done = session.pop("_lgd_trade_ok", "")
+    if done:
+        st.success(done)
+    err = session.pop(TRADE_ERROR_KEY, "")
+    if err:
+        st.error(err)
     summary = ld.trade_summary(access)
-    st.button("Propose or review a trade in the Trade Center", key="lgd_trades", type="primary",
-              on_click=_open_trade_center, args=(session,),
-              help="Trades use the Trade Center's own checks: your team, roster limits and league rules.")
-    if summary["pending"]:
-        st.markdown("**Your open offers**")
+    gate = lt._gate(session, access)
+    if gate:
+        st.info(gate)
+    else:
+        me = access.team
+        partners = [t for t in lt.league_teams(access.document) if t != me]
+        with st.expander("Propose a trade", expanded=not summary["pending"]):
+            partner = st.selectbox("Trade with", partners, key="lgd_trade_partner")
+            st.multiselect(f"You give ({me})", lt.roster_names(access.document, me), key="lgd_trade_give")
+            st.multiselect(f"You get ({partner})", lt.roster_names(access.document, partner), key="lgd_trade_get")
+            st.button("Send offer", key="lgd_trade_send", type="primary", on_click=_trade_action,
+                      args=(session, "propose"))
         for r in summary["pending"]:
-            arrow = "you offered" if r["direction"] == "sent" else "offered to you"
-            st.markdown(f"- {html.escape(r['a'])} ↔ {html.escape(r['b'])} ({arrow}): "
-                        f"{html.escape(', '.join(r['a_gives']) or '—')} for {html.escape(', '.join(r['b_gives']) or '—')}")
+            with st.container(border=True):
+                if r["direction"] == "received":
+                    st.markdown(f"**{html.escape(r['a'])}** offers {html.escape(', '.join(r['a_gives']) or '—')} "
+                                f"for your {html.escape(', '.join(r['b_gives']) or '—')}")
+                    c1, c2 = st.columns(2)
+                    c1.button("Accept", key=f"lgd_acc_{r['proposal_id']}", type="primary", on_click=_trade_action,
+                              args=(session, "accept", r["proposal_id"]))
+                    c2.button("Decline", key=f"lgd_dec_{r['proposal_id']}", on_click=_trade_action,
+                              args=(session, "decline", r["proposal_id"]))
+                    with st.expander("Counteroffer"):
+                        st.multiselect(f"You give ({me})", lt.roster_names(access.document, me),
+                                       default=[n for n in r["b_gives"] if n in lt.roster_names(access.document, me)],
+                                       key=f"lgd_ctr_give_{r['proposal_id']}")
+                        st.multiselect(f"You get ({r['a']})", lt.roster_names(access.document, r["a"]),
+                                       default=[n for n in r["a_gives"] if n in lt.roster_names(access.document, r["a"])],
+                                       key=f"lgd_ctr_get_{r['proposal_id']}")
+                        st.button("Send counteroffer", key=f"lgd_ctr_{r['proposal_id']}", on_click=_trade_action,
+                                  args=(session, "counter", r["proposal_id"]))
+                else:
+                    st.markdown(f"You offered {html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** "
+                                f"for {html.escape(', '.join(r['b_gives']) or '—')} · waiting for them")
+                    st.button("Cancel offer", key=f"lgd_can_{r['proposal_id']}", on_click=_trade_action,
+                              args=(session, "cancel", r["proposal_id"]))
     st.markdown("**Completed trades**")
     if not summary["completed"]:
         st.caption("No completed trades yet.")
@@ -274,6 +332,8 @@ def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> N
         st.markdown(f"- {html.escape(_ts(r['when']))}: **{html.escape(r['a'])}** sent "
                     f"{html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** for "
                     f"{html.escape(', '.join(r['b_gives']) or '—')}")
+    st.button("Open the full Trade Center", key="lgd_trades", on_click=_open_trade_center, args=(session,),
+              help="Trade analysis, history and commissioner tools.")
 
 
 def _rule_action(session: dict[str, Any], status: str, rule_id: str = "") -> None:
@@ -291,12 +351,15 @@ def _rule_action(session: dict[str, Any], status: str, rule_id: str = "") -> Non
         session["lgd_rule_title"] = ""
         session["lgd_rule_text"] = ""
     if not ok:
-        session[ERROR_KEY] = err
+        session[RULE_ERROR_KEY] = err
 
 
 def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
     import league_rules as lr
 
+    rule_err = session.pop(RULE_ERROR_KEY, "")
+    if rule_err:
+        st.error(rule_err)
     ok, err, rows = ld.fetch_new(session, access=access)
     rules = lr.rule_states(rows)
     if not rules:
