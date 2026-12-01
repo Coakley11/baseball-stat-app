@@ -215,17 +215,22 @@ class SupabaseLeagueDiscussionStore:
 
 
 def get_league_discussion_store() -> LeagueDiscussionStore:
-    """Supabase when the app uses cloud storage for shared rooms, else the local file store.
+    """The league database whenever the app has cloud storage configured (the hosted app always does).
 
-    ``BASEBALL_LEAGUE_DISCUSSION_STORE=local`` forces the local store (QA before the tables exist)."""
+    The local file store is used only with no cloud storage at all (local development) or when
+    ``BASEBALL_LEAGUE_DISCUSSION_STORE=local`` is set; ``store_mode`` lets the room say so on screen.
+    A failing database is never replaced by local storage: its errors reach the caller."""
     if os.environ.get("BASEBALL_LEAGUE_DISCUSSION_STORE", "").strip().lower() == "local":
         return LocalFileLeagueDiscussionStore()
     try:
-        from draft_room_shared_state import get_shared_room_store
-        from draft_room_supabase_store import SupabaseSharedRoomStore
+        from suite_storage_config import cloud_storage_enabled
 
-        if isinstance(get_shared_room_store(), SupabaseSharedRoomStore):
+        if cloud_storage_enabled():
             return SupabaseLeagueDiscussionStore()
     except ImportError:
         pass
     return LocalFileLeagueDiscussionStore()
+
+
+def store_mode(store: Any) -> str:
+    return "league database" if isinstance(store, SupabaseLeagueDiscussionStore) else "this device only"

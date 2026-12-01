@@ -53,6 +53,9 @@ def is_open(session: dict[str, Any]) -> bool:
 
 def _open(session: dict[str, Any]) -> None:
     session[MODE_KEY] = True
+    # Entering from the setup page always starts on the active league (Saved Draft Library).
+    session.pop(LEAGUE_ID_KEY, None)
+    session.pop("lgd_league_pick", None)
 
 
 def _close(session: dict[str, Any]) -> None:
@@ -152,13 +155,24 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
         st.info(access.reason)
         return
     _active_league_note(st, session, access)
-    ld.heartbeat(session, access=access)
-    try:
-        from league_discussion_store import get_league_discussion_store
+    flash = session.pop("_lgd_switch_flash", "")
+    if flash:
+        st.success(flash)
+    from league_discussion_store import get_league_discussion_store, store_mode
 
-        online = ld.online_member_ids(get_league_discussion_store().presence(access.league_id))
-    except Exception:
+    store = get_league_discussion_store()
+    if store_mode(store) != "league database":
+        st.warning("League messages are being saved on this device only (no cloud storage configured). "
+                   "Other managers won't see them.")
+    ld.heartbeat(session, access=access)
+    presence_err = session.get(ld.PRESENCE_ERROR_KEY)
+    if presence_err:
+        st.warning(presence_err)
+    try:
+        online = ld.online_member_ids(store.presence(access.league_id))
+    except Exception as exc:
         online = set()
+        st.warning(f"Couldn't load who's online ({type(exc).__name__}).")
     names = [f"{'🟢' if m['member_id'] in online else '⚪'} {m['name']}{' — ' + m['team'] if m['team'] else ''}"
              for m in access.members]
     st.caption("Members: " + " · ".join(names))
@@ -170,7 +184,7 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with tab_standings:
         _render_standings(st, access)
     with tab_rosters:
-        _render_rosters(st, access)
+        _render_rosters(st, access, online)
     with tab_trades:
         _render_trades(st, session, access)
     with tab_rules:
@@ -182,7 +196,7 @@ def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) 
     def _log() -> None:
         ok, err, rows = ld.fetch_new(session, access=access)
         if not ok and err:
-            st.caption(err)
+            st.error(err)  # visible, never a silent fallback
         latest = next((r for r in reversed(rows) if r.get("kind") == "announcement"), None)
         if latest:
             st.markdown(f'<div class="lgd-announce"><strong>📣 Commissioner announcement</strong> · '
@@ -220,18 +234,34 @@ def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) 
     st.button("Send", key="lgd_send", type="primary", on_click=_send, args=(session,))
 
 
-def _render_rosters(st: Any, access: ld.RoomAccess) -> None:
-    rosters = (access.document or {}).get("league_rosters") or {}
-    if not isinstance(rosters, dict) or not rosters:
+def roster_sections(access: ld.RoomAccess, online: set[str]) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
+    """(online managers' teams, other teams), each as (team, players). Reads the stored official rosters."""
+    import league_trades as lt
+
+    online_teams = {m["team"] for m in access.members if m["team"] and m["member_id"] in online}
+    teams = lt.league_teams(access.document)
+    first = [(t, lt.roster_names(access.document, t)) for t in teams if t in online_teams]
+    rest = [(t, lt.roster_names(access.document, t)) for t in teams if t not in online_teams]
+    return first, rest
+
+
+def _render_rosters(st: Any, access: ld.RoomAccess, online: set[str] | None = None) -> None:
+    first, rest = roster_sections(access, online or set())
+    if not first and not rest:
         st.info("No official rosters stored for this league yet.")
         return
-    for team in sorted(rosters):
-        players = rosters.get(team) or []
-        names = []
-        for p in players if isinstance(players, list) else []:
-            names.append(str(p.get("player_name") or p.get("fullName") or p.get("name") or "") if isinstance(p, dict) else str(p))
-        with st.expander(f"{team} ({len([n for n in names if n])} players)"):
-            st.write(", ".join(n for n in names if n) or "—")
+    if first:
+        st.markdown("**Online now**")
+        cols = st.columns(min(3, len(first)))
+        for i, (team, players) in enumerate(first):
+            with cols[i % len(cols)]:
+                st.markdown(f"🟢 **{html.escape(team)}** ({len(players)})")
+                st.markdown("\n".join(f"- {html.escape(n)}" for n in players) or "—")
+    if rest:
+        st.markdown("**Other teams**" if first else "**Teams**")
+        for team, players in rest:
+            with st.expander(f"{team} ({len(players)} players)"):
+                st.write(", ".join(players) or "—")
 
 
 def standings_summary(document: dict | None):
@@ -443,38 +473,36 @@ def league_choices(session: dict[str, Any]) -> list[tuple[str, str, str]]:
     return out
 
 
-def _pick_league(session: dict[str, Any]) -> None:
-    session[LEAGUE_ID_KEY] = str(session.get("lgd_league_pick") or "")
-    session.pop(ld.CACHE_KEY, None)
+def _switch_league(session: dict[str, Any], context_id: str = "") -> None:
+    ctx_id = context_id or str(session.get("lgd_league_pick") or "")
+    if not ctx_id:
+        return
+    ok, name = ld.switch_active_league(session, ctx_id)
+    session["_lgd_switch_flash" if ok else ERROR_KEY] = (
+        f"Active league is now {name} (same as Saved Draft Library → Set active). Your drafts are unchanged."
+        if ok else name)
 
 
 def _league_picker(st: Any, session: dict[str, Any]) -> None:
+    """Shows the active league; choosing another one makes IT the active league, explicitly."""
     choices = league_choices(session)
     if len(choices) < 2:
         return
-    ids = [c[0] for c in choices]
-    labels = {c[0]: c[1] for c in choices}
-    current = str(session.get(LEAGUE_ID_KEY) or "")
-    if current not in ids:
-        try:
-            from fantasy_league_context import get_active_league_context
-            from fantasy_league_identity import resolve_canonical_league_id
+    ctx_ids = [c[2] for c in choices]
+    labels = {c[2]: c[1] for c in choices}
+    try:
+        from fantasy_league_context import get_active_league_context
 
-            current = str(resolve_canonical_league_id(get_active_league_context(session)) or "")
-        except ImportError:
-            current = ""
-    if session.get("lgd_league_pick") not in ids:
-        session["lgd_league_pick"] = current if current in ids else ids[0]
-    st.selectbox("League", ids, format_func=lambda v: labels.get(v, v), key="lgd_league_pick", on_change=_pick_league,
-                 args=(session,))
-    if not session.get(LEAGUE_ID_KEY):
-        session[LEAGUE_ID_KEY] = str(session.get("lgd_league_pick") or "")
-
-
-def _make_active(session: dict[str, Any], context_id: str) -> None:
-    from fantasy_league_context import activate_league_context
-
-    activate_league_context(session, context_id)
+        active = str((get_active_league_context(session) or {}).get("league_context_id") or "")
+    except ImportError:
+        active = ""
+    if not session.get(LEAGUE_ID_KEY):  # following the active league: keep the picker on it
+        session["lgd_league_pick"] = active if active in ctx_ids else ""
+    labels[""] = "Choose a league…"
+    st.selectbox("Active league", [""] + ctx_ids, format_func=lambda v: labels.get(v, v), key="lgd_league_pick",
+                 on_change=_switch_league, args=(session,),
+                 help="Switching here changes your active league, the same as Saved Draft Library → Set active. "
+                      "Draft progress is not affected.")
 
 
 def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
@@ -489,4 +517,4 @@ def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess)
     ctx_id = next((c[2] for c in league_choices(session) if c[0] == access.league_id), "")
     if ctx_id:
         st.button("Make this my active league (to trade and apply rules from here)", key="lgd_make_active",
-                  on_click=_make_active, args=(session, ctx_id))
+                  on_click=_switch_league, args=(session, ctx_id))

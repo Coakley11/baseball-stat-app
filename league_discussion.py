@@ -24,7 +24,10 @@ PRESENCE_EVERY_SEC = 20.0
 SEEN_KEY = "_league_discussion_last_seq"
 PRESENCE_KEY = "_league_discussion_presence_at"
 CACHE_KEY = "_league_discussion_messages"
-ROOM_LEAGUE_KEY = "_league_discussion_league_id"  # set when the room was opened for a specific league
+ROOM_LEAGUE_KEY = "_league_discussion_league_id"
+PRESENCE_ERROR_KEY = "_league_discussion_presence_error"
+# Keys the league switch must not change while a draft is in progress (activation's legacy aliases).
+DRAFT_SETTING_KEYS = ("room_your_team", "room_format")  # set when the room was opened for a specific league
 
 
 @dataclass
@@ -196,8 +199,9 @@ def heartbeat(session: MutableMapping[str, Any], *, store: LeagueDiscussionStore
         (store or get_league_discussion_store()).touch_presence(access.league_id, access.member_id,
                                                                 display_name=access.display_name, team=access.team)
         session[PRESENCE_KEY] = {"league_id": access.league_id, "at": now}
-    except Exception:
-        pass
+        session.pop(PRESENCE_ERROR_KEY, None)
+    except Exception as exc:  # shown in the room, never swallowed
+        session[PRESENCE_ERROR_KEY] = f"Your online status couldn't be saved ({type(exc).__name__})."
 
 
 def online_member_ids(presence_rows: list[dict[str, Any]], *, now_utc: float | None = None) -> set[str]:
@@ -246,3 +250,39 @@ def trade_summary(access: RoomAccess, *, limit: int = 10) -> dict[str, list[dict
     completed.sort(key=lambda r: r["when"], reverse=True)
     pending.sort(key=lambda r: r["when"], reverse=True)
     return {"completed": completed[:limit], "pending": pending[:limit]}
+
+
+def draft_in_progress(session: MutableMapping[str, Any]) -> bool:
+    """A Live Draft that isn't finished, or a Draft Room Simulator board with picks."""
+    room = session.get("live_draft_room")
+    if isinstance(room, dict) and str(room.get("status") or "") in ("not_started", "in_progress", "paused"):
+        return True
+    table = session.get("draft_room_table")
+    try:
+        return bool(table is not None and "Player" in table.columns
+                    and table["Player"].astype(str).str.strip().ne("").any())
+    except Exception:
+        return False
+
+
+def switch_active_league(session: MutableMapping[str, Any], league_context_id: str) -> tuple[bool, str]:
+    """Make a library league the ACTIVE league (same as Saved Draft Library → Set active).
+
+    Draft progress is never touched: activation doesn't write boards, picks, queues or Live Draft rooms,
+    and while a draft is in progress the draft's own team/format settings are kept as they were."""
+    from fantasy_league_context import activate_league_context
+
+    keep = {k: session.get(k) for k in DRAFT_SETTING_KEYS} if draft_in_progress(session) else None
+    ctx = activate_league_context(session, league_context_id)
+    if keep is not None:
+        for k, v in keep.items():
+            if v is None:
+                session.pop(k, None)
+            else:
+                session[k] = v
+    if not ctx:
+        return False, "That league isn't in your Saved Draft Library."
+    session.pop(ROOM_LEAGUE_KEY, None)  # the room now simply follows the active league
+    session.pop(CACHE_KEY, None)
+    meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
+    return True, str(meta.get("league_name") or ctx.get("name") or "the league")

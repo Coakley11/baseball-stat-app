@@ -497,3 +497,119 @@ class LeaguePickerTests(unittest.TestCase):
                            side_effect=lambda c: ids.get(c.get("league_context_id"), "")):
             self.assertEqual(league_choices({}), [("league:room-AAA", "Main League", "c1"),
                                                   ("league:room-BBB", "Keeper", "c3")])
+
+
+class OwnerRequirementTests(unittest.TestCase):
+    """2026-11-30 owner checks: default league, explicit draft-safe switch, presence-first rosters,
+    visible storage errors, unchanged historical draft results."""
+
+    def test_entering_from_setup_follows_the_active_league(self) -> None:
+        import league_discussion_ui as ui
+
+        session = {ui.LEAGUE_ID_KEY: "league:old", "lgd_league_pick": "c-old"}
+        ui._open(session)
+        self.assertTrue(session[ui.MODE_KEY])
+        self.assertNotIn(ui.LEAGUE_ID_KEY, session)
+        self.assertNotIn("lgd_league_pick", session)
+
+    def test_switching_league_is_explicit_and_never_touches_draft_progress(self) -> None:
+        import pandas as pd
+
+        board = pd.DataFrame([{"Round": 1, "Pick": 1, "Team": "Me", "Player": "Aaron Judge"}])
+        live = {"status": "in_progress", "draft_board": [{"fullName": "Juan Soto", "team": "Me"}]}
+        session = {"live_draft_room": live, "draft_room_table": board, "draft_queue": ["Cal Raleigh"],
+                   "room_your_team": "Draft Team", "room_format": "Points", ld.ROOM_LEAGUE_KEY: "league:x"}
+        snapshot = {k: (v.copy() if hasattr(v, "copy") else v) for k, v in session.items()}
+
+        def activate(s, ctx_id):  # the real alias sync writes these
+            s["room_your_team"], s["room_format"] = "League Team", "5x5 Roto"
+            s["fantasy_league_context_state"] = {"active_league_context_id": ctx_id}
+            return {"league_context_id": ctx_id, "metadata": {"league_name": "Keeper"}}
+
+        with mock.patch("fantasy_league_context.activate_league_context", side_effect=activate):
+            ok, name = ld.switch_active_league(session, "c-keeper")
+        self.assertTrue(ok)
+        self.assertEqual(name, "Keeper")
+        self.assertEqual(session["fantasy_league_context_state"]["active_league_context_id"], "c-keeper")
+        self.assertEqual((session["room_your_team"], session["room_format"]), ("Draft Team", "Points"))
+        self.assertIs(session["live_draft_room"], live)
+        self.assertEqual(session["live_draft_room"], snapshot["live_draft_room"])
+        pd.testing.assert_frame_equal(session["draft_room_table"], snapshot["draft_room_table"])
+        self.assertEqual(session["draft_queue"], ["Cal Raleigh"])
+        self.assertNotIn(ld.ROOM_LEAGUE_KEY, session)  # the room now follows the (new) active league
+        # Without a draft in progress the league's own team/format apply, exactly like Set active.
+        quiet = {"room_your_team": "Old"}
+        with mock.patch("fantasy_league_context.activate_league_context", side_effect=activate):
+            ld.switch_active_league(quiet, "c-keeper")
+        self.assertEqual(quiet["room_your_team"], "League Team")
+
+    def test_present_managers_rosters_come_first_and_dict_rosters_are_read(self) -> None:
+        from league_discussion_ui import roster_sections
+
+        access = ld.RoomAccess(True, league_id="L", members=[
+            {"member_id": "u1", "name": "danny", "team": "Danny"}, {"member_id": "u2", "name": "barry", "team": "Barry"}],
+            document={"league_rosters": {"Danny": {"players": [{"player_name": "Aaron Judge"}, {"player_name": "Cal Raleigh"}]},
+                                         "Barry": {"players": [{"player_name": "Juan Soto"}]}}})
+        first, rest = roster_sections(access, {"u2"})
+        self.assertEqual(first, [("Barry", ["Juan Soto"])])
+        self.assertEqual(rest, [("Danny", ["Aaron Judge", "Cal Raleigh"])])  # was 0 players before the fix
+
+    def test_cloud_configured_means_the_league_database_and_failures_are_visible(self) -> None:
+        import os
+
+        import league_discussion_store as lds
+
+        with mock.patch.dict(os.environ, {"BASEBALL_LEAGUE_DISCUSSION_STORE": ""}), \
+                mock.patch("suite_storage_config.cloud_storage_enabled", return_value=True):
+            store = lds.get_league_discussion_store()
+        self.assertIsInstance(store, lds.SupabaseLeagueDiscussionStore)
+        self.assertEqual(lds.store_mode(store), "league database")
+        access = ld.RoomAccess(True, league_id="L", member_id="u1", viewer_ids=["u1"], members=[])
+        with mock.patch.object(store, "_request", side_effect=RuntimeError("Supabase POST failed (503)")):
+            ok, err, row = ld.post({}, "hello", access=access, store=store)
+            self.assertFalse(ok)
+            self.assertIn("Message not sent", err)
+            self.assertIsNone(row)
+            ok, err, _ = ld.fetch_new({}, access=access, store=store)
+            self.assertFalse(ok)
+            self.assertIn("Couldn't load messages", err)
+            session: dict = {}
+            ld.heartbeat(session, access=access, store=store, now=0.0)
+            self.assertIn("couldn't be saved", session[ld.PRESENCE_ERROR_KEY])
+        with mock.patch.dict(os.environ, {"BASEBALL_LEAGUE_DISCUSSION_STORE": ""}), \
+                mock.patch("suite_storage_config.cloud_storage_enabled", return_value=False):
+            self.assertEqual(lds.store_mode(lds.get_league_discussion_store()), "this device only")
+
+    def test_accepted_trades_update_rosters_but_never_the_historical_draft_board(self) -> None:
+        import copy
+
+        from draft_archive_state import DRAFT_ARCHIVE_KEY
+        from fantasy_league_context import save_draft_archive_with_league_context
+        from fantasy_trade_roster_sync import sync_all_archives_league_rosters
+
+        board = [{"Round": 1, "Pick": 1, "Team": "Danny", "Player": "Aaron Judge"},
+                 {"Round": 1, "Pick": 2, "Team": "Barry", "Player": "Juan Soto"}]
+        entry = {"draft_id": "d1", "team_name": "Danny", "draft_board": copy.deepcopy(board),
+                 "players": [{"player_name": "Aaron Judge"}], "league_context_id": "c1"}
+        session = {DRAFT_ARCHIVE_KEY: [entry]}
+        traded = {"Danny": {"players": [{"player_name": "Juan Soto"}]}, "Barry": {"players": [{"player_name": "Aaron Judge"}]}}
+        save_draft_archive_with_league_context(session, draft_id="d1", league_rosters=traded, league_context_id="c1")
+        sync_all_archives_league_rosters(session, {"league_context_id": "c1", "metadata": {"source_draft_id": "d1"},
+                                                    "league_rosters": traded})
+        saved = session[DRAFT_ARCHIVE_KEY][0]
+        self.assertEqual(saved["draft_board"], board)                           # history unchanged
+        self.assertEqual(saved["league_rosters"], traded)                       # official rosters updated
+        self.assertEqual(saved["players"], [{"player_name": "Juan Soto"}])      # my current team
+
+
+class SeasonLongRoomTests(unittest.TestCase):
+    def test_room_needs_no_draft_only_the_setup_screen_and_its_own_flag(self) -> None:
+        from pathlib import Path
+
+        src = Path(ld.__file__).with_name("streamlit_app.py").read_text(encoding="utf-8")
+        branch = 'elif _live_draft_lifecycle == LIFECYCLE_SETUP and st.session_state.get("_league_discussion_open"):'
+        self.assertEqual(src.count(branch), 1)
+        body = src[src.index(branch):src.index("elif _live_draft_lifecycle == LIFECYCLE_SETUP:\n")]
+        self.assertIn("render_league_discussion_room(st, st.session_state)", body)
+        for draft_key in ("live_draft_room", "draft_room_table", "commit_shared_room_state", "live_draft_state"):
+            self.assertNotIn(draft_key, body)  # nothing of a draft is read or written to show the room
