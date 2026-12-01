@@ -282,3 +282,91 @@ class RuleWorkflowTests(_Base):
         lr.record({}, status=lr.PROPOSED, title="Innings cap", text="1400 IP max.", store=self.store, access=comm)
         _, _, rows = ld.fetch_new({}, access=comm, store=self.store)
         self.assertNotIn("rule_id", transcript_html(comm, rows))
+
+
+class LineupRuleTests(_Base):
+    SLOTS = ["C", "1B", "2B", "3B", "SS", "OF", "OF", "UTIL"]
+
+    def _propose(self, comm):
+        import league_rules as lr
+
+        ok, err, rid = lr.record({}, status=lr.PROPOSED, kind=lr.LINEUP_SLOTS,
+                                 config={"lineup_slots": self.SLOTS, "roster_capacity": 23}, store=self.store, access=comm)
+        self.assertTrue(ok, err)
+        return rid
+
+    def test_confirming_applies_through_league_settings_and_verifies_the_stored_league(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        calls = {}
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={"league_id": LEAGUE}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value="live_draft"), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format",
+                           side_effect=lambda s, **kw: calls.setdefault("save", kw) and {"ok": True}), \
+                mock.patch("fantasy_league_lineup_format.clear_saved_lineup_assignments_for_format_change",
+                           side_effect=lambda s: calls.setdefault("cleared", True)), \
+                mock.patch.object(lr, "stored_lineup", return_value={"lineup_slots": self.SLOTS, "roster_capacity": 23}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertTrue(ok, err)
+        self.assertEqual(calls["save"]["lineup_slots"], self.SLOTS)
+        self.assertEqual(calls["save"]["roster_capacity"], 23)
+        self.assertTrue(calls["cleared"])  # future weeks' saved lineups reset, as League settings does
+        rule = lr.rule_states(self.store.fetch(LEAGUE, ["suite:comm"]))[0]
+        self.assertEqual(rule["status"], lr.CONFIRMED)
+        self.assertTrue(rule["history"][-1]["applied"]["verified"])
+
+    def test_a_silently_failed_push_leaves_the_rule_unconfirmed(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value=""), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format", return_value={"ok": True}), \
+                mock.patch("fantasy_league_lineup_format.clear_saved_lineup_assignments_for_format_change"), \
+                mock.patch.object(lr, "stored_lineup", return_value={"lineup_slots": ["C"], "roster_capacity": 23}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("NOT confirmed", err)
+        self.assertEqual(lr.rule_states(self.store.fetch(LEAGUE, ["suite:comm"]))[0]["status"], lr.PROPOSED)
+
+    def test_refused_when_another_league_is_active_or_settings_refuse(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        rid = self._propose(comm)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:other"):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("active league", err)
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value=LEAGUE), \
+                mock.patch("fantasy_league_lineup_format.configuration_source_for_context", return_value=""), \
+                mock.patch("fantasy_league_lineup_format.save_league_lineup_format",
+                           return_value={"ok": False, "errors": ["Only the league commissioner can set the lineup format."]}):
+            ok, err, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)
+        self.assertFalse(ok)
+        self.assertIn("Only the league commissioner", err)
+
+    def test_invalid_lineups_are_refused_at_proposal(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        for cfg in ({"lineup_slots": ["C", "XX"], "roster_capacity": 23}, {"lineup_slots": ["C"] * 30, "roster_capacity": 23},
+                    {"lineup_slots": [], "roster_capacity": 23}):
+            self.assertFalse(lr.record({}, status=lr.PROPOSED, kind=lr.LINEUP_SLOTS, config=cfg, store=self.store,
+                                       access=comm)[0], cfg)
+
+    def test_members_cannot_confirm_a_settings_change(self) -> None:
+        import league_rules as lr
+
+        rid = self._propose(self.as_("suite:comm"))
+        with mock.patch("fantasy_league_lineup_format.save_league_lineup_format") as save:
+            ok, _, _ = lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=self.as_("suite:bbb"))
+        self.assertFalse(ok)
+        save.assert_not_called()

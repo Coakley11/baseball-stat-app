@@ -279,9 +279,14 @@ def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> N
 def _rule_action(session: dict[str, Any], status: str, rule_id: str = "") -> None:
     import league_rules as lr
 
+    kind = str(session.get("lgd_rule_kind") or lr.HOUSE) if not rule_id else lr.HOUSE
     title = str(session.get("lgd_rule_title") or "") if not rule_id else ""
     text = str(session.get("lgd_rule_text") or "") if not rule_id else ""
-    ok, err, _ = lr.record(session, status=status, rule_id=rule_id, title=title, text=text)
+    config = None
+    if not rule_id and kind == lr.LINEUP_SLOTS:
+        slots = [x for x in str(session.get("lgd_rule_slots") or "").replace(" ", "").split(",") if x]
+        config = {"lineup_slots": slots, "roster_capacity": int(session.get("lgd_rule_roster") or 0)}
+    ok, err, _ = lr.record(session, status=status, rule_id=rule_id, title=title, text=text, kind=kind, config=config)
     if ok and not rule_id:
         session["lgd_rule_title"] = ""
         session["lgd_rule_text"] = ""
@@ -298,9 +303,11 @@ def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> No
         st.caption("No league rules recorded yet.")
     for r in rules:
         with st.container(border=True):
-            st.markdown(f"**{html.escape(r['title'])}** · {lr.LABELS[r['status']]}")
+            st.markdown(f"**{html.escape(r['title'])}** · {lr.LABELS[r['status']]} · {lr.KINDS.get(r['kind'], '')}")
             st.write(r["text"])
             st.caption(" → ".join(f"{lr.LABELS[h['status']]} ({_ts(h['at'])})" for h in r["history"]))
+            if r["status"] == lr.CONFIRMED and r["kind"] == lr.LINEUP_SLOTS:
+                st.caption("Applied to the league's lineup format and verified in the stored league.")
             if access.is_commissioner:
                 nxt = [s for s in lr.ALLOWED.get(r["status"], set()) if s != r["status"]]
                 cols = st.columns(max(1, len(nxt)))
@@ -309,12 +316,25 @@ def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> No
                                    on_click=_rule_action, args=(session, status, r["rule_id"]))
     if access.is_commissioner:
         with st.expander("New rule (commissioner)"):
-            st.text_input("Title", key="lgd_rule_title", max_chars=lr.TITLE_MAX)
-            st.text_area("Rule", key="lgd_rule_text", max_chars=lr.TEXT_MAX, height=80)
+            kind = st.radio("Type", list(lr.KINDS), format_func=lambda k: lr.KINDS[k], key="lgd_rule_kind",
+                            horizontal=True)
+            if kind == lr.LINEUP_SLOTS:
+                cur = lr.stored_lineup(access.league_id)
+                if "lgd_rule_slots" not in session:
+                    session["lgd_rule_slots"] = ", ".join(cur.get("lineup_slots") or [])
+                if "lgd_rule_roster" not in session:
+                    session["lgd_rule_roster"] = int(cur.get("roster_capacity") or 23)
+                st.caption(f"Current: {', '.join(cur.get('lineup_slots') or []) or 'not set'}"
+                           f"{'; roster size ' + str(cur['roster_capacity']) if cur.get('roster_capacity') else ''}")
+                st.text_input("Starting slots (comma separated: C, 1B, 2B, 3B, SS, OF, UTIL)", key="lgd_rule_slots")
+                st.number_input("Roster size (players per team)", min_value=1, max_value=60, key="lgd_rule_roster")
+            else:
+                st.text_input("Title", key="lgd_rule_title", max_chars=lr.TITLE_MAX)
+                st.text_area("Rule", key="lgd_rule_text", max_chars=lr.TEXT_MAX, height=80)
             c1, c2 = st.columns(2)
             c1.button("Propose", key="lgd_rule_propose", on_click=_rule_action, args=(session, lr.PROPOSED))
             c2.button("Announce", key="lgd_rule_announce", on_click=_rule_action, args=(session, lr.ANNOUNCED))
-            st.caption("Changing the league's stored settings (lineup slots) stays in the commissioner's "
-                       "League settings; a confirmed rule here records the league's agreement and history.")
+            st.caption("A lineup-slots rule changes the league's settings when you confirm it (checked against "
+                       "the stored league). A house rule records the league's agreement and history.")
     else:
         st.caption("Rules are set by the commissioner. Discuss any rule in the Discussion tab.")
