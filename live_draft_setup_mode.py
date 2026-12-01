@@ -654,6 +654,12 @@ def start_prepared_shared_room(session: dict[str, Any], st_obj: Any) -> dict[str
     except ImportError:
         pass
     room["status"] = "in_progress"
+    try:
+        from shared_draft_start_countdown import clear_countdown_on_start
+
+        clear_countdown_on_start(room)  # same write as in_progress
+    except ImportError:
+        room.pop("start_countdown", None)
     # Do not arm the pick clock here. First live-board paint is the readiness
     # boundary — a 30s/60s Start-armed clock expires during a slow first render
     # and immediately autopicks before Add-to-Queue / pick controls exist.
