@@ -102,6 +102,7 @@ def _ask(st: Any, question: str, active_page: str, yearly_df: Any, entitlement: 
         "timings_ms": resp.timings_ms,
         "used_context": resp.used_context,
         "error": resp.error,
+        "followups": list(getattr(resp, "followups", None) or [])[:MAX_SUGGESTIONS],
     }
 
 
@@ -309,6 +310,12 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                     except Exception:  # presentation only; never break the panel
                         pass
         _render_strategy_save(st, ss, last, prefix)
+        # A6: contextual next questions (same buttons on desktop and phone). Each only asks AMI; none writes.
+        followups = [f for f in (last.get("followups") or []) if isinstance(f, str) and f.strip()][:MAX_SUGGESTIONS]
+        if followups and not last.get("error"):
+            st.caption("Follow up:")
+            for i, f in enumerate(followups):
+                st.button(f, key=f"{prefix}ami_followup_{i}", type="tertiary", on_click=_queue, args=(ss, f))
         if full_analysis is not None and full_analysis_offered(last):
             # One send per answer: once requested, the button is spent (a failed send can be retried).
             done = ss.get(FULL_ANALYSIS_KEY)
