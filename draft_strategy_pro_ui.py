@@ -240,17 +240,27 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
     s = rec["strategy"]
     sid = s["id"]
     names = [e["name"] for e in s["queue"]]
-    if names:
-        who = st.selectbox("Player note for", names, key=f"dsp_{sid}_note_who")
+    # Notes can be kept on any player, queued or not (owner, 2026-11-30); the queue is never changed by a note.
+    loose = unqueued_notes(s)
+    if loose:
+        st.markdown("**📝 Notes on players not in this queue**")
+        for name, note in loose:
+            by = " _(saved with AMI)_" if note.get("source") == "ami_confirmed" else ""
+            st.markdown(f"- **{name}**: {note.get('text', '')}{by}")
+    other = "Another player…"
+    choices = names + [n for n, _ in loose] + [other]
+    who = st.selectbox("Player note for", choices, key=f"dsp_{sid}_note_who")
+    if who == other:
+        who = st.text_input("Player name", key=f"dsp_{sid}_note_other").strip()
+    if who:
         entry = next((e for e in s["queue"] if e["name"] == who), {})
         existing = v2.note_for(s, who, entry.get("mlbam_id")) or {}
         text = st.text_area("Note", value=existing.get("text", ""), max_chars=v2.NOTE_MAX,
                             key=f"dsp_{sid}_note_text_{v2.player_key(who)}",
-                            help="Saved with this strategy only. Leave empty and save to remove the note.")
+                            help="Saved with this strategy only. Leave empty and save to remove the note. "
+                                 "A note never adds the player to the queue.")
         if st.button("Save note", key=f"dsp_{sid}_note_save", icon=_icons.SAVE, use_container_width=True):
             _edit(st, session, sid, v2.set_note, who, text)
-    else:
-        st.caption("Add players to this strategy to keep notes on them.")
     st.markdown("**🔬 Research findings**")
     if rec.get("new"):
         st.caption("Save the strategy first to start its research log.")
@@ -486,3 +496,13 @@ def render_pro_strategies(st: Any, session: dict[str, Any], *, pool: Any = None)
                 with manage_tab:
                     _render_manage_tab(st, session, rec)
     _render_trash(st, session)
+
+
+def unqueued_notes(strategy: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """(display name, note) for notes kept on players who aren't in this strategy's queue."""
+    queued = {v2.player_key(e.get("name")) for e in strategy.get("queue") or [] if isinstance(e, dict)}
+    out = []
+    for key, note in (strategy.get("notes") or {}).items():
+        if isinstance(note, dict) and str(note.get("text") or "").strip() and v2.player_key(key) not in queued:
+            out.append((str(key).title(), note))
+    return sorted(out, key=lambda t: t[0])

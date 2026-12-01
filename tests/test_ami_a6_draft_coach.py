@@ -267,3 +267,36 @@ class SafetyAndFollowupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrowserQaFixTests(unittest.TestCase):
+    """Defects found in the signed-in browser QA on 2026-11-30."""
+
+    def test_draft_assistant_snapshot_cache_survives_a_missing_next_pick(self) -> None:
+        # streamlit_app.py crashed with int(None) when the board had no next pick yet, so the Draft
+        # Assistant never cached AMI's draft snapshot and every live-draft answer said "no draft".
+        from pathlib import Path
+
+        src = Path(__file__).resolve().parents[1].joinpath("streamlit_app.py").read_text(encoding="utf-8")
+        self.assertNotIn('int(draft_summary.get("your_next_pick", 0))', src)
+        self.assertNotIn('int(draft_summary.get("your_draft_slot", 0))', src)
+        self.assertIn('my_next_pick=int(draft_summary.get("your_next_pick") or 0) or None', src)
+        summary = {"your_next_pick": None, "your_draft_slot": None}
+        self.assertIsNone(int(summary.get("your_next_pick") or 0) or None)
+
+    def test_available_question_without_a_draft_never_shows_an_unfiltered_leaderboard(self) -> None:
+        r = _ask("Which available players provide the most stolen bases?", {}, DA)
+        self.assertEqual(r.intent, DRAFT_COACH)
+        self.assertIn("can't tell who's still available", r.answer)
+        self.assertNotIn("Top 10 hitters", r.answer)
+        self.assertTrue(any("Who led in SB" in f for f in r.followups))
+
+    def test_strategy_editor_lists_notes_on_unqueued_players(self) -> None:
+        import draft_strategy_pro_ui as ui
+        import draft_strategy_v2 as v2
+
+        s = v2.new_strategy("X", queue=[{"name": "Aaron Judge"}])
+        s = v2.set_note(s, "Juan Soto", "fallback if power goes early")
+        s = v2.set_note(s, "Aaron Judge", "elite")
+        self.assertEqual([n for n, _ in ui.unqueued_notes(s)], ["Juan Soto"])
+        self.assertEqual([e["name"] for e in s["queue"]], ["Aaron Judge"])

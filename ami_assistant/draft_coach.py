@@ -517,9 +517,16 @@ def handle_draft_question(session: Mapping[str, Any], question: str, *, dataset:
     if _LATE.search(low) and re.search(r"\b(?:target|draft|take|sleeper|value|who|which)\b", low):
         return _late_targets(call, dataset, board_state(session))
     board = board_state(session)
-    if board is None:
-        return None
     cat = category_from_text(low)
+    if board is None:
+        if _AVAIL.search(low) and _MOST.search(low) and cat:
+            # Never answer "available" with an unfiltered leaderboard (browser QA 2026-11-30).
+            return DraftAnswer(
+                f"**I can't tell who's still available**: no draft is open in this session. Start or resume one in "
+                f"Draft Assistant Simulator or the Live Draft Room and ask again; I'll rank only undrafted players.\n\n"
+                f"_General question instead? Ask “Who led in {cat} from 2023 to 2025?” (every player, drafted or not)._",
+                "category_leaders", [f"Who led in {cat} from 2023 to 2025?", "Which positions should I prioritize early?"])
+        return None
     if _FIT.search(low):
         return _strategy_fit(call, dataset)
     if _NOW_WAIT.search(low):
