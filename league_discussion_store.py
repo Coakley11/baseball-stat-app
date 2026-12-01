@@ -214,7 +214,11 @@ class SupabaseLeagueDiscussionStore:
 
 
 def get_league_discussion_store() -> LeagueDiscussionStore:
-    """Supabase when the app uses cloud storage for shared rooms, else the local file store."""
+    """Supabase when the app uses cloud storage for shared rooms, else the local file store.
+
+    ``BASEBALL_LEAGUE_DISCUSSION_STORE=local`` forces the local store (QA before the tables exist)."""
+    if os.environ.get("BASEBALL_LEAGUE_DISCUSSION_STORE", "").strip().lower() == "local":
+        return LocalFileLeagueDiscussionStore()
     try:
         from draft_room_shared_state import get_shared_room_store
         from draft_room_supabase_store import SupabaseSharedRoomStore
