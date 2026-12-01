@@ -25593,7 +25593,23 @@ elif active_page == "Live Draft Room":
                     on_click=on_cancel_simulator_convert_panel,
                 )
 
+    elif _live_draft_lifecycle == LIFECYCLE_SETUP and st.session_state.get("_league_discussion_open"):
+        # Part 9: the permanent League Discussion Room, chosen on the setup page. Nothing of the
+        # Live Draft room, chat or timers is read or written here.
+        try:
+            from league_discussion_ui import render_league_discussion_room
+
+            render_league_discussion_room(st, st.session_state)
+        except ImportError:
+            st.session_state.pop("_league_discussion_open", None)
+
     elif _live_draft_lifecycle == LIFECYCLE_SETUP:
+        try:
+            from league_discussion_ui import render_entry_choice
+
+            render_entry_choice(st, st.session_state)
+        except ImportError:
+            pass
         try:
             from live_draft_completion import SESSION_ENDED_NOTICE_KEY
 

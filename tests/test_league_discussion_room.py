@@ -1,0 +1,171 @@
+"""League Discussion Room (Part 9): server-side membership, private visibility in the store query,
+commissioner-only announcements and removal, incremental reads, presence, isolation from Live Draft.
+
+Three accounts: commissioner (owns Aces), member B (owns Bats), C (owns Cards); X is a stranger and
+P holds only a pending invite.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import league_discussion as ld
+from league_discussion_store import LocalFileLeagueDiscussionStore, SupabaseLeagueDiscussionStore, visible_to
+
+LEAGUE = "league:room-ABC123"
+DOC = {
+    "league_id": LEAGUE,
+    "commissioner_user_id": "suite:comm",
+    "metadata": {"league_name": "Test League"},
+    "team_ownership": {
+        "Aces": {"user_id": "suite:comm", "display_name": "comm@example.com"},
+        "Bats": {"user_id": "suite:bbb", "display_name": "bob@example.com"},
+        "Cards": {"user_id": "suite:ccc", "display_name": "cara@example.com"},
+        "Dogs": {"claim_status": "reserved_for_invite", "reserved_for_user_id": "suite:ppp"},
+    },
+    "league_invites": [{"status": "pending", "invitee_user_id": "suite:ppp"}],
+}
+
+
+class _Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = LocalFileLeagueDiscussionStore(Path(self._tmp.name))
+        self.who = "suite:comm"
+        self.patches = [
+            mock.patch("fantasy_shared_league_authz.verified_account_ids", side_effect=lambda s: [self.who] if self.who else []),
+            mock.patch("fantasy_shared_league_store.load_shared_league",
+                       side_effect=lambda lid: DOC if lid == LEAGUE else None),
+            mock.patch("fantasy_shared_league_authz.commissioner_ids", return_value=["suite:comm"]),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self) -> None:
+        for p in reversed(self.patches):
+            p.stop()
+        self._tmp.cleanup()
+
+    def as_(self, who: str) -> ld.RoomAccess:
+        self.who = who
+        return ld.resolve_room({}, LEAGUE)
+
+
+class MembershipTests(_Base):
+    def test_commissioner_and_team_owners_enter(self) -> None:
+        a = self.as_("suite:comm")
+        self.assertTrue(a.ok)
+        self.assertTrue(a.is_commissioner)
+        b = self.as_("suite:bbb")
+        self.assertTrue(b.ok)
+        self.assertFalse(b.is_commissioner)
+        self.assertEqual(b.team, "Bats")
+        self.assertEqual(b.league_name, "Test League")
+
+    def test_strangers_invitees_and_signed_out_are_refused(self) -> None:
+        self.assertFalse(self.as_("suite:xxx").ok)
+        self.assertFalse(self.as_("suite:ppp").ok)  # pending invite / reservation only
+        self.assertFalse(self.as_("").ok)
+        with mock.patch("fantasy_shared_league_store.load_shared_league", return_value=None):
+            self.who = "suite:bbb"
+            self.assertFalse(ld.resolve_room({}, LEAGUE).ok)  # the store refused the read
+
+    def test_member_list_has_no_emails_or_reservations(self) -> None:
+        members = self.as_("suite:bbb").members
+        self.assertEqual({m["member_id"] for m in members}, {"suite:comm", "suite:bbb", "suite:ccc"})
+        self.assertFalse(any("@" in m["name"] for m in members))
+
+
+class MessagingTests(_Base):
+    def test_public_and_private_visibility_for_three_accounts(self) -> None:
+        ok, err, _ = ld.post({}, "Welcome to the league!", access=self.as_("suite:comm"), store=self.store)
+        self.assertTrue(ok, err)
+        ok, err, _ = ld.post({}, "Want Soto for Alonso?", recipient_id="suite:ccc", access=self.as_("suite:bbb"),
+                             store=self.store)
+        self.assertTrue(ok, err)
+        seen = {}
+        for who in ("suite:comm", "suite:bbb", "suite:ccc"):
+            ok, _, rows = ld.fetch_new({}, access=self.as_(who), store=self.store)
+            seen[who] = [r["body"] for r in rows]
+        self.assertEqual(seen["suite:bbb"], ["Welcome to the league!", "Want Soto for Alonso?"])
+        self.assertEqual(seen["suite:ccc"], ["Welcome to the league!", "Want Soto for Alonso?"])
+        self.assertEqual(seen["suite:comm"], ["Welcome to the league!"])  # not even the commissioner
+
+    def test_non_members_cannot_post_or_read(self) -> None:
+        access = self.as_("suite:xxx")
+        self.assertFalse(ld.post({}, "hi", access=access, store=self.store)[0])
+        self.assertFalse(ld.fetch_new({}, access=access, store=self.store)[0])
+
+    def test_private_recipient_must_be_a_member_and_not_self(self) -> None:
+        b = self.as_("suite:bbb")
+        self.assertFalse(ld.post({}, "x", recipient_id="suite:bbb", access=b, store=self.store)[0])
+        self.assertFalse(ld.post({}, "x", recipient_id="suite:xxx", access=b, store=self.store)[0])
+        self.assertFalse(ld.post({}, "x", recipient_id="suite:ppp", access=b, store=self.store)[0])
+
+    def test_only_the_commissioner_announces_and_removes(self) -> None:
+        self.assertFalse(ld.post({}, "Rules!", announcement=True, access=self.as_("suite:bbb"), store=self.store)[0])
+        ok, _, row = ld.post({}, "Trade deadline is Friday.", announcement=True, access=self.as_("suite:comm"),
+                             store=self.store)
+        self.assertTrue(ok)
+        self.assertEqual(row["kind"], "announcement")
+        self.assertFalse(ld.delete({}, row["message_id"], access=self.as_("suite:bbb"), store=self.store)[0])
+        self.assertTrue(ld.delete({}, row["message_id"], access=self.as_("suite:comm"), store=self.store)[0])
+        self.assertEqual(ld.fetch_new({}, access=self.as_("suite:ccc"), store=self.store)[2], [])
+
+    def test_reads_are_incremental_and_retries_post_once(self) -> None:
+        session: dict = {}
+        c = self.as_("suite:comm")
+        ld.post({}, "one", access=c, store=self.store, client_message_id="k1")
+        ld.post({}, "one", access=c, store=self.store, client_message_id="k1")  # retried send
+        ld.fetch_new(session, access=c, store=self.store)
+        ld.post({}, "two", access=c, store=self.store)
+        with mock.patch.object(self.store, "fetch", wraps=self.store.fetch) as fetch:
+            _, _, rows = ld.fetch_new(session, access=c, store=self.store)
+        self.assertEqual(fetch.call_args.kwargs["after_seq"], 1)
+        self.assertEqual([r["body"] for r in rows], ["one", "two"])
+
+    def test_presence_is_throttled_and_marks_online(self) -> None:
+        session: dict = {}
+        c = self.as_("suite:comm")
+        ld.heartbeat(session, access=c, store=self.store, now=100.0)
+        with mock.patch.object(self.store, "touch_presence") as touch:
+            ld.heartbeat(session, access=c, store=self.store, now=105.0)
+        touch.assert_not_called()
+        online = ld.online_member_ids(self.store.presence(LEAGUE))
+        self.assertIn("suite:comm", online)
+
+
+class StoreQueryTests(unittest.TestCase):
+    def test_supabase_fetch_filters_private_messages_in_the_query(self) -> None:
+        store = SupabaseLeagueDiscussionStore()
+        with mock.patch.object(store, "_request", return_value=[]) as req:
+            store.fetch(LEAGUE, ["suite:bbb"], after_seq=7)
+        params = req.call_args.kwargs["params"]
+        self.assertEqual(params["seq"], "gt.7")
+        self.assertEqual(params["deleted_at"], "is.null")
+        self.assertEqual(params["or"], '(visibility.eq.public,sender_id.eq."suite:bbb",recipient_id.eq."suite:bbb")')
+
+    def test_visible_to(self) -> None:
+        private = {"visibility": "private", "sender_id": "a", "recipient_id": "b"}
+        self.assertTrue(visible_to(private, ["b"]))
+        self.assertFalse(visible_to(private, ["c"]))
+        self.assertFalse(visible_to({"visibility": "public", "deleted_at": "x"}, ["a"]))
+
+
+class IsolationTests(unittest.TestCase):
+    def test_discussion_room_never_touches_live_draft_state(self) -> None:
+        import ast
+        from pathlib import Path as P
+
+        for name in ("league_discussion.py", "league_discussion_store.py"):
+            tree = ast.parse(P(ld.__file__).with_name(name).read_text(encoding="utf-8"))
+            mods = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+            for bad in ("live_draft_chat", "live_draft_state", "draft_room_context", "live_draft_timer_logic"):
+                self.assertNotIn(bad, mods, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

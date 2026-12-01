@@ -1,0 +1,213 @@
+"""League Discussion Room: membership, identity and the room's actions (assignment Part 9).
+
+Every call re-checks on the app server, against the STORED Shared League document, that the signed-in
+account is the commissioner or owns a claimed team (a pending invite or a reservation is not enough).
+The browser never decides membership or visibility: private messages are filtered by the store query
+(``league_discussion_store``) for the viewer's own account ids, so other managers' requests never
+return them. Nothing here touches Live Draft rooms, chat or timers (Part 9: full isolation).
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, MutableMapping
+
+from league_discussion_store import (
+    LeagueDiscussionStore,
+    get_league_discussion_store,
+    new_message,
+)
+
+ONLINE_WITHIN_SEC = 60.0
+PRESENCE_EVERY_SEC = 20.0
+SEEN_KEY = "_league_discussion_last_seq"
+PRESENCE_KEY = "_league_discussion_presence_at"
+CACHE_KEY = "_league_discussion_messages"
+
+
+@dataclass
+class RoomAccess:
+    ok: bool
+    reason: str = ""
+    league_id: str = ""
+    league_name: str = ""
+    member_id: str = ""
+    viewer_ids: list[str] = field(default_factory=list)
+    display_name: str = ""
+    team: str = ""
+    is_commissioner: bool = False
+    members: list[dict[str, str]] = field(default_factory=list)
+    document: dict[str, Any] | None = None
+
+
+def _display_name(session: MutableMapping[str, Any]) -> str:
+    try:
+        from fantasy_shared_league_startup_sync import session_auth_email
+
+        email = str(session_auth_email(session) or "")
+    except ImportError:
+        email = ""
+    return email.split("@", 1)[0] if email else "Manager"
+
+
+def league_members(document: dict[str, Any] | None) -> list[dict[str, str]]:
+    """Commissioner and every claimed team's owner (account id, label, team). Never emails."""
+    from fantasy_shared_league_authz import commissioner_ids, is_team_reservation
+
+    out: dict[str, dict[str, str]] = {}
+    for team, record in ((document or {}).get("team_ownership") or {}).items():
+        if not isinstance(record, dict) or is_team_reservation(record):
+            continue
+        uid = str(record.get("user_id") or record.get("account_user_id") or "").strip()
+        if not uid:
+            continue
+        name = str(record.get("display_name") or record.get("owner_name") or "").strip()
+        name = name.split("@", 1)[0] if name else f"{team} manager"
+        out.setdefault(uid, {"member_id": uid, "name": name, "team": str(team)})
+    for cid in commissioner_ids(document):
+        if cid and cid not in out:
+            out[cid] = {"member_id": cid, "name": "Commissioner", "team": ""}
+        elif cid:
+            out[cid]["name"] = f"{out[cid]['name']} (commissioner)"
+    return sorted(out.values(), key=lambda m: (m["team"] == "", m["team"].lower(), m["name"].lower()))
+
+
+def resolve_room(session: MutableMapping[str, Any], league_id: str = "") -> RoomAccess:
+    """The room for ``league_id`` (default: the active Shared League), if this account may enter it."""
+    try:
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_shared_league_authz import (
+            _ids_match,
+            is_league_commissioner,
+            owned_teams,
+            verified_account_ids,
+        )
+        from fantasy_shared_league_store import load_shared_league
+    except ImportError:
+        return RoomAccess(False, "League rooms are unavailable in this build.")
+    lid = str(league_id or "").strip()
+    if not lid:
+        try:
+            from fantasy_league_context import get_active_league_context
+
+            lid = str(resolve_canonical_league_id(get_active_league_context(session)) or "").strip()
+        except ImportError:
+            lid = ""
+    if not lid:
+        return RoomAccess(False, "Choose a Shared League first (Saved Draft Library → Set active).")
+    ids = verified_account_ids(session)
+    if not ids:
+        return RoomAccess(False, "Sign in to enter your league's discussion room.")
+    document = load_shared_league(lid)  # returns nothing to a non-member (store-level read check)
+    if not isinstance(document, dict):
+        return RoomAccess(False, "This league's discussion room is only open to its members.", league_id=lid)
+    commissioner = is_league_commissioner(session, document)
+    teams = sorted(owned_teams(session, document))
+    if not commissioner and not teams:
+        return RoomAccess(False, "Only the commissioner and managers with a claimed team can enter.", league_id=lid)
+    members = league_members(document)
+    # This account's id as the league records it (rooms use the Auth id, leagues the suite id).
+    member_id = next((m["member_id"] for m in members if _ids_match(m["member_id"], ids)), ids[0])
+    meta = document.get("metadata") if isinstance(document.get("metadata"), dict) else {}
+    return RoomAccess(
+        True, league_id=lid, league_name=str(meta.get("league_name") or document.get("league_name") or "League"),
+        member_id=member_id, viewer_ids=list(dict.fromkeys([member_id, *ids])), display_name=_display_name(session),
+        team=teams[0] if teams else "", is_commissioner=commissioner, members=members, document=document,
+    )
+
+
+def post(session: MutableMapping[str, Any], body: str, *, recipient_id: str = "", announcement: bool = False,
+         client_message_id: str = "", store: LeagueDiscussionStore | None = None,
+         access: RoomAccess | None = None) -> tuple[bool, str, dict[str, Any] | None]:
+    access = access or resolve_room(session)
+    if not access.ok:
+        return False, access.reason, None
+    if not " ".join(str(body or "").split()):
+        return False, "Type a message first.", None
+    if announcement and not access.is_commissioner:
+        return False, "Only the commissioner can post announcements.", None
+    if announcement and recipient_id:
+        return False, "Announcements go to everyone.", None
+    if recipient_id:
+        if recipient_id in access.viewer_ids:
+            return False, "You can't send a private message to yourself.", None
+        if recipient_id not in {m["member_id"] for m in access.members}:
+            return False, "That manager isn't a member of this league.", None
+    msg = new_message(league_id=access.league_id, sender_id=access.member_id, sender_name=access.display_name,
+                      sender_team=access.team, body=body, recipient_id=recipient_id,
+                      kind="announcement" if announcement else "message", client_message_id=client_message_id)
+    try:
+        row = (store or get_league_discussion_store()).append(msg)
+    except Exception as exc:  # storage down: say so; the caller keeps the typed text
+        return False, f"Message not sent ({type(exc).__name__}). Try again.", None
+    return True, "", row
+
+
+def fetch_new(session: MutableMapping[str, Any], *, store: LeagueDiscussionStore | None = None,
+              access: RoomAccess | None = None) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Messages this viewer may see that arrived since the last call (incremental; cached per league)."""
+    access = access or resolve_room(session)
+    if not access.ok:
+        return False, access.reason, []
+    cache = session.get(CACHE_KEY)
+    if not isinstance(cache, dict) or cache.get("league_id") != access.league_id or cache.get("viewer") != access.member_id:
+        cache = {"league_id": access.league_id, "viewer": access.member_id, "messages": [], "last_seq": 0}
+    try:
+        rows = (store or get_league_discussion_store()).fetch(access.league_id, access.viewer_ids,
+                                                             after_seq=int(cache["last_seq"]))
+    except Exception as exc:
+        return False, f"Couldn't load messages ({type(exc).__name__}).", list(cache["messages"])
+    if rows:
+        cache["messages"] = (cache["messages"] + rows)[-500:]
+        cache["last_seq"] = max(int(r.get("seq") or 0) for r in rows)
+    session[CACHE_KEY] = cache
+    return True, "", list(cache["messages"])
+
+
+def delete(session: MutableMapping[str, Any], message_id: str, *, store: LeagueDiscussionStore | None = None,
+           access: RoomAccess | None = None) -> tuple[bool, str]:
+    access = access or resolve_room(session)
+    if not access.ok:
+        return False, access.reason
+    if not access.is_commissioner:
+        return False, "Only the commissioner can remove messages."
+    ok = (store or get_league_discussion_store()).delete(access.league_id, message_id, deleted_by=access.member_id)
+    if ok:
+        cache = session.get(CACHE_KEY)
+        if isinstance(cache, dict):
+            cache["messages"] = [m for m in cache.get("messages") or [] if m.get("message_id") != message_id]
+    return ok, "" if ok else "Message not found."
+
+
+def heartbeat(session: MutableMapping[str, Any], *, store: LeagueDiscussionStore | None = None,
+              access: RoomAccess | None = None, now: float | None = None) -> None:
+    """Mark this member present (at most every PRESENCE_EVERY_SEC; a tiny upsert, never the league doc)."""
+    access = access or resolve_room(session)
+    if not access.ok:
+        return
+    now = time.monotonic() if now is None else now
+    last = session.get(PRESENCE_KEY)
+    if isinstance(last, dict) and last.get("league_id") == access.league_id and now - float(last.get("at") or 0) < PRESENCE_EVERY_SEC:
+        return
+    try:
+        (store or get_league_discussion_store()).touch_presence(access.league_id, access.member_id,
+                                                                display_name=access.display_name, team=access.team)
+        session[PRESENCE_KEY] = {"league_id": access.league_id, "at": now}
+    except Exception:
+        pass
+
+
+def online_member_ids(presence_rows: list[dict[str, Any]], *, now_utc: float | None = None) -> set[str]:
+    from datetime import datetime
+
+    now_utc = time.time() if now_utc is None else now_utc
+    out = set()
+    for row in presence_rows:
+        try:
+            seen = datetime.fromisoformat(str(row.get("last_seen_at") or "").replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        if now_utc - seen <= ONLINE_WITHIN_SEC:
+            out.add(str(row.get("member_id") or ""))
+    return out
