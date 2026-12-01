@@ -214,15 +214,18 @@ class TestMinimalWriteResponses(unittest.TestCase):
         doc["chat"] = {"messages": [], "chat_revision": 1}
         with patch("draft_room_supabase_store._request") as mock_request:
             mock_request.side_effect = [
-                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": ""}],
-                [],
+                [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": "", "chat_revision": 1}],
+                [{"room_code": "ABC123"}],
             ]
             ok, saved = store.save_if_revision(doc, expected_revision=1)
         self.assertTrue(ok)
         self.assertIsNotNone(saved)
-        self.assertEqual(mock_request.call_count, 2)
+        self.assertEqual(mock_request.call_count, 2)  # still no second full-room GET
         patch_kwargs = mock_request.call_args_list[1].kwargs
-        self.assertEqual(patch_kwargs.get("prefer"), "return=minimal")
+        # 2026-11-30: the write returns only the room code (a few bytes), so an unmatched write is
+        # detectable instead of being reported as saved; the room body is never sent back.
+        self.assertEqual(patch_kwargs.get("prefer"), "return=representation")
+        self.assertEqual(patch_kwargs["params"]["select"], "room_code")
         # No third full-room GET after successful minimal write.
         methods = [c.args[0] for c in mock_request.call_args_list]
         self.assertEqual(methods.count("GET"), 1)

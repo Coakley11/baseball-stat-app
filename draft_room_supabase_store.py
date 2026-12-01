@@ -71,6 +71,19 @@ def _supabase_write_body(row: dict[str, Any], *, patch: bool) -> dict[str, Any]:
     return prepare_supabase_json_body(row, path="$.post")
 
 
+_CHAT_REV_FILTER = "shared_room_json->chat->>chat_revision"
+
+
+def _chat_revision_or_none(value: Any) -> int | None:
+    """The stored chat revision (None when the room has no chat yet)."""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def row_to_document(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(row, dict):
         return None
@@ -168,7 +181,9 @@ class SupabaseSharedRoomStore:
                             "room_timer_deadline:shared_room_json->room->timer_deadline,"
                             "legacy_status:shared_room_json->live_room->>status,"
                             "legacy_pick_index:shared_room_json->live_room->current_pick_index,"
-                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline"
+                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline,"
+                            # Chat writes don't bump ``revision``; conditional saves compare this too.
+                            "chat_revision:shared_room_json->chat->chat_revision"
                         ),
                         "room_code": f"eq.{code}",
                         "limit": "1",
@@ -186,6 +201,7 @@ class SupabaseSharedRoomStore:
             "revision": int(row.get("revision") or 1),
             "status": str(row.get("status") or ""),
             "updated_at": str(row.get("updated_at") or ""),
+            "chat_revision": _chat_revision_or_none(row.get("chat_revision")),
         }
 
     def list_completed_room_heads(self, *, limit: int = 200) -> list[dict[str, Any]]:
@@ -386,66 +402,86 @@ class SupabaseSharedRoomStore:
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        expected_chat_revision: int | None = None,
     ) -> tuple[bool, dict[str, Any] | None]:
+        """Conditional write: the board ``revision`` must match, and so must the chat revision.
+
+        Chat and presence writes don't bump ``revision``, so a revision check alone let two chat
+        senders (or a pick commit holding a soft-cached room) overwrite each other's ``chat`` and
+        silently drop messages (audit 2026-11-30). Now:
+
+        * ``expected_chat_revision`` (chat writers): the stored chat must still be the one they
+          edited, else a conflict comes back and the caller re-applies its change;
+        * other writers: when the stored chat is newer than the outgoing room's, the stored chat is
+          merged in first (``preserve_shared_room_sidecars``), and a chat write landing between the
+          check and the PATCH makes this method merge and retry itself, so board callers see the
+          same results as before;
+        * a PATCH that matched no row is a conflict, never a success.
+        """
         code = str(document.get("room_code") or "").strip().upper()
         if not code:
             return False, None
-        head = self.load_head(code)
-        if head is None:
-            saved = self.save(document)
-            return True, saved
+        for _attempt in range(3):
+            head = self.load_head(code)
+            if head is None:
+                saved = self.save(document)
+                return True, saved
 
-        current_rev = int(head.get("revision") or 0)
-        if expected_revision is not None and current_rev != int(expected_revision):
-            return False, self.load(code)
+            current_rev = int(head.get("revision") or 0)
+            if expected_revision is not None and current_rev != int(expected_revision):
+                return False, self.load(code)
+            head_chat_rev = head.get("chat_revision")
+            if expected_chat_revision is not None and int(head_chat_rev or 0) != int(expected_chat_revision):
+                return False, self.load(code)
 
-        # Callers (chat/presence) already hold a just-loaded full document. Reuse it
-        # when it looks complete so routine writes do not pay a second full-room GET.
-        looks_complete = isinstance(document, dict) and (
-            isinstance(document.get("room"), dict)
-            or isinstance(document.get("participants"), dict)
-            or "chat" in document
-            or "joined_participants" in document
-        )
-        if looks_complete:
-            current = document
-        else:
-            current = self.load(code)
-            if not isinstance(current, dict):
-                return False, None
-
-        payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, current))
-        row = document_to_row(payload)
-        try:
-            patch_body = _supabase_write_body(row, patch=True)
-        except SharedRoomJsonSerializeError as exc:
-            raise ValueError(str(exc)) from exc
-        try:
-            rows = _request(
-                "PATCH",
-                _TABLE,
-                params={
-                    "room_code": f"eq.{code}",
-                    "revision": f"eq.{current_rev}",
-                },
-                json_body=patch_body,
-                # Frequent chat/presence writers do not need the returned row body.
-                prefer="return=minimal",
+            out_chat = document.get("chat") if isinstance(document.get("chat"), dict) else None
+            out_chat_rev = _chat_revision_or_none((out_chat or {}).get("chat_revision"))
+            # The caller's document is reused (no second full GET) unless the stored chat moved on.
+            chat_moved = expected_chat_revision is None and int(head_chat_rev or 0) > int(out_chat_rev or 0)
+            looks_complete = isinstance(document, dict) and (
+                isinstance(document.get("room"), dict)
+                or isinstance(document.get("participants"), dict)
+                or "chat" in document
+                or "joined_participants" in document
             )
-        except SharedRoomSupabaseError:
-            refreshed = self.load(code)
-            return False, refreshed
-        except RuntimeError:
-            refreshed = self.load(code)
-            return False, refreshed
+            if looks_complete and not chat_moved:
+                current = document
+            else:
+                current = self.load(code)
+                if not isinstance(current, dict):
+                    return False, None
 
-        # Minimal responses are empty on success — trust the submitted payload.
-        if rows is None or rows == [] or (isinstance(rows, list) and not rows):
-            return True, payload
-        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            saved = row_to_document(rows[0])
-            return True, saved or payload
+            payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, current))
+            row = document_to_row(payload)
+            try:
+                patch_body = _supabase_write_body(row, patch=True)
+            except SharedRoomJsonSerializeError as exc:
+                raise ValueError(str(exc)) from exc
+            params = {
+                "room_code": f"eq.{code}",
+                "revision": f"eq.{current_rev}",
+                # Only the tiny key comes back, so the write can tell "matched" from "matched nothing".
+                "select": "room_code",
+            }
+            params[_CHAT_REV_FILTER] = "is.null" if head_chat_rev is None else f"eq.{int(head_chat_rev)}"
+            try:
+                rows = _request(
+                    "PATCH",
+                    _TABLE,
+                    params=params,
+                    json_body=patch_body,
+                    prefer="return=representation",
+                )
+            except (SharedRoomSupabaseError, RuntimeError):
+                refreshed = self.load(code)
+                return False, refreshed
 
+            if isinstance(rows, list) and rows:
+                return True, payload
+            # Matched no row: someone wrote in between. A chat writer re-applies its change itself;
+            # board writers retry here against the new head (a revision change still ends in a conflict).
+            if expected_chat_revision is not None:
+                return False, self.load(code)
         refreshed = self.load(code)
         return False, refreshed
 

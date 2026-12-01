@@ -34,6 +34,8 @@ VISIBILITY_PRIVATE = "private"
 MSG_TYPE_USER = "user"
 MSG_TYPE_SYSTEM = "system"
 MSG_TYPE_PRIVATE_REPLY = "private_reply"
+MSG_TYPE_DIRECT = "direct"  # a private message started by the sender (not a reply)
+MSG_TYPE_ANNOUNCEMENT = "announcement"  # commissioner only; public; pinned at the top
 
 _MENTION_RE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9 _.'-]{0,40})")
 
@@ -253,6 +255,21 @@ def author_label(message: dict[str, Any]) -> str:
     if team and team.lower() not in name.lower():
         return f"{name} ({team})"
     return name
+
+
+def is_private_message(message: dict[str, Any]) -> bool:
+    return isinstance(message, dict) and (
+        str(message.get("visibility") or "").strip().lower() == VISIBILITY_PRIVATE
+        or str(message.get("message_type") or "") in (MSG_TYPE_PRIVATE_REPLY, MSG_TYPE_DIRECT)
+    )
+
+
+def direct_message_label(message: dict[str, Any], viewer_participant_id: str = "") -> str:
+    sender = str(message.get("display_name") or "").strip() or "Manager"
+    recipient = str(message.get("recipient_display_name") or "").strip() or "Manager"
+    if viewer_participant_id and viewer_participant_id == str(message.get("recipient_participant_id") or ""):
+        return f"Private message from {sender}"
+    return f"Private message · {sender} → {recipient}"
 
 
 def private_reply_label(message: dict[str, Any]) -> str:
@@ -555,10 +572,46 @@ def load_live_draft_chat(
     return visible
 
 
+CHAT_PROBE_KEY = "_live_draft_chat_probe"
+# Membership/status ride on the sidecar, so it is still re-read at least this often when chat is quiet.
+CHAT_FULL_REFRESH_SEC = 30.0
+
+
+def _chat_unchanged_per_head(session: dict[str, Any], code: str) -> bool:
+    """True when the room head (a few bytes) shows the chat this session already holds.
+
+    Every client used to download the whole chat (up to 100 messages plus membership) every poll
+    tick, on the same script thread as the draft timer. The head carries ``chat_revision``, and
+    every chat change bumps it, so an unchanged revision means nothing new to show."""
+    import time as _time
+
+    cache = session.get(CHAT_SESSION_CACHE_KEY)
+    probe = session.get(CHAT_PROBE_KEY)
+    if not isinstance(cache, dict) or str(cache.get("room_code") or "").upper() != code:
+        return False
+    if not isinstance(probe, dict) or str(probe.get("room_code") or "") != code:
+        return False
+    if _time.monotonic() - float(probe.get("full_at") or 0.0) > CHAT_FULL_REFRESH_SEC:
+        return False
+    try:
+        from draft_room_shared_state import get_shared_room_store
+
+        head = get_shared_room_store().load_head(code)
+    except Exception:
+        return False
+    if not isinstance(head, dict) or "chat_revision" not in head:
+        return False  # a store without the field: always read the sidecar
+    remote_rev = int(head.get("chat_revision") or 0)
+    local_rev = int(normalize_chat_payload(cache.get("chat")).get("chat_revision") or 0)
+    return remote_rev == local_rev
+
+
 def refresh_live_draft_chat_if_newer(session: dict[str, Any]) -> bool:
     """Pull chat sidecar from shared store. Returns True when visible messages changed."""
     code = _active_room_code(session)
     if not code:
+        return False
+    if _chat_unchanged_per_head(session, code):
         return False
     sidecar = _load_chat_sidecar_document(session, code)
     if not isinstance(sidecar, dict):
@@ -595,6 +648,9 @@ def refresh_live_draft_chat_if_newer(session: dict[str, Any]) -> bool:
         if isinstance(session.get("live_draft_room"), dict)
         else {},
     }
+    import time as _time
+
+    session[CHAT_PROBE_KEY] = {"room_code": code, "full_at": _time.monotonic()}
     if unchanged:
         return False
     return True
@@ -605,6 +661,13 @@ def _last_message_fingerprint(messages: list[dict[str, Any]]) -> str:
         return ""
     last = messages[-1]
     return f"{last.get('participant_id')}|{last.get('text')}|{str(last.get('ts') or '')[:16]}"
+
+
+def _save_chat_if_revision(store: Any, out: dict[str, Any], board_rev: int, chat_rev: int):
+    try:
+        return store.save_if_revision(out, expected_revision=board_rev, expected_chat_revision=chat_rev)
+    except TypeError:  # a store without chat-revision support (older test doubles)
+        return store.save_if_revision(out, expected_revision=board_rev)
 
 
 def _mutate_chat(
@@ -631,6 +694,7 @@ def _mutate_chat(
             return False, "Shared room could not be loaded."
         board_rev = int(doc.get("revision") or 0)
         chat = normalize_chat_payload(doc.get(CHAT_DOC_KEY))
+        loaded_chat_rev = int(chat.get("chat_revision") or 0)
         ok_mut, err, chat = mutator(chat)
         if not ok_mut:
             return False, err
@@ -638,7 +702,8 @@ def _mutate_chat(
         out[CHAT_DOC_KEY] = chat
         out["revision"] = board_rev
         try:
-            ok, current = store.save_if_revision(out, expected_revision=board_rev)
+            # The chat revision must still be the one just loaded: two senders can't overwrite each other.
+            ok, current = _save_chat_if_revision(store, out, board_rev, loaded_chat_rev)
         except Exception as exc:
             last_err = str(exc) or last_err
             continue
@@ -710,6 +775,11 @@ def append_live_draft_chat_message(
     if msg_type == "system":
         # System clutter disabled for ordinary draft activity.
         return False, "System chat messages are disabled."
+    if msg_type == MSG_TYPE_ANNOUNCEMENT and not is_chat_commissioner(session):
+        # Checked on the server against the stored room's commissioner id, never a UI flag.
+        return False, "Only the commissioner can post announcements."
+    if msg_type not in (MSG_TYPE_USER, MSG_TYPE_ANNOUNCEMENT):
+        return False, "Unsupported message type."
 
     new_message = {
         "id": uuid.uuid4().hex[:12],
@@ -964,6 +1034,128 @@ def append_private_reply(
         return True, "", chat
 
     return _mutate_chat(session, _mutator)
+
+
+def _participant_label(record: dict[str, Any], pid: str) -> str:
+    """A manager's name for the recipient picker: display name (never the full email) and team."""
+    name = str(record.get("display_name") or "").strip()
+    if "@" in name:
+        name = name.split("@", 1)[0]
+    team = str(record.get("assigned_team") or record.get("team_name") or record.get("claimed_team") or "").strip()
+    name = name or (team and f"{team} manager") or "Manager"
+    return f"{name} — {team}" if team and team not in name else name
+
+
+def direct_message_recipients(session: dict[str, Any]) -> list[tuple[str, str]]:
+    """(participant id, label) for every other seated manager in this room, from the chat sidecar
+    already loaded for the transcript (no extra read). Sending re-checks membership on the server."""
+    doc = session.get(CHAT_STATUS_DOC_KEY)
+    if not isinstance(doc, dict) or str(doc.get("room_code") or "").upper() != _active_room_code(session):
+        return []
+    me = _viewer_participant_id(session)
+    out: dict[str, str] = {}
+    participants = doc.get("participants") if isinstance(doc.get("participants"), dict) else {}
+    for pid, rec in participants.items():
+        pid = str(pid or "").strip()
+        if pid and pid != me and isinstance(rec, dict):
+            out[pid] = _participant_label(rec, pid)
+    host = str(doc.get("host_participant_id") or "").strip()
+    if host and host != me and host not in out:
+        out[host] = "Commissioner"
+    return sorted(out.items(), key=lambda kv: kv[1].lower())
+
+
+def append_direct_message(
+    session: dict[str, Any],
+    *,
+    recipient_participant_id: str,
+    text: str,
+    client_message_id: str = "",
+) -> tuple[bool, str]:
+    """Persist a private message only the sender and the chosen recipient can see.
+
+    Who may read it is decided on the server by ``participant_may_view_message`` (participant ids,
+    never names); other managers' sessions filter it out before anything is drawn."""
+    cleaned = sanitize_chat_text(text)
+    if not cleaned:
+        return False, "Type a message first."
+    if not _is_authenticated_league_session(session):
+        return False, "Sign in to a shared Live Draft room to use chat."
+    code = _active_room_code(session)
+    if not code:
+        return False, "Join a shared Live Draft room to use chat."
+    sender_id, display_name, team = _resolve_author(session)
+    if not sender_id:
+        return False, "Missing participant identity."
+    recipient_id = str(recipient_participant_id or "").strip()
+    if not recipient_id:
+        return False, "Choose who to message."
+    if recipient_id == sender_id:
+        return False, "You can't send a private message to yourself."
+    if not _participant_still_in_room(session, sender_id):
+        return False, "You are not a participant in this room."
+    if not _participant_still_in_room(session, recipient_id):
+        return False, "That manager is not in this room."
+    labels = dict(direct_message_recipients(session))
+    recipient_name = labels.get(recipient_id, "Manager").split(" — ", 1)[0]
+    league_id, draft_id = _league_and_draft_ids(session)
+    chat_scope = canonical_chat_scope(session)
+    client_key = str(client_message_id or "").strip() or uuid.uuid4().hex
+    now = _utc_now_iso()
+    new_message = {
+        "id": uuid.uuid4().hex[:12],
+        "message_id": "",
+        "client_message_id": client_key,
+        "league_id": league_id,
+        "draft_id": draft_id,
+        "room_id": league_id,
+        "room_generation": _room_generation(session),
+        "chat_scope": chat_scope,
+        "ts": now,
+        "created_at": now,
+        "user_id": sender_id,
+        "participant_id": sender_id,
+        "sender_participant_id": sender_id,
+        "recipient_participant_id": recipient_id,
+        "recipient_display_name": recipient_name,
+        "display_name": display_name,
+        "team": team,
+        "claimed_team": team,
+        "text": cleaned,
+        "body": cleaned,
+        "message_type": MSG_TYPE_DIRECT,
+        "visibility": VISIBILITY_PRIVATE,
+    }
+    new_message["message_id"] = new_message["id"]
+
+    def _mutator(chat: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+        if chat.get("chat_disabled"):
+            return False, "Chat is disabled for this league.", chat
+        if chat_scope:
+            chat["chat_scope"] = chat_scope
+        messages = list(chat.get("messages") or [])
+        for existing in messages:  # a retried send never posts twice
+            if client_key and str(existing.get("client_message_id") or "") == client_key:
+                return True, "", chat
+        messages.append(new_message)
+        chat["messages"] = messages[-CHAT_MAX_MESSAGES:]
+        chat["chat_revision"] = int(chat.get("chat_revision") or 0) + 1
+        chat["schema_version"] = CHAT_SCHEMA_VERSION
+        return True, "", chat
+
+    return _mutate_chat(session, _mutator)
+
+
+def post_announcement(session: dict[str, Any], text: str) -> tuple[bool, str]:
+    """A commissioner announcement: public, kept in the transcript and pinned above it."""
+    return append_live_draft_chat_message(session, text, message_type=MSG_TYPE_ANNOUNCEMENT)
+
+
+def latest_announcement(chat: dict[str, Any] | None) -> dict[str, Any] | None:
+    for msg in reversed(list((chat or {}).get("messages") or [])):
+        if isinstance(msg, dict) and str(msg.get("message_type") or "") == MSG_TYPE_ANNOUNCEMENT:
+            return msg
+    return None
 
 
 def delete_chat_message(session: dict[str, Any], message_id: str) -> tuple[bool, str]:

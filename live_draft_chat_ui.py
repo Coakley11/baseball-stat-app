@@ -15,7 +15,15 @@ from live_draft_chat import (
     CHAT_SHOW_EARLIER_KEY,
     CHAT_STATUS_DOC_KEY,
     CHAT_VISIBLE_LIMIT,
+    MSG_TYPE_ANNOUNCEMENT,
+    MSG_TYPE_DIRECT,
+    is_chat_commissioner,
+    latest_announcement,
+    post_announcement,
     MSG_TYPE_PRIVATE_REPLY,
+    append_direct_message,
+    direct_message_label,
+    direct_message_recipients,
     MSG_TYPE_SYSTEM,
     append_live_draft_chat_message,
     append_private_reply,
@@ -140,6 +148,9 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(.ld-aim-root) {
   margin-top: 2px;
 }
 .ld-aim-private-label { font-size: 10px; font-weight: 700; color: #000080; }
+.ld-aim-announce { margin: 4px 6px; padding: 6px 8px; border: 1px solid #c9a227; background: #fff7d6;
+  color: #3b2f00; border-radius: 4px; font-size: 12px; }
+.ld-aim-row.announcement .ld-aim-text { font-weight: 700; }
 .ld-aim-reply-preview {
   font-size: 10px; color: #444; font-style: italic; margin: 2px 0 4px 0;
 }
@@ -325,6 +336,9 @@ def _transcript_html(session: dict[str, Any], messages: list[dict[str, Any]]) ->
     for msg in messages:
         classes = ["ld-aim-row"]
         is_private = str(msg.get("message_type") or "") == MSG_TYPE_PRIVATE_REPLY
+        is_direct = str(msg.get("message_type") or "") == MSG_TYPE_DIRECT
+        if str(msg.get("message_type") or "") == MSG_TYPE_ANNOUNCEMENT:
+            classes.append("announcement")
         if me and str(msg.get("participant_id") or msg.get("sender_participant_id") or "") == me:
             classes.append("mine")
         if message_mentions_viewer(msg, session):
@@ -334,7 +348,18 @@ def _transcript_html(session: dict[str, Any], messages: list[dict[str, Any]]) ->
         ts = _escape_html(format_chat_timestamp(str(msg.get("ts") or "")))
         text = _escape_html(str(msg.get("text") or ""))
         team_bit = f' <span class="ld-aim-team">— {team}</span>' if team else ""
-        if is_private:
+        if is_direct:
+            label = _escape_html(direct_message_label(msg, me))
+            parts.append(
+                f'<div class="{" ".join(classes)}">'
+                f'<div class="ld-aim-meta"><strong>{name}</strong>{team_bit}'
+                f'<span class="ld-aim-ts">{ts}</span></div>'
+                f'<div class="ld-aim-private">'
+                f'<div class="ld-aim-private-label">🔒 {label}</div>'
+                f'<div class="ld-aim-text">{text}</div>'
+                f"</div></div>"
+            )
+        elif is_private:
             label = _escape_html(private_reply_label(msg))
             preview = _escape_html(str(msg.get("reply_to_preview") or ""))
             parts.append(
@@ -373,6 +398,12 @@ def _transcript_html(session: dict[str, Any], messages: list[dict[str, Any]]) ->
     return "\n".join(parts)
 
 
+CHAT_ANNOUNCE_KEY = "_live_draft_chat_announce"
+CHAT_ANNOUNCE_RESET_KEY = "_live_draft_chat_announce_reset"
+CHAT_DM_TARGET_KEY = "_live_draft_chat_dm_target"  # participant id, or "" for everyone
+CHAT_DM_CLIENT_ID_KEY = "_live_draft_chat_dm_client_id"
+
+
 def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str = CHAT_COMPOSER_KEY) -> tuple[bool, str]:
     """Persist a chat message and clear composer state. Does not call st.rerun()."""
     reply_to = str(session.get(CHAT_REPLY_TO_KEY) or "").strip()
@@ -387,6 +418,22 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
             text=text,
             client_message_id=client_id,
         )
+    elif session.get(CHAT_ANNOUNCE_KEY):
+        ok, err = post_announcement(session, text)
+        if ok:
+            # The toggle already exists in this run; switch it off on the next draw.
+            session[CHAT_ANNOUNCE_RESET_KEY] = True
+    elif str(session.get(CHAT_DM_TARGET_KEY) or "").strip():
+        client_id = str(session.get(CHAT_DM_CLIENT_ID_KEY) or "").strip() or uuid.uuid4().hex
+        session[CHAT_DM_CLIENT_ID_KEY] = client_id
+        ok, err = append_direct_message(
+            session,
+            recipient_participant_id=str(session.get(CHAT_DM_TARGET_KEY)),
+            text=text,
+            client_message_id=client_id,
+        )
+        if ok:
+            session.pop(CHAT_DM_CLIENT_ID_KEY, None)
     else:
         ok, err = append_live_draft_chat_message(session, text)
     if ok:
@@ -408,6 +455,9 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
 
 
 # Back-compat alias used by older call sites / tests.
+CHAT_UNSENT_KEY = "_live_draft_chat_unsent_text"
+
+
 def _post_message(st: Any, session: dict[str, Any], text: str) -> bool:
     """State-mutation only — never requests fragment or app reruns."""
     _ = st
@@ -415,6 +465,11 @@ def _post_message(st: Any, session: dict[str, Any], text: str) -> bool:
     if not ok and err:
         # Caller may surface the error; keep return boolean for tests.
         session["_live_draft_chat_post_error"] = err
+    if not ok and str(text or "").strip():
+        # The form clears on submit; put the text back on the next draw so a failed send loses nothing.
+        session[CHAT_UNSENT_KEY] = str(text)
+    else:
+        session.pop(CHAT_UNSENT_KEY, None)
     return ok
 
 
@@ -519,6 +574,15 @@ def render_live_draft_chat_panel(st: Any, session: dict[str, Any]) -> None:
                         st.caption(err)
 
 
+def _announcement_banner_html(chat: dict[str, Any]) -> str:
+    msg = latest_announcement(chat)
+    if not msg:
+        return ""
+    ts = _escape_html(format_chat_timestamp(str(msg.get("ts") or "")))
+    return ('<div class="ld-aim-announce"><strong>📣 Commissioner announcement</strong>'
+            f'<span class="ld-aim-ts">{ts}</span><div>{_escape_html(str(msg.get("text") or ""))}</div></div>')
+
+
 def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_chat_form") -> None:
     # One sidecar fetch updates the cache; paint from cache (no second forced full load).
     refresh_live_draft_chat_if_newer(session)
@@ -543,6 +607,7 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
         '<span class="ld-aim-controls" aria-hidden="true">'
         "<i>_</i><i>□</i><i>×</i></span></div>"
         f'<div class="ld-aim-status">{status}</div>'
+        f"{_announcement_banner_html(chat)}"
         f"{transcript}"
         "</div>"
     )
@@ -601,11 +666,35 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
     if err:
         st.caption(err)
 
+    announcing = False
+    if session.pop(CHAT_ANNOUNCE_RESET_KEY, False):
+        session[CHAT_ANNOUNCE_KEY] = False
+    if not session.get(CHAT_REPLY_TO_KEY) and is_chat_commissioner(session):
+        announcing = bool(st.toggle("📣 Post as announcement", key=CHAT_ANNOUNCE_KEY,
+                                    help="Pinned at the top of chat for every manager. Commissioner only."))
+    else:
+        session.pop(CHAT_ANNOUNCE_KEY, None)
+    if not session.get(CHAT_REPLY_TO_KEY) and not announcing:
+        recipients = direct_message_recipients(session)
+        if recipients:
+            ids = [""] + [pid for pid, _ in recipients]
+            labels = {"": "Everyone"} | {pid: f"🔒 {label} (private)" for pid, label in recipients}
+            current = str(session.get(CHAT_DM_TARGET_KEY) or "")
+            if current not in ids:
+                session[CHAT_DM_TARGET_KEY] = ""
+            st.selectbox("Send to", ids, format_func=lambda v: labels.get(v, v), key=CHAT_DM_TARGET_KEY,
+                         help="Private messages are visible only to you and the manager you choose.")
+        else:
+            session.pop(CHAT_DM_TARGET_KEY, None)
+    unsent = session.pop(CHAT_UNSENT_KEY, None)
+    if unsent:
+        # Before the widget exists in this run, so Streamlit accepts the restored value.
+        session[f"{form_key}_input"] = str(unsent)[:400]
     with st.form(form_key, clear_on_submit=True):
         placeholder = (
             "Type a private reply…"
             if session.get(CHAT_REPLY_TO_KEY)
-            else "Type a message…"
+            else ("Type a private message…" if session.get(CHAT_DM_TARGET_KEY) else "Type a message…")
         )
         message = st.text_area(
             "Message",
