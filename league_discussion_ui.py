@@ -16,6 +16,7 @@ from typing import Any
 import league_discussion as ld
 
 MODE_KEY = "_league_discussion_open"
+LEAGUE_ID_KEY = "_league_discussion_league_id"  # a specific league (from Draft Complete); else the active one
 TO_KEY = "_league_discussion_to"
 ANNOUNCE_KEY = "_league_discussion_announce"
 ANNOUNCE_RESET_KEY = "_league_discussion_announce_reset"
@@ -56,6 +57,7 @@ def _open(session: dict[str, Any]) -> None:
 
 def _close(session: dict[str, Any]) -> None:
     session.pop(MODE_KEY, None)
+    session.pop(LEAGUE_ID_KEY, None)
 
 
 def render_entry_choice(st: Any, session: dict[str, Any]) -> None:
@@ -142,7 +144,7 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with top[1]:
         st.button("Back to Live Draft setup", key="lgd_back", on_click=_close, args=(session,),
                   use_container_width=True)
-    access = ld.resolve_room(session)
+    access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
     with top[0]:
         st.markdown(f"### 💬 {html.escape(access.league_name) if access.ok else 'League Discussion Room'}")
     if not access.ok:
@@ -261,7 +263,7 @@ def _render_standings(st: Any, access: ld.RoomAccess) -> None:
 def _trade_action(session: dict[str, Any], action: str, proposal_id: str = "") -> None:
     import league_trades as lt
 
-    access = ld.resolve_room(session)
+    access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
     if action == "propose":
         ok, err, _ = lt.propose(session, access, partner=str(session.get("lgd_trade_partner") or ""),
                                 give=list(session.get("lgd_trade_give") or []),
@@ -401,3 +403,17 @@ def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> No
                        "the stored league). A house rule records the league's agreement and history.")
     else:
         st.caption("Rules are set by the commissioner. Discuss any rule in the Discussion tab.")
+
+
+def completed_draft_room_league(session: dict[str, Any], room: dict[str, Any] | None) -> str:
+    """The Shared League made from this completed Shared draft, if it exists and this account may read it."""
+    try:
+        from fantasy_shared_league_store import load_shared_league
+        from shared_draft_identity import league_for_room, shared_room_code
+    except ImportError:
+        return ""
+    code = shared_room_code(session, room)
+    if not code:
+        return ""
+    league_id = league_for_room(session, code)
+    return league_id if league_id and isinstance(load_shared_league(league_id), dict) else ""

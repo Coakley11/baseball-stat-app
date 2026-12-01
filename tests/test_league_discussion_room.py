@@ -456,3 +456,26 @@ class RoomTradeTests(_Base):
         self.assertTrue(ok)
         self.assertEqual(c.call_args.kwargs["countered_by_team"], "Aces")
         self.assertFalse(lt.respond({}, a, "tp:1", "veto")[0])
+
+
+class RoomLeagueTargetTests(_Base):
+    def test_every_action_targets_the_league_the_room_was_opened_for(self) -> None:
+        self.who = "suite:bbb"
+        with mock.patch("fantasy_league_context.get_active_league_context", return_value={}), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="league:another"):
+            self.assertFalse(ld.resolve_room({}).ok)  # the active league isn't this one
+            session = {ld.ROOM_LEAGUE_KEY: LEAGUE}
+            access = ld.resolve_room(session)
+        self.assertTrue(access.ok)
+        self.assertEqual(access.league_id, LEAGUE)
+
+    def test_draft_complete_offers_the_room_only_for_a_readable_league(self) -> None:
+        from league_discussion_ui import completed_draft_room_league
+
+        with mock.patch("shared_draft_identity.shared_room_code", return_value="ABC123"), \
+                mock.patch("shared_draft_identity.league_for_room", return_value=LEAGUE):
+            self.assertEqual(completed_draft_room_league({}, {}), LEAGUE)
+            with mock.patch("fantasy_shared_league_store.load_shared_league", return_value=None):
+                self.assertEqual(completed_draft_room_league({}, {}), "")
+        with mock.patch("shared_draft_identity.shared_room_code", return_value=""):
+            self.assertEqual(completed_draft_room_league({}, {}), "")

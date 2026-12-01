@@ -24,6 +24,7 @@ PRESENCE_EVERY_SEC = 20.0
 SEEN_KEY = "_league_discussion_last_seq"
 PRESENCE_KEY = "_league_discussion_presence_at"
 CACHE_KEY = "_league_discussion_messages"
+ROOM_LEAGUE_KEY = "_league_discussion_league_id"  # set when the room was opened for a specific league
 
 
 @dataclass
@@ -87,7 +88,7 @@ def resolve_room(session: MutableMapping[str, Any], league_id: str = "") -> Room
         from fantasy_shared_league_store import load_shared_league
     except ImportError:
         return RoomAccess(False, "League rooms are unavailable in this build.")
-    lid = str(league_id or "").strip()
+    lid = str(league_id or session.get(ROOM_LEAGUE_KEY) or "").strip()  # the room's league, when one was chosen
     if not lid:
         try:
             from fantasy_league_context import get_active_league_context
