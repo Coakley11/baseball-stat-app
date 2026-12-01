@@ -144,12 +144,14 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with top[1]:
         st.button("Back to Live Draft setup", key="lgd_back", on_click=_close, args=(session,),
                   use_container_width=True)
+    _league_picker(st, session)
     access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
     with top[0]:
         st.markdown(f"### 💬 {html.escape(access.league_name) if access.ok else 'League Discussion Room'}")
     if not access.ok:
         st.info(access.reason)
         return
+    _active_league_note(st, session, access)
     ld.heartbeat(session, access=access)
     try:
         from league_discussion_store import get_league_discussion_store
@@ -417,3 +419,74 @@ def completed_draft_room_league(session: dict[str, Any], room: dict[str, Any] | 
         return ""
     league_id = league_for_room(session, code)
     return league_id if league_id and isinstance(load_shared_league(league_id), dict) else ""
+
+
+def league_choices(session: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(canonical league id, label, league context id) for the Shared Leagues in this account's library.
+    The room still checks membership on the server for whichever league is chosen."""
+    try:
+        from fantasy_league_context import CONTEXT_TYPE_REAL_LEAGUE, list_league_contexts
+        from fantasy_league_identity import resolve_canonical_league_id
+    except ImportError:
+        return []
+    out, seen = [], set()
+    for ctx in list_league_contexts(session):
+        if str(ctx.get("context_type") or "") != CONTEXT_TYPE_REAL_LEAGUE:
+            continue
+        lid = str(resolve_canonical_league_id(ctx) or "").strip()
+        if not lid or lid in seen:
+            continue
+        seen.add(lid)
+        meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
+        label = str(meta.get("league_name") or ctx.get("name") or ctx.get("display_name") or lid)
+        out.append((lid, label, str(ctx.get("league_context_id") or "")))
+    return out
+
+
+def _pick_league(session: dict[str, Any]) -> None:
+    session[LEAGUE_ID_KEY] = str(session.get("lgd_league_pick") or "")
+    session.pop(ld.CACHE_KEY, None)
+
+
+def _league_picker(st: Any, session: dict[str, Any]) -> None:
+    choices = league_choices(session)
+    if len(choices) < 2:
+        return
+    ids = [c[0] for c in choices]
+    labels = {c[0]: c[1] for c in choices}
+    current = str(session.get(LEAGUE_ID_KEY) or "")
+    if current not in ids:
+        try:
+            from fantasy_league_context import get_active_league_context
+            from fantasy_league_identity import resolve_canonical_league_id
+
+            current = str(resolve_canonical_league_id(get_active_league_context(session)) or "")
+        except ImportError:
+            current = ""
+    if session.get("lgd_league_pick") not in ids:
+        session["lgd_league_pick"] = current if current in ids else ids[0]
+    st.selectbox("League", ids, format_func=lambda v: labels.get(v, v), key="lgd_league_pick", on_change=_pick_league,
+                 args=(session,))
+    if not session.get(LEAGUE_ID_KEY):
+        session[LEAGUE_ID_KEY] = str(session.get("lgd_league_pick") or "")
+
+
+def _make_active(session: dict[str, Any], context_id: str) -> None:
+    from fantasy_league_context import activate_league_context
+
+    activate_league_context(session, context_id)
+
+
+def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    """Trades and lineup-rule confirmations act on the active league; offer to switch when this isn't it."""
+    try:
+        from fantasy_league_context import get_active_league_context
+        from fantasy_league_identity import resolve_canonical_league_id
+    except ImportError:
+        return
+    if str(resolve_canonical_league_id(get_active_league_context(session)) or "") == access.league_id:
+        return
+    ctx_id = next((c[2] for c in league_choices(session) if c[0] == access.league_id), "")
+    if ctx_id:
+        st.button("Make this my active league (to trade and apply rules from here)", key="lgd_make_active",
+                  on_click=_make_active, args=(session, ctx_id))

@@ -479,3 +479,21 @@ class RoomLeagueTargetTests(_Base):
                 self.assertEqual(completed_draft_room_league({}, {}), "")
         with mock.patch("shared_draft_identity.shared_room_code", return_value=""):
             self.assertEqual(completed_draft_room_league({}, {}), "")
+
+
+class LeaguePickerTests(unittest.TestCase):
+    def test_lists_only_shared_leagues_from_the_accounts_library_once_each(self) -> None:
+        from league_discussion_ui import league_choices
+
+        ctxs = [
+            {"context_type": "real_league", "league_context_id": "c1", "metadata": {"league_name": "Main League"}},
+            {"context_type": "real_league", "league_context_id": "c1b", "metadata": {"league_name": "Main League copy"}},
+            {"context_type": "mock_draft_simulation", "league_context_id": "c2"},
+            {"context_type": "real_league", "league_context_id": "c3", "metadata": {"league_name": "Keeper"}},
+        ]
+        ids = {"c1": "league:room-AAA", "c1b": "league:room-AAA", "c3": "league:room-BBB"}
+        with mock.patch("fantasy_league_context.list_league_contexts", return_value=ctxs), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id",
+                           side_effect=lambda c: ids.get(c.get("league_context_id"), "")):
+            self.assertEqual(league_choices({}), [("league:room-AAA", "Main League", "c1"),
+                                                  ("league:room-BBB", "Keeper", "c3")])
