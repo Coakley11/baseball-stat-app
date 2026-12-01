@@ -145,8 +145,8 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
     top = st.columns([3, 1])
     with top[1]:
-        st.button("Back to Live Draft setup", key="lgd_back", on_click=_close, args=(session,),
-                  use_container_width=True)
+        st.button("Back to Live Draft", key="lgd_back", on_click=_close, args=(session,),
+                  use_container_width=True, help="Your draft is exactly where you left it.")
     _league_picker(st, session)
     access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
     with top[0]:
@@ -518,3 +518,9 @@ def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess)
     if ctx_id:
         st.button("Make this my active league (to trade and apply rules from here)", key="lgd_make_active",
                   on_click=_switch_league, args=(session, ctx_id))
+
+
+def render_room_entry_compact(st: Any, session: dict[str, Any]) -> None:
+    """A small way into the room from a draft screen (the setup screen has the full two-button choice)."""
+    st.button("💬 League Discussion Room", key="lgd_entry_compact", on_click=_open, args=(session,),
+              help="Your league's room. Your draft stays exactly where it is; come back with Back to Live Draft.")
