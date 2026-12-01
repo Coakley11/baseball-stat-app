@@ -140,8 +140,22 @@ def _view(strategy: Mapping[str, Any]) -> dict[str, Any]:
             "ranking_note": clean_text(prefs.get("ranking_note"), 200),
         },
         "entries": _entries(strategy),
+        "unqueued_notes": _unqueued_notes(strategy),
         "updated_at": clean_text(strategy.get("updated_at"), 40),
     }
+
+
+def _unqueued_notes(strategy: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Notes the user kept on players who aren't in this strategy's queue (Part 2-C)."""
+    notes = strategy.get("notes") if isinstance(strategy.get("notes"), dict) else {}
+    queued = {player_key(e.get("name")) for e in strategy.get("queue") or [] if isinstance(e, dict)}
+    out = []
+    for key, note in notes.items():
+        if not isinstance(note, dict) or player_key(key) in queued or not clean_text(note.get("text"), NOTE_LIMIT):
+            continue
+        out.append({"name": clean_text(str(key).title(), NAME_LIMIT), "player_key": player_key(key),
+                    "note": clean_text(note.get("text"), NOTE_LIMIT), "note_source": clean_text(note.get("source"), 20)})
+    return out[:50]
 
 
 def _norm(name: Any) -> str:

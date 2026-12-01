@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import copy
 import unittest
 from unittest import mock
 
@@ -18,6 +19,8 @@ import draft_strategy_v2 as v2
 import draft_strategy_work as work
 from ami_assistant import strategy_proposals as sp
 from ami_assistant.tools.registry import REGISTRY
+from ami_assistant.engine import ask
+from tests.test_ami_my_strategy import PAGE as PAGE_FOR_NOTES
 from tests.test_ami_my_strategy import _Base
 
 
@@ -91,7 +94,39 @@ class ConfirmedSaveTests(_Base):
         self.assertTrue(out["ok"], out)
         row = self.stores["A"][v2.ITEM_TYPE].rows["P"]
         self.assertIn("fallback", row["notes"]["juan soto"]["text"])
-        self.assertEqual([e.get("name") for e in row.get("queue") or []], queue_before)
+        self.assertEqual(row["notes"]["juan soto"]["source"], "ami_confirmed")
+        self.assertEqual([e.get("name") for e in row.get("queue") or []], queue_before)  # not queued
+
+    def test_player_notes_persist_on_the_right_strategy_and_player_and_never_move_the_queue(self) -> None:
+        """Owner 2026-11-30: notes persist, stay with the right player and strategy, and leave the ranked
+        queue (order, pins) exactly as it was — for a queued and an unqueued player."""
+        rows = self.stores["A"][v2.ITEM_TYPE].rows
+        queue_before = [(e.get("name"), bool(e.get("pinned"))) for e in rows["P"]["queue"]]
+        speed_before = copy.deepcopy(rows["S"])
+        global_before = copy.deepcopy(self.s["draft_queue_plan"])
+        for request in ("Note that Juan Soto is my fallback if the power bats go early in my Power-Hitting strategy",
+                        "Note that Kyle Schwarber is streaky but worth the risk in my Power-Hitting strategy"):
+            self.ask(request)
+            p = sp.pending(self.s)
+            self.assertEqual(p.kind, sp.NOTE, request)
+            self.assertTrue(sp.apply_proposal(self.s, p.id)["ok"], request)
+        stored = rows["P"]
+        self.assertIn("fallback", stored["notes"]["juan soto"]["text"])
+        self.assertIn("streaky", stored["notes"]["kyle schwarber"]["text"])
+        self.assertEqual(stored["notes"]["aaron judge"]["text"], "elite power")  # other players' notes untouched
+        self.assertEqual([(e.get("name"), bool(e.get("pinned"))) for e in stored["queue"]], queue_before)
+        self.assertEqual(rows["S"], speed_before)                       # the other strategy is untouched
+        self.assertEqual(self.s["draft_queue_plan"], global_before)     # so is the Global Queue's own notes
+        # Persisted: a brand-new session (another device / after a reload) reads them back from storage.
+        fresh: dict = {}
+        work.open_strategy(fresh, "P")
+        reloaded = v2.get_strategy_v2(fresh, "P")
+        self.assertIn("fallback", (v2.note_for(reloaded, "Juan Soto") or {}).get("text", ""))
+        self.assertEqual([e.get("name") for e in reloaded["queue"]], [n for n, _ in queue_before])
+        answer = ask("What notes did I save about Juan Soto?", session_state=fresh, active_page=PAGE_FOR_NOTES,
+                     dataset=self.ds).answer
+        self.assertIn("fallback", answer)
+        self.assertNotIn("isn't in", answer.split("\n")[0])  # read back as a note, not "no note there"
 
     def test_the_user_can_edit_the_text_before_saving(self) -> None:
         self.research_then("Save this finding to my Power-Hitting strategy")
