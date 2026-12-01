@@ -18,7 +18,7 @@ create table if not exists public.baseball_league_messages (
     sender_team text not null default '',
     recipient_id text,                       -- null = public
     visibility text not null default 'public' check (visibility in ('public', 'private')),
-    kind text not null default 'message' check (kind in ('message', 'announcement')),
+    kind text not null default 'message' check (kind in ('message', 'announcement', 'rule')),  -- rule = rule-change event (JSON body)
     body text not null check (char_length(body) between 1 and 1000),
     reply_to text,
     deleted_at timestamptz,

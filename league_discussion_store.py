@@ -42,7 +42,8 @@ def _clean_id(value: Any) -> str:
 def new_message(*, league_id: str, sender_id: str, sender_name: str, sender_team: str, body: str,
                 recipient_id: str = "", kind: str = "message", client_message_id: str = "",
                 reply_to: str = "") -> dict[str, Any]:
-    text = " ".join(str(body or "").split())[:MAX_BODY]
+    # Rule events carry a small JSON body; keep it as written (whitespace inside JSON is harmless).
+    text = str(body or "").strip()[:MAX_BODY] if kind == "rule" else " ".join(str(body or "").split())[:MAX_BODY]
     return {
         "league_id": _clean_id(league_id),
         "message_id": uuid.uuid4().hex[:16],
@@ -52,7 +53,7 @@ def new_message(*, league_id: str, sender_id: str, sender_name: str, sender_team
         "sender_team": str(sender_team or "")[:80],
         "recipient_id": _clean_id(recipient_id) or None,
         "visibility": "private" if recipient_id else "public",
-        "kind": kind if kind in ("message", "announcement") else "message",
+        "kind": kind if kind in ("message", "announcement", "rule") else "message",
         "body": text,
         "reply_to": _clean_id(reply_to) or None,
     }

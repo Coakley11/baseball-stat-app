@@ -89,7 +89,7 @@ def transcript_html(access: ld.RoomAccess, rows: list[dict[str, Any]]) -> str:
     out = ['<div class="lgd-log">']
     if not rows:
         out.append('<div class="lgd-meta">No messages yet. Start the conversation.</div>')
-    for r in rows[-100:]:
+    for r in [x for x in rows if x.get("kind") != "rule"][-100:]:  # rule events show in the Rules tab
         sender = esc(str(r.get("sender_name") or "Manager"))
         team = esc(str(r.get("sender_team") or ""))
         meta = f"<strong>{sender}</strong>{' — ' + team if team else ''} · {esc(_ts(r.get('created_at')))}"
@@ -157,14 +157,18 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
              for m in access.members]
     st.caption("Members: " + " · ".join(names))
 
-    tab_chat, tab_rosters, tab_trades = st.tabs(["Discussion", "Rosters", "Trades"])
+    tab_chat, tab_standings, tab_rosters, tab_trades, tab_rules = st.tabs(
+        ["Discussion", "Standings", "Rosters", "Trades", "Rules"])
     with tab_chat:
         _render_discussion(st, session, access)
+    with tab_standings:
+        _render_standings(st, access)
     with tab_rosters:
         _render_rosters(st, access)
     with tab_trades:
-        st.write("Propose and review trades in the league's **Trade Center** (same rules and approvals as always).")
-        st.button("Open Trade Center", key="lgd_trades", on_click=_open_trade_center, args=(session,))
+        _render_trades(st, session, access)
+    with tab_rules:
+        _render_rules(st, session, access)
 
 
 def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
@@ -222,3 +226,95 @@ def _render_rosters(st: Any, access: ld.RoomAccess) -> None:
             names.append(str(p.get("player_name") or p.get("fullName") or p.get("name") or "") if isinstance(p, dict) else str(p))
         with st.expander(f"{team} ({len([n for n in names if n])} players)"):
             st.write(", ".join(n for n in names if n) or "—")
+
+
+def standings_summary(document: dict | None):
+    """(table, finalized weeks) — the league's official standings, the same numbers as League Standings."""
+    try:
+        from fantasy_season_results import official_standings
+
+        doc = dict(document or {})
+        workflow = dict(doc.get("workflow") or {})
+        if isinstance(doc.get("season_ledger"), dict):  # the shared document keeps it at the top level
+            workflow.setdefault("season_ledger", doc["season_ledger"])
+        doc["workflow"] = workflow
+        return official_standings(doc)
+    except Exception:
+        import pandas as pd
+
+        return pd.DataFrame(), []
+
+
+def _render_standings(st: Any, access: ld.RoomAccess) -> None:
+    table, weeks = standings_summary(access.document)
+    if table is None or getattr(table, "empty", True):
+        st.info("No finalized weeks yet. Official standings appear here once the commissioner finalizes a week.")
+        return
+    st.caption(f"Official standings after {len(weeks)} finalized week{'s' if len(weeks) != 1 else ''} "
+               "(same as League Standings).")
+    st.dataframe(table, hide_index=True, use_container_width=True)
+
+
+
+def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    summary = ld.trade_summary(access)
+    st.button("Propose or review a trade in the Trade Center", key="lgd_trades", type="primary",
+              on_click=_open_trade_center, args=(session,),
+              help="Trades use the Trade Center's own checks: your team, roster limits and league rules.")
+    if summary["pending"]:
+        st.markdown("**Your open offers**")
+        for r in summary["pending"]:
+            arrow = "you offered" if r["direction"] == "sent" else "offered to you"
+            st.markdown(f"- {html.escape(r['a'])} ↔ {html.escape(r['b'])} ({arrow}): "
+                        f"{html.escape(', '.join(r['a_gives']) or '—')} for {html.escape(', '.join(r['b_gives']) or '—')}")
+    st.markdown("**Completed trades**")
+    if not summary["completed"]:
+        st.caption("No completed trades yet.")
+    for r in summary["completed"]:
+        st.markdown(f"- {html.escape(_ts(r['when']))}: **{html.escape(r['a'])}** sent "
+                    f"{html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** for "
+                    f"{html.escape(', '.join(r['b_gives']) or '—')}")
+
+
+def _rule_action(session: dict[str, Any], status: str, rule_id: str = "") -> None:
+    import league_rules as lr
+
+    title = str(session.get("lgd_rule_title") or "") if not rule_id else ""
+    text = str(session.get("lgd_rule_text") or "") if not rule_id else ""
+    ok, err, _ = lr.record(session, status=status, rule_id=rule_id, title=title, text=text)
+    if ok and not rule_id:
+        session["lgd_rule_title"] = ""
+        session["lgd_rule_text"] = ""
+    if not ok:
+        session[ERROR_KEY] = err
+
+
+def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    import league_rules as lr
+
+    ok, err, rows = ld.fetch_new(session, access=access)
+    rules = lr.rule_states(rows)
+    if not rules:
+        st.caption("No league rules recorded yet.")
+    for r in rules:
+        with st.container(border=True):
+            st.markdown(f"**{html.escape(r['title'])}** · {lr.LABELS[r['status']]}")
+            st.write(r["text"])
+            st.caption(" → ".join(f"{lr.LABELS[h['status']]} ({_ts(h['at'])})" for h in r["history"]))
+            if access.is_commissioner:
+                nxt = [s for s in lr.ALLOWED.get(r["status"], set()) if s != r["status"]]
+                cols = st.columns(max(1, len(nxt)))
+                for i, status in enumerate(sorted(nxt)):
+                    cols[i].button(f"Mark {lr.LABELS[status].lower()}", key=f"lgd_rule_{r['rule_id']}_{status}",
+                                   on_click=_rule_action, args=(session, status, r["rule_id"]))
+    if access.is_commissioner:
+        with st.expander("New rule (commissioner)"):
+            st.text_input("Title", key="lgd_rule_title", max_chars=lr.TITLE_MAX)
+            st.text_area("Rule", key="lgd_rule_text", max_chars=lr.TEXT_MAX, height=80)
+            c1, c2 = st.columns(2)
+            c1.button("Propose", key="lgd_rule_propose", on_click=_rule_action, args=(session, lr.PROPOSED))
+            c2.button("Announce", key="lgd_rule_announce", on_click=_rule_action, args=(session, lr.ANNOUNCED))
+            st.caption("Changing the league's stored settings (lineup slots) stays in the commissioner's "
+                       "League settings; a confirmed rule here records the league's agreement and history.")
+    else:
+        st.caption("Rules are set by the commissioner. Discuss any rule in the Discussion tab.")

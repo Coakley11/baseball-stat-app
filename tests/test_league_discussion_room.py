@@ -169,3 +169,116 @@ class IsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StandingsTests(unittest.TestCase):
+    def test_room_standings_match_league_standings_for_the_stored_document(self) -> None:
+        from fantasy_season_results import finalize_period, official_standings
+        from league_discussion_ui import standings_summary
+        from tests import test_season_results as sr
+
+        ctx = sr._league()
+        sr._lineup(ctx, 1, "A", {"C": "Cal Raleigh", "OF": "Aaron Judge"}, ["Aaron Judge", "Cal Raleigh", "Bench Guy"])
+        sr._lineup(ctx, 1, "B", {"C": "Adley Rutschman", "OF": "Juan Soto"}, ["Juan Soto", "Adley Rutschman"])
+        ok, err, _ = finalize_period(ctx, 1, stats_df=sr.WEEK1, actor=sr.COMM, is_commissioner=True, now=sr.AFTER_SEASON)
+        self.assertTrue(ok, err)
+        expected, weeks = official_standings(ctx)
+        # The shared league document keeps the ledger at the top level (not under workflow).
+        stored = {k: v for k, v in ctx.items() if k != "workflow"}
+        stored["season_ledger"] = ctx["workflow"]["season_ledger"]
+        table, stored_weeks = standings_summary(stored)
+        self.assertEqual(stored_weeks, weeks)
+        self.assertEqual(table.to_dict("records"), expected.to_dict("records"))
+
+    def test_no_finalized_weeks_means_no_table(self) -> None:
+        from league_discussion_ui import standings_summary
+
+        table, weeks = standings_summary({"league_rosters": {"A": {}, "B": {}}})
+        self.assertTrue(table.empty)
+        self.assertEqual(weeks, [])
+
+
+class TradeSummaryTests(_Base):
+    def _doc_with_trades(self):
+        doc = dict(DOC)
+        doc["trade_proposals"] = [
+            {"proposal_id": "t1", "status": "accepted", "proposer_team": "Cards", "recipient_team": "Aces",
+             "proposer_gives": [{"player_name": "Pete Alonso"}], "proposer_receives": [{"player_name": "Juan Soto"}],
+             "accepted_at": "2026-11-30T20:00:00+00:00"},
+            {"proposal_id": "t2", "status": "pending", "proposer_team": "Bats", "recipient_team": "Cards",
+             "proposer_gives": [{"player_name": "Cal Raleigh"}], "proposer_receives": [{"player_name": "Ben Rice"}],
+             "created_at": "2026-11-30T21:00:00+00:00"},
+            {"proposal_id": "t3", "status": "declined", "proposer_team": "Aces", "recipient_team": "Bats",
+             "proposer_gives": [], "proposer_receives": []},
+        ]
+        return doc
+
+    def test_completed_trades_are_public_and_pending_offers_private(self) -> None:
+        doc = self._doc_with_trades()
+        with mock.patch("fantasy_shared_league_store.load_shared_league", side_effect=lambda lid: doc):
+            b = self.as_("suite:bbb")
+            comm = self.as_("suite:comm")
+        sb, sc = ld.trade_summary(b), ld.trade_summary(comm)
+        self.assertEqual([r["proposal_id"] for r in sb["completed"]], ["t1"])
+        self.assertEqual([r["proposal_id"] for r in sc["completed"]], ["t1"])
+        self.assertEqual([(r["proposal_id"], r["direction"]) for r in sb["pending"]], [("t2", "sent")])
+        self.assertEqual(sc["pending"], [])  # the commissioner isn't shown other managers' open offers
+        self.assertEqual(sb["completed"][0]["a_gives"], ["Pete Alonso"])
+
+
+class RuleWorkflowTests(_Base):
+    def _rules(self):
+        import league_rules as lr
+
+        return lr.rule_states(self.store.fetch(LEAGUE, ["suite:bbb"], after_seq=0, limit=200))
+
+    def test_commissioner_moves_a_rule_through_the_workflow_with_history(self) -> None:
+        import league_rules as lr
+
+        comm = self.as_("suite:comm")
+        ok, err, rid = lr.record({}, status=lr.PROPOSED, title="Trade deadline",
+                                 text="No trades after Aug 15.", store=self.store, access=comm)
+        self.assertTrue(ok, err)
+        for status in (lr.DISCUSSION, lr.CONFIRMED):
+            ok, err, _ = lr.record({}, status=status, rule_id=rid, store=self.store, access=comm)
+            self.assertTrue(ok, err)
+        rules = self._rules()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["status"], lr.CONFIRMED)
+        self.assertEqual([h["status"] for h in rules[0]["history"]], [lr.PROPOSED, lr.DISCUSSION, lr.CONFIRMED])
+        # Confirmation is announced to everyone (pinned) and members can read the rule.
+        _, _, rows = ld.fetch_new({}, access=self.as_("suite:ccc"), store=self.store)
+        self.assertTrue(any(r["kind"] == "announcement" and "Trade deadline" in r["body"] for r in rows))
+
+    def test_members_cannot_change_rules_and_steps_cannot_be_skipped(self) -> None:
+        import league_rules as lr
+
+        ok, err, _ = lr.record({}, status=lr.PROPOSED, title="x", text="y", store=self.store, access=self.as_("suite:bbb"))
+        self.assertFalse(ok)
+        self.assertIn("Only the commissioner", err)
+        comm = self.as_("suite:comm")
+        ok, err, _ = lr.record({}, status=lr.CONFIRMED, title="Skip", text="straight to confirmed", store=self.store,
+                               access=comm)
+        self.assertFalse(ok)  # a new rule must be announced or proposed first
+        _, _, rid = lr.record({}, status=lr.ANNOUNCED, title="Keepers", text="Two keepers per team.",
+                              store=self.store, access=comm)
+        self.assertFalse(lr.record({}, status=lr.CONFIRMED, rule_id=rid, store=self.store, access=comm)[0])
+        self.assertEqual(self._rules()[0]["status"], lr.ANNOUNCED)
+
+    def test_forged_out_of_order_events_are_ignored_when_folding(self) -> None:
+        import json
+
+        import league_rules as lr
+
+        rows = [{"seq": 1, "kind": "rule", "body": json.dumps({"rule_id": "r1", "status": "confirmed", "title": "t",
+                                                               "text": "x"})}]
+        self.assertEqual(lr.rule_states(rows), [])
+
+    def test_rule_events_never_show_as_chat_messages(self) -> None:
+        import league_rules as lr
+        from league_discussion_ui import transcript_html
+
+        comm = self.as_("suite:comm")
+        lr.record({}, status=lr.PROPOSED, title="Innings cap", text="1400 IP max.", store=self.store, access=comm)
+        _, _, rows = ld.fetch_new({}, access=comm, store=self.store)
+        self.assertNotIn("rule_id", transcript_html(comm, rows))
