@@ -28,6 +28,7 @@ RULE_ERROR_KEY = "_league_discussion_rule_error"  # its own key: the Discussion 
 INPUT_KEY = "league_discussion_input"
 REFRESH_SEC = 3.0
 PRESENCE_REFRESH_SEC = 15.0
+RULES_REFRESH_SEC = 10.0
 
 _CSS = """
 <style>
@@ -413,23 +414,15 @@ def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> No
     rule_err = session.pop(RULE_ERROR_KEY, "")
     if rule_err:
         st.error(rule_err)
-    ok, err, rows = ld.fetch_new(session, access=access)
-    rules = lr.rule_states(rows)
-    if not rules:
-        st.caption("No league rules recorded yet.")
-    for r in rules:
-        with st.container(border=True):
-            st.markdown(f"**{html.escape(r['title'])}** · {lr.LABELS[r['status']]} · {lr.KINDS.get(r['kind'], '')}")
-            st.write(r["text"])
-            st.caption(" → ".join(f"{lr.LABELS[h['status']]} ({_ts(h['at'])})" for h in r["history"]))
-            if r["status"] == lr.CONFIRMED and r["kind"] == lr.LINEUP_SLOTS:
-                st.caption("Applied to the league's lineup format and verified in the stored league.")
-            if access.is_commissioner:
-                nxt = [s for s in lr.ALLOWED.get(r["status"], set()) if s != r["status"]]
-                cols = st.columns(max(1, len(nxt)))
-                for i, status in enumerate(sorted(nxt)):
-                    cols[i].button(f"Mark {lr.LABELS[status].lower()}", key=f"lgd_rule_{r['rule_id']}_{status}",
-                                   on_click=_rule_action, args=(session, status, r["rule_id"]))
+
+    # Refreshes on its own (QA 2026-12-01: another manager's confirmed rule didn't appear until a reload).
+    @st.fragment(run_every=RULES_REFRESH_SEC)
+    def _rules_list() -> None:
+        _draw_rules(st, session, access)
+
+    _rules_list()
+    import league_rules as lr
+
     if access.is_commissioner:
         with st.expander("New rule (commissioner)"):
             kind = st.radio("Type", list(lr.KINDS), format_func=lambda k: lr.KINDS[k], key="lgd_rule_kind",
@@ -455,6 +448,29 @@ def _render_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> No
     else:
         st.caption("Rules are set by the commissioner. Discuss any rule in the Discussion tab.")
 
+
+def _draw_rules(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    import league_rules as lr
+
+    ok, err, rows = ld.fetch_new(session, access=access)
+    if not ok and err:
+        st.error(err)
+    rules = lr.rule_states(rows)
+    if not rules:
+        st.caption("No league rules recorded yet.")
+    for r in rules:
+        with st.container(border=True):
+            st.markdown(f"**{html.escape(r['title'])}** · {lr.LABELS[r['status']]} · {lr.KINDS.get(r['kind'], '')}")
+            st.write(r["text"])
+            st.caption(" → ".join(f"{lr.LABELS[h['status']]} ({_ts(h['at'])})" for h in r["history"]))
+            if r["status"] == lr.CONFIRMED and r["kind"] == lr.LINEUP_SLOTS:
+                st.caption("Applied to the league's lineup format and verified in the stored league.")
+            if access.is_commissioner:
+                nxt = [s for s in lr.ALLOWED.get(r["status"], set()) if s != r["status"]]
+                cols = st.columns(max(1, len(nxt)))
+                for i, status in enumerate(sorted(nxt)):
+                    cols[i].button(f"Mark {lr.LABELS[status].lower()}", key=f"lgd_rule_{r['rule_id']}_{status}",
+                                   on_click=_rule_action, args=(session, status, r["rule_id"]))
 
 def completed_draft_room_league(session: dict[str, Any], room: dict[str, Any] | None) -> str:
     """The Shared League made from this completed Shared draft, if it exists and this account may read it."""
@@ -497,6 +513,15 @@ def _switch_league(session: dict[str, Any], context_id: str = "") -> None:
     if not ctx_id:
         return
     ok, name = ld.switch_active_league(session, ctx_id)
+    if ok:
+        # Save now (QA 2026-12-01: a reload right after switching lost the choice before routine autosave).
+        try:
+            import streamlit as _st
+            from baseball_persistent_state import force_save_baseball_state
+
+            force_save_baseball_state(_st, reason="league_room_set_active")
+        except Exception:
+            pass
     session["_lgd_switch_flash" if ok else ERROR_KEY] = (
         f"Active league is now {name} (same as Saved Draft Library → Set active). Your drafts are unchanged."
         if ok else name)
