@@ -286,3 +286,32 @@ class EvaluationFindings3(_Store):
         self.assertIn("Recommended setup for Leaderboards", r.answer)
         self.assertIn("2023–2025", r.answer)
         self.assertIn("keep automatic", r.answer)
+
+
+class ThinAnswers(_Store):
+    """Evaluation 'correct but thin' answers, improved 2026-12-08."""
+
+    def test_why_ranked_starts_with_the_users_own_ranking(self) -> None:
+        r = self.ask("Why is Francisco Lindor ranked higher than Juan Soto?")
+        self.assertIn("In Good balanced lineup you have Francisco Lindor #2 and Juan Soto #3", r.answer)
+        self.assertRegex(r.answer, r"Recommendation: rank|Close call — lean")
+
+    def test_decline_separates_playing_time_from_rates_and_admits_limits(self) -> None:
+        r = self.ask("Why did Mookie Betts's numbers decline?", page="Historical Explorer")
+        self.assertEqual(r.intent, "decline_explain")
+        self.assertIn("| Season | G | AB |", r.answer)
+        self.assertIn("can't see the cause", r.answer)
+        self.assertNotIn("****", r.answer)
+
+    def test_no_draft_open_adds_predraft_guidance(self) -> None:
+        r = self.ask("Should I draft a catcher now or wait?", page="Draft Assistant Simulator")
+        self.assertIn("no draft in progress", r.answer.lower())
+        self.assertIn("Position depth", r.answer)
+        r = self.ask("Who should I draft next?", page="Live Draft Room")
+        self.assertIn("Before the draft", r.answer)
+
+    def test_roster_drops_are_not_production_declines(self) -> None:
+        from ami_assistant.research_explain import is_decline_question
+
+        self.assertFalse(is_decline_question("Why did Judge count in week 1 even though I dropped him later?"))
+        self.assertTrue(is_decline_question("Why did his power drop?"))

@@ -401,10 +401,37 @@ def ask(
                                context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
                                provider="deterministic")
 
-        if is_rank_between(q2) and len(names) == 2:
+        from ami_assistant.research_explain import WHY_RANKED, explain_decline, is_decline_question, why_ranked_lead
+
+        # "Why did Betts's numbers decline?": playing time vs hitting rates, season by season, with age.
+        if is_decline_question(q2) and len(names) == 1:
+            text = explain_decline(dataset, names[0])
+            if text:
+                if notes:
+                    text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, text, "decline_explain", "app_data", ["season_table"]))
+                    conv.note_players(names)
+                    conv.player_names, conv.player_ids = list(names), []
+                    conv.focus_page, conv.page = ctx.page, ctx.page
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent="decline_explain", grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "season_table", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=[f"Is {names[0]} improving or declining over three seasons?",
+                                              f"Does {names[0]} fit my strategy?"] if profile.has_strategy else
+                                   [f"How has {names[0]}'s power changed?"])
+
+        if (is_rank_between(q2) or WHY_RANKED.search(q2)) and len(names) == 2:
             ranked = rank_between(names, dataset, profile)
             if ranked is not None:
                 text = ranked.text
+                if WHY_RANKED.search(q2):  # "Why is Witt ranked higher than Freeman?": the user's own ranking first
+                    lead = why_ranked_lead(session or {}, profile, names)
+                    if lead:
+                        text = lead + "\n\n" + text
                 if notes:
                     text = "_I took " + "; ".join(notes) + "._\n\n" + text
                 if remember and session is not None:
@@ -465,6 +492,13 @@ def ask(
 
         resp = _ask_core(q2, session_state=session_state, active_page=active_page, dataset=dataset,
                          provider=provider, remember=remember, entitlement=entitlement)
+        # A draft question with no draft open: keep the honest answer, add what's useful before a draft.
+        if not resp.error and "no draft in progress" in resp.answer.lower():
+            from ami_assistant.research_explain import predraft_addendum
+
+            extra = predraft_addendum(dataset, profile, session or {}, q2)
+            if extra:
+                resp.answer = resp.answer + "\n\n" + extra
         if notes and not resp.error:
             resp.answer = "_I took " + "; ".join(notes) + "._\n\n" + resp.answer
             resp.used_context = list(resp.used_context) + ["conversation"]
