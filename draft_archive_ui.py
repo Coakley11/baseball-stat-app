@@ -4607,6 +4607,15 @@ def _render_active_draft_section(
             _persist_archive(session, st, reason="draft_archive_cleared")
             st.rerun()
 
+    # Official league settings (owner 2026-12-08): review for everyone, change for the commissioner.
+    try:
+        from league_settings_ui import render_league_settings
+
+        with st.expander("⚙️ League settings — scoring, projections, lineup", expanded=False):
+            render_league_settings(st, session, key_prefix="library_lgs")
+    except ImportError:
+        pass
+
     draft_id = str(active.get("draft_id") or "").strip()
     if draft_id:
         st.markdown("**Manage this draft**")

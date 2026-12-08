@@ -1,0 +1,158 @@
+"""Official league settings (owner assignment 2026-12-08): saved scoring configuration, commissioner-only changes
+with confirmation and history, no retroactive recalculation, shared-league sync by version."""
+
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+import league_official_settings as los
+from fantasy_league_context import (
+    CONTEXT_TYPE_REAL_LEAGUE,
+    create_league_context,
+    get_league_context,
+    set_active_league_context,
+    upsert_league_context,
+)
+
+
+class _NoShared:
+    def load(self, _lid):
+        return None
+
+
+def _session(**scoring):
+    s: dict = {"_suite_auth_user_id": "uid-commish"}
+    ctx = create_league_context(
+        league_context_id="ctx-robbins", context_type=CONTEXT_TYPE_REAL_LEAGUE, league_name="Robbins League",
+        my_team_name="Dingers", league_rosters={"Dingers": {"players": []}, "Bat Flips": {"players": []}},
+        fantasy_format=scoring.pop("fantasy_format", "5x5 Roto"), scoring_settings=dict(scoring))
+    upsert_league_context(s, ctx)
+    set_active_league_context(s, "ctx-robbins")
+    return s
+
+
+def _private():
+    return mock.patch("fantasy_shared_league_store.get_shared_league_store", return_value=_NoShared())
+
+
+class Reading(unittest.TestCase):
+    def test_legacy_league_shows_documented_defaults(self) -> None:
+        s = _session(fantasy_format="")
+        r = los.read_official_settings(get_league_context(s, "ctx-robbins"))
+        self.assertEqual((r["fantasy_format"], r["hitter_categories"]), ("5x5 Roto", list(los.STANDARD_5X5)))
+        self.assertFalse(r["saved"]["hitter_categories"])
+        notes = " ".join(los.legacy_notes(r))
+        self.assertIn("No scoring categories are saved", notes)
+        self.assertIn("5x5 Roto", notes)
+
+    def test_saved_points_are_read(self) -> None:
+        s = _session(fantasy_format="Points League", points_weights={"HR": 5, "SB": 3})
+        r = los.read_official_settings(get_league_context(s, "ctx-robbins"))
+        self.assertEqual(r["points_weights"], {"HR": 5.0, "SB": 3.0})
+        self.assertTrue(r["saved"]["points_weights"])
+
+
+class Changing(unittest.TestCase):
+    def test_commissioner_changes_scoring_with_history(self) -> None:
+        s = _session(projection_window=3)
+        with _private():
+            out = los.save_official_settings(s, "ctx-robbins", {"fantasy_format": "Points League",
+                                                                "points_weights": {"HR": 4, "RBI": 1, "SB": 2},
+                                                                "projection_window": 4}, reason="league vote")
+        self.assertTrue(out["ok"], out)
+        ctx = get_league_context(s, "ctx-robbins")
+        self.assertEqual(ctx["fantasy_format"], "Points League")
+        self.assertEqual(ctx["scoring_settings"]["points_weights"], {"HR": 4.0, "RBI": 1.0, "SB": 2.0})
+        self.assertEqual(ctx["scoring_settings"]["projection_window"], 4)
+        self.assertEqual(ctx[los.OFFICIAL_KEY]["version"], 1)
+        h = ctx[los.HISTORY_KEY][-1]
+        self.assertEqual((h["reason"], h["changes"]["projection_window"]), ("league vote", {"before": 3, "after": 4}))
+
+    def test_app_settings_follow_the_league(self) -> None:
+        from fantasy_settings_context import effective_fantasy_settings
+
+        s = _session()
+        with _private():
+            los.save_official_settings(s, "ctx-robbins", {"hitter_categories": ["R", "HR", "RBI", "SB", "OBP", "SLG"]})
+        with mock.patch("fantasy_context_source.resolve_fantasy_context_source") as src, \
+                mock.patch("fantasy_context_source.get_effective_fantasy_context",
+                           return_value=get_league_context(s, "ctx-robbins")):
+            src.return_value = mock.Mock(kind="active_draft")
+            eff = effective_fantasy_settings(s)
+        self.assertEqual(tuple(eff.categories), ("R", "HR", "RBI", "SB", "OBP", "SLG"))
+
+    def test_validation(self) -> None:
+        s = _session()
+        with _private():
+            out = los.save_official_settings(s, "ctx-robbins", {"hitter_categories": ["HR"]})
+        self.assertFalse(out["ok"])
+        self.assertIn("between 3 and 8", out["message"])
+
+    def test_scoring_locked_once_a_period_is_final(self) -> None:
+        s = _session()
+        ctx = get_league_context(s, "ctx-robbins")
+        with mock.patch("fantasy_season_ledger.list_periods",
+                        return_value=[{"number": 1, "label": "Week 1", "finalized_at": "2026-04-06T00:00:00Z"}]):
+            self.assertIn("Scoring is locked", los.scoring_lock(ctx))
+            with _private():
+                out = los.save_official_settings(s, "ctx-robbins", {"fantasy_format": "Points League"})
+                self.assertFalse(out["ok"])
+                ok = los.save_official_settings(s, "ctx-robbins", {"projection_window": 5})
+                self.assertTrue(ok["ok"], ok)  # projection defaults can still change
+
+    def test_member_of_a_shared_league_cannot_change(self) -> None:
+        s = _session()
+        doc = {"league_id": "L1", "commissioner_user_id": "uid-someone-else", "revision": 3}
+        store = mock.Mock(); store.load.return_value = doc
+        with mock.patch("fantasy_shared_league_store.get_shared_league_store", return_value=store), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="L1"), \
+                mock.patch("fantasy_shared_league_authz.is_league_commissioner", return_value=False):
+            out = los.save_official_settings(s, "ctx-robbins", {"projection_window": 5})
+        self.assertFalse(out["ok"])
+        self.assertIn("Only the league's commissioner", out["message"])
+        self.assertNotIn(los.OFFICIAL_KEY, get_league_context(s, "ctx-robbins"))
+
+
+class SharedSync(unittest.TestCase):
+    def test_pull_applies_newer_version_only(self) -> None:
+        local = {"scoring_settings": {"projection_window": 3}, los.OFFICIAL_KEY: {"version": 2}}
+        los.apply_shared(local, {los.OFFICIAL_KEY: {"version": 1, "projection_window": 5}})
+        self.assertEqual(local["scoring_settings"]["projection_window"], 3)
+        los.apply_shared(local, {los.OFFICIAL_KEY: {"version": 3, "projection_window": 5, "fantasy_format": "Points",
+                                                    "points_weights": {"HR": 4}}, los.HISTORY_KEY: [{"version": 3}]})
+        self.assertEqual((local["scoring_settings"]["projection_window"], local["fantasy_format"]), (5, "Points League"))
+        self.assertEqual(local[los.HISTORY_KEY], [{"version": 3}])
+
+    def test_push_never_downgrades(self) -> None:
+        doc = {los.OFFICIAL_KEY: {"version": 1}}
+        los.newer_of({los.OFFICIAL_KEY: {"version": 4}, los.HISTORY_KEY: [1, 2]}, doc)
+        self.assertEqual(doc[los.OFFICIAL_KEY]["version"], 4)
+
+    def test_document_carries_official_settings(self) -> None:
+        from fantasy_shared_league_store import shared_league_document_from_context
+
+        s = _session()
+        with _private():
+            los.save_official_settings(s, "ctx-robbins", {"projection_window": 5})
+        doc = shared_league_document_from_context(get_league_context(s, "ctx-robbins"))
+        self.assertEqual(doc[los.OFFICIAL_KEY]["projection_window"], 5)
+        self.assertEqual(len(doc[los.HISTORY_KEY]), 1)
+
+
+class NoRetroactiveResults(unittest.TestCase):
+    def test_finalized_period_keeps_its_own_categories(self) -> None:
+        import fantasy_season_results as fsr
+
+        result = {"teams": {"A": {"totals": {"HR": 10, "R": 5, "RBI": 7, "SB": 1, "H": 9, "AB": 30}},
+                            "B": {"totals": {"HR": 3, "R": 9, "RBI": 4, "SB": 4, "H": 8, "AB": 31}}},
+                  "categories": ["HR", "R"]}
+        with mock.patch.object(fsr, "period_result", return_value=result), \
+                mock.patch.object(fsr, "scoring_categories", return_value=("R", "HR", "RBI", "SB", "AVG")):
+            table = fsr.period_category_table({}, 1)
+        self.assertIn("HR Points", table.columns)
+        self.assertNotIn("RBI Points", table.columns)
+
+
+if __name__ == "__main__":
+    unittest.main()

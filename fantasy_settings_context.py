@@ -229,8 +229,10 @@ def effective_fantasy_settings(session: Mapping[str, Any]) -> FantasySettings:
 
 
 def _fingerprint(s: FantasySettings) -> str:
+    # Categories and point values too: an official settings change re-applies the league's defaults (2026-12-08).
     return "|".join(str(x) for x in (s.source, s.league_id, s.projection_window, s.projection_style, s.scoring_format,
-                                     s.team_count, s.rounds))
+                                     s.team_count, s.rounds, ",".join(s.categories),
+                                     ",".join(f"{k}:{v:g}" for k, v in sorted(s.points_weights.items()))))
 
 
 def _applied(session: Mapping[str, Any]) -> str:

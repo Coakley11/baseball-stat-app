@@ -162,6 +162,7 @@ def finalize_period(
         ), result
     result["stats_source"] = stats_source
     result["missing_lineups_scored_zero"] = missing
+    result["categories"] = list(scoring_categories(context))  # the scoring this period was final under
     stamp = _now_iso()
     target = _ledger_for_write(context)["periods"][period_id_for(number)]
     target["result"] = copy.deepcopy(result)
@@ -250,4 +251,5 @@ def period_category_table(context: dict[str, Any] | None, number: int) -> pd.Dat
     if not result:
         return pd.DataFrame()
     totals = {team: res.get("totals") or {} for team, res in (result.get("teams") or {}).items()}
-    return standings_from_totals(totals, scoring_categories(context))
+    stamped = tuple(str(c) for c in result.get("categories") or ())
+    return standings_from_totals(totals, stamped or scoring_categories(context))

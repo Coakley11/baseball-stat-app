@@ -159,6 +159,12 @@ def shared_league_document_from_context(
         "league_invites": copy.deepcopy(invites),
         "league_activity": copy.deepcopy(activity),
     }
+    try:
+        from league_official_settings import shared_fields
+
+        document.update(shared_fields(context))  # official league settings + history (commissioner's)
+    except ImportError:
+        pass
     if room_code:
         document["source_room_code"] = room_code
     if isinstance(draft_results, list) and draft_results:
@@ -658,6 +664,12 @@ def merge_shared_into_context(context: dict[str, Any], shared: dict[str, Any]) -
         merged_settings = dict(local_roster_settings if isinstance(local_roster_settings, dict) else {})
         merged_settings.update(copy.deepcopy(shared_roster_settings))
         out["roster_settings"] = merged_settings
+    try:
+        from league_official_settings import apply_shared
+
+        apply_shared(out, shared)  # the commissioner's official settings, by version
+    except ImportError:
+        pass
     ownership = _merge_team_ownership(
         get_team_ownership_from_context(out),
         shared.get("team_ownership") or {},
@@ -1031,6 +1043,12 @@ def push_league_context_to_shared(
             existing.get("league_activity") or [],
             document.get("league_activity") or [],
         )
+        try:
+            from league_official_settings import newer_of
+
+            newer_of(existing, document)  # a stale copy never replaces newer official settings
+        except ImportError:
+            pass
     from fantasy_shared_league_authz import SharedLeagueWriteRefused, authorize_league_write, current_session
 
     try:
