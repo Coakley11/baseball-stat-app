@@ -86,9 +86,14 @@ def ensure_library_leagues(session: dict[str, Any]) -> str:
     Once per room visit in this browser session. Returns an error to show, or ""."""
     mark = session.get(LIBRARY_SYNC_KEY)
     browser = _browser_session_id(session)
-    if isinstance(mark, dict) and mark.get("process") == _PROCESS_MARK and mark.get("session") == browser:
+    # The account is part of the mark (2026-12-07): after a reload the room could render once while still
+    # signed out, load nothing and mark the visit done — then, after signing in on the same connection, the
+    # mark matched and the leagues were never loaded ("Choose a Shared League first", QA run 9).
+    account = str(session.get("_suite_auth_user_id") or "")
+    if (isinstance(mark, dict) and mark.get("process") == _PROCESS_MARK and mark.get("session") == browser
+            and mark.get("account", "") == account):
         return ""
-    session[LIBRARY_SYNC_KEY] = {"process": _PROCESS_MARK, "session": browser}
+    session[LIBRARY_SYNC_KEY] = {"process": _PROCESS_MARK, "session": browser, "account": account}
     try:
         from fantasy_shared_league_library_sync import materialize_owned_shared_leagues_for_session
 

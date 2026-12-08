@@ -710,3 +710,32 @@ class LibraryLoadTests(unittest.TestCase):
             ui.ensure_library_leagues(session)   # same connection: skipped
             ui.ensure_library_leagues(session)   # after a reload (same saved state, new connection)
         self.assertEqual(sync.call_count, 2)
+
+
+class SignInAfterReloadTests(unittest.TestCase):
+    """QA run 9 (2026-12-01): after reload + sign-in the room showed "Choose a Shared League first"."""
+
+    def test_signing_in_after_a_signed_out_render_loads_the_leagues(self) -> None:
+        import league_discussion_ui as ui
+
+        session: dict = {}
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        return_value={"errors": []}) as sync, \
+                mock.patch.object(ui, "_browser_session_id", return_value="conn-1"):
+            ui.ensure_library_leagues(session)          # the reload renders the room before sign-in
+            session["_suite_auth_user_id"] = "uid-commissioner"
+            ui.ensure_library_leagues(session)          # signed in on the same connection: load again
+            ui.ensure_library_leagues(session)          # and only once for this account
+        self.assertEqual(sync.call_count, 2)
+
+    def test_switching_account_on_the_same_connection_reloads(self) -> None:
+        import league_discussion_ui as ui
+
+        session: dict = {"_suite_auth_user_id": "uid-a"}
+        with mock.patch("fantasy_shared_league_library_sync.materialize_owned_shared_leagues_for_session",
+                        return_value={"errors": []}) as sync, \
+                mock.patch.object(ui, "_browser_session_id", return_value="conn-1"):
+            ui.ensure_library_leagues(session)
+            session["_suite_auth_user_id"] = "uid-b"
+            ui.ensure_library_leagues(session)
+        self.assertEqual(sync.call_count, 2)
