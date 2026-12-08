@@ -53,7 +53,30 @@ def is_open(session: dict[str, Any]) -> bool:
     return bool(session.get(MODE_KEY))
 
 
+def _entry_diag(event: str, session: Any, **extra: Any) -> None:
+    """LGD_ENTRY log line (no secrets): the room-entry click arriving, and each draft render's view of the room flag
+    (2026-12-08: the commissioner's room didn't open from a running Solo draft in 2 of 3 cloud attempts)."""
+    try:
+        import json as _json
+        import logging
+        import time as _time
+
+        row = {"event": event, "t": round(_time.time(), 2), "open": bool(session.get(MODE_KEY)), **extra}
+        logging.getLogger("league_room_diag").warning("LGD_ENTRY %s", _json.dumps(row, sort_keys=True, default=str))
+    except Exception:
+        pass
+
+
+def note_draft_render(session: Any, lifecycle: str) -> None:
+    """Called by the Live Draft page before it decides between the room and the draft; logs only on a change."""
+    state = f"{bool(session.get(MODE_KEY))}|{lifecycle}"
+    if session.get("_lgd_entry_last") != state:
+        session["_lgd_entry_last"] = state
+        _entry_diag("draft_render", session, lifecycle=str(lifecycle))
+
+
 def _open(session: dict[str, Any]) -> None:
+    _entry_diag("open_clicked", session)
     session[MODE_KEY] = True
     # Entering from the setup page always starts on the active league (Saved Draft Library).
     session.pop(LEAGUE_ID_KEY, None)

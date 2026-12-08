@@ -25471,8 +25471,9 @@ elif active_page == "Live Draft Room":
     # unfinished draft could not reach it). While it is open the draft's board and timers aren't drawn —
     # exactly like visiting another page — and nothing of the draft is read or written; "Back" resumes it.
     try:
-        from league_discussion_ui import render_room_entry_compact
+        from league_discussion_ui import note_draft_render, render_room_entry_compact
 
+        note_draft_render(st.session_state, _live_draft_lifecycle)
         if _live_draft_lifecycle != LIFECYCLE_SETUP and not st.session_state.get("_league_discussion_open"):
             render_room_entry_compact(st, st.session_state)
     except ImportError:
