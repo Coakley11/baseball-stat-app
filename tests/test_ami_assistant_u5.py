@@ -39,7 +39,7 @@ def _sidebar_text(at: AppTest) -> str:
 
 
 def _ask(at: AppTest, question: str, *, prefix: str = "") -> None:
-    at.text_input(key=f"{prefix}ami_assistant_question").input(question)
+    at.text_area(key=f"{prefix}ami_assistant_question").input(question)
     # The sidebar and the phone bar each have an "Ask AMI" form; pick this surface's by its form.
     form = f"FormSubmitter:{prefix}ami_assistant_form-"
     next(b for b in at.button if b.label == "Ask AMI" and form in str(b.id)).click()
@@ -83,7 +83,7 @@ class QuickAnswerTests(unittest.TestCase):
         self.assertTrue(spent.disabled)
         self.assertIsNone(_button(at, "Get full analysis"))
         self.assertEqual(len(at.session_state["_test_handoffs"]), 1)
-        next(b for b in at.sidebar.button if b.label == "Clear conversation").click()
+        next(b for b in at.sidebar.button if b.label == "New conversation").click()
         at.run()
         self.assertNotIn(FULL_ANALYSIS_KEY, at.session_state)
 
@@ -264,7 +264,7 @@ class HomeEntryTests(unittest.TestCase):
         # Home's Ask card buttons (the phone bar's "Try:" suggestions show the same questions, keyed apart).
         main_buttons = [b for b in at.main.button if str(b.key or "").startswith("u1_action_home_ask_")]
         self.assertEqual([b.label for b in main_buttons], list(HOME_ASK_BUTTONS))  # Home's own suggested questions
-        self.assertEqual(sum(1 for t in at.text_input if t.label == "Ask AMI"), 2, "no new input: sidebar + phone bar only")
+        self.assertEqual(sum(1 for t in at.text_area if t.label == "Ask AMI"), 2, "no new input: sidebar + phone bar only")
         main_buttons[0].click()
         at.run(timeout=60)
         self.assertEqual(at.session_state[LAST_KEY]["question"], HOME_ASK_BUTTONS[0])

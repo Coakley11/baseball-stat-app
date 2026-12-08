@@ -24,7 +24,8 @@ import streamlit as _streamlit
 
 from ami_assistant.capabilities import APP_DATA, EXTERNAL_CURRENT
 from ami_assistant.context import build_ami_context
-from ami_assistant.conversation import clear_conversation, load_conversation
+from ami_assistant.conversation import load_conversation
+from ami_assistant.present import layout_answer
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ PHONE_ROOT_KEY = "ami_phone_entry"
 PHONE_PREFIX = "m_"  # widget keys of the phone surface (same conversation, distinct widgets)
 DEFAULT_PLACEHOLDER = "e.g. Compare Aaron Judge and Juan Soto"
 MAX_SUGGESTIONS = 3
+VOICE_PRIVACY_NOTE = ("🎤 Speech is turned into text by your browser's own speech service (Chrome: Google, Safari: Apple, Edge: Microsoft). AMI receives only the text, and nothing is sent until you press Ask AMI.")
 # Answers that aren't analysis of the user's data: product help, refused instructions, a
 # question back to the user. Full analysis isn't offered under these.
 NO_FULL_ANALYSIS_INTENTS = frozenset({"action_request", "clarify", "capabilities"})
@@ -107,10 +109,30 @@ def _ask(st: Any, question: str, active_page: str, yearly_df: Any, entitlement: 
 
 
 def _clear(session: Any) -> None:
-    # A click callback runs before the rerun, so the panel redraws already cleared.
-    clear_conversation(session)
+    """New conversation: forget the conversation, research focus, coaching goal and last answer (temporary
+    context only). Saved strategies, research findings and player notes are untouched. A click callback runs
+    before the rerun, so the panel redraws already cleared."""
+    from ami_assistant.owner import clear_temporary_context
+
+    clear_temporary_context(session)
     session.pop(LAST_KEY, None)
     session.pop(FULL_ANALYSIS_KEY, None)
+
+
+ASKED_KEY = "_ami_assistant_asked"  # (question, monotonic time) of the last question actually asked
+DUPLICATE_WINDOW_S = 3.0
+
+
+def _is_duplicate(session: Any, question: str) -> bool:
+    """A double tap on a follow-up (or a second Enter) within a few seconds asks once."""
+    import time
+
+    last = session.get(ASKED_KEY)
+    now = time.monotonic()
+    if isinstance(last, (list, tuple)) and len(last) == 2 and last[0] == question and now - float(last[1]) < DUPLICATE_WINDOW_S:
+        return True
+    session[ASKED_KEY] = (question, now)
+    return False
 
 
 def _queue(session: Any, question: str) -> None:
@@ -264,12 +286,22 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
     except Exception:
         pass
 
+    # Voice input (Part 4): the browser's own speech recognition puts editable text into this box; it never asks.
+    try:
+        from suite_voice_input import baseball_normalizer, render_voice_input
+
+        render_voice_input(st, ss, question_key=f"{prefix}{QUESTION_KEY}", surface=surface,
+                           page_suffix="ami", normalizer=baseball_normalizer, env_name="BASEBALL_AMI_VOICE",
+                           privacy_note=VOICE_PRIVACY_NOTE)
+    except Exception:
+        pass
     with st.form(f"{prefix}{FORM_KEY}", clear_on_submit=True, border=False):
-        question = st.text_input(
+        question = st.text_area(
             "Ask AMI",
             key=f"{prefix}{QUESTION_KEY}",
             placeholder=placeholder_for(ctx.page),
             max_chars=500,
+            height=78,
             label_visibility="collapsed",
         )
         submitted = st.form_submit_button("Ask AMI", type="primary", width="stretch")
@@ -277,15 +309,16 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
     q = str(pending or (question if submitted else "") or "").strip()
     if submitted and not q:
         st.warning("Type a question first.")
-    elif q:
-        with st.spinner("AMI is looking that up…"):
+    elif q and not _is_duplicate(ss, q):
+        short = q if len(q) <= 60 else q[:57] + "…"
+        with st.spinner(f"AMI is looking up “{short}”…"):
             _ask(st, q, active_page, yearly_df, entitlement)
 
     last = ss.get(LAST_KEY)
     has_answer = isinstance(last, dict) and bool(last.get("answer"))
     suggestions = suggested_questions(ctx.page)[:MAX_SUGGESTIONS]
     if suggestions and not has_answer:
-        st.caption("Try:")
+        st.markdown('<div class="ami-chips-label">Try asking</div>', unsafe_allow_html=True)
         for i, s in enumerate(suggestions):
             st.button(s, key=f"{prefix}ami_suggest_{i}", type="tertiary", on_click=_queue, args=(ss, s))
 
@@ -296,7 +329,21 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
         if last.get("error"):
             box.error(last["answer"])
         else:
-            box.markdown(last["answer"])
+            # Readability (owner mobile testing): the verdict stands out, the interpretation and data notes are
+            # small, long notes fold away — but stay one tap away (limitations are never hidden).
+            lay = layout_answer(last["answer"])
+            if lay.interpretation:
+                box.caption("🔎 " + lay.interpretation)
+            if lay.lead:
+                box.markdown(f"##### {lay.lead}")
+            if lay.body:
+                box.markdown(lay.body)
+            for note in lay.notes_visible:
+                box.caption(note)
+            if lay.notes_more:
+                with box.expander("Data context and details", expanded=False):
+                    for note in lay.notes_more:
+                        st.caption(note)
             meta = [x for x in (last.get("grounding_label"), *(last.get("basis") or [])) if x]
             if meta:
                 box.caption(" · ".join(meta))
@@ -313,7 +360,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
         # A6: contextual next questions (same buttons on desktop and phone). Each only asks AMI; none writes.
         followups = [f for f in (last.get("followups") or []) if isinstance(f, str) and f.strip()][:MAX_SUGGESTIONS]
         if followups and not last.get("error"):
-            st.caption("Follow up:")
+            st.markdown('<div class="ami-chips-label">Suggested follow-up questions</div>', unsafe_allow_html=True)
             for i, f in enumerate(followups):
                 st.button(f, key=f"{prefix}ami_followup_{i}", type="tertiary", on_click=_queue, args=(ss, f))
         if full_analysis is not None and full_analysis_offered(last):
@@ -334,8 +381,10 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                 for turn in reversed(earlier):
                     st.markdown(f"**{turn.question}**")
                     st.markdown(turn.answer)
-        st.button("Clear conversation", key=f"{prefix}ami_assistant_clear", width="stretch",
-                  on_click=_clear, args=(ss,))
+        st.button("New conversation", key=f"{prefix}ami_assistant_clear", width="stretch",
+                  on_click=_clear, args=(ss,),
+                  help="Forgets this conversation, the players we discussed and any coaching goal. "
+                       "Your saved strategies, research findings and notes are not touched.")
         if _debug_visible(st):
             with st.expander("AMI diagnostics (Developer Mode)", expanded=False):
                 st.json({k: last.get(k) for k in ("intent", "tools", "timings_ms", "used_context")})
@@ -384,10 +433,37 @@ _AMI_CSS = f"""
 .ami-head-title {{ font-size: 1.2rem; font-weight: 800; color: {_AMI_COLOR}; }}
 .ami-kicker {{ font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
   color: {_AMI_COLOR}; margin-bottom: -0.35rem; }}
-[class*="st-key-ami_suggest_"] button p, [class*="st-key-m_ami_suggest_"] button p {{
-  color: {_AMI_COLOR}; text-align: left; text-decoration: underline; text-underline-offset: 3px; }}
-[class*="st-key-ami_suggest_"] button p::before, [class*="st-key-m_ami_suggest_"] button p::before {{
-  content: "→ "; text-decoration: none; display: inline-block; margin-right: 2px; }}
+/* Suggested and follow-up questions: visibly tappable chips (owner mobile testing 2026-12-07: they read as text).
+   Outlined, violet, arrow, 44px tap target; hover / pressed / focus / disabled states. A tap asks the question. */
+.ami-chips-label {{ font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  color: #6b7280; margin: 0.5rem 0 0.15rem 0; }}
+[class*="st-key-ami_suggest_"] button, [class*="st-key-m_ami_suggest_"] button,
+[class*="st-key-ami_followup_"] button, [class*="st-key-m_ami_followup_"] button {{
+  width: 100%; min-height: 44px; justify-content: flex-start; text-align: left; padding: 0.45rem 0.8rem;
+  border: 1px solid #c4b5fd; border-radius: 12px; background: #faf7ff; margin: 0.1rem 0;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.05s ease; }}
+[class*="st-key-ami_suggest_"] button p, [class*="st-key-m_ami_suggest_"] button p,
+[class*="st-key-ami_followup_"] button p, [class*="st-key-m_ami_followup_"] button p {{
+  color: {_AMI_COLOR}; font-weight: 600; text-align: left; text-decoration: none; }}
+[class*="st-key-ami_suggest_"] button p::after, [class*="st-key-m_ami_suggest_"] button p::after,
+[class*="st-key-ami_followup_"] button p::after, [class*="st-key-m_ami_followup_"] button p::after {{
+  content: "  →"; font-weight: 800; }}
+[class*="st-key-ami_suggest_"] button:hover, [class*="st-key-m_ami_suggest_"] button:hover,
+[class*="st-key-ami_followup_"] button:hover, [class*="st-key-m_ami_followup_"] button:hover {{
+  background: #f1eaff; border-color: {_AMI_COLOR}; }}
+[class*="st-key-ami_suggest_"] button:active, [class*="st-key-m_ami_suggest_"] button:active,
+[class*="st-key-ami_followup_"] button:active, [class*="st-key-m_ami_followup_"] button:active {{
+  background: #e4d7ff; transform: scale(0.99); }}
+[class*="st-key-ami_suggest_"] button:focus-visible, [class*="st-key-m_ami_suggest_"] button:focus-visible,
+[class*="st-key-ami_followup_"] button:focus-visible, [class*="st-key-m_ami_followup_"] button:focus-visible {{
+  outline: 2px solid {_AMI_COLOR}; outline-offset: 2px; }}
+[class*="st-key-ami_followup_"] button:disabled, [class*="st-key-m_ami_followup_"] button:disabled {{
+  opacity: 0.5; }}
+/* Answers: tables scroll inside the answer instead of widening the page on a phone. */
+[class*="st-key-ami_answer_box"] table, [class*="st-key-m_ami_answer_box"] table {{
+  display: block; max-width: 100%; overflow-x: auto; font-size: 0.86rem; }}
+[class*="st-key-ami_answer_box"] h5, [class*="st-key-m_ami_answer_box"] h5 {{
+  font-size: 1.02rem; line-height: 1.35; color: #1f1147; padding: 0.15rem 0 0.1rem 0; }}
 """
 
 

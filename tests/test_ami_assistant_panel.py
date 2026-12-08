@@ -32,7 +32,7 @@ def _sidebar_text(at: AppTest) -> str:
 
 class PanelTests(unittest.TestCase):
     def ask(self, at: AppTest, question: str) -> None:
-        at.sidebar.text_input(key="ami_assistant_question").input(question)
+        at.sidebar.text_area(key="ami_assistant_question").input(question)
         next(b for b in at.sidebar.button if b.label == "Ask AMI").click()
         at.run(timeout=60)
 
@@ -49,7 +49,7 @@ class PanelTests(unittest.TestCase):
         self.ask(at, "Who had more power?")
         self.assertIn("home runs", _sidebar_text(at))
         self.assertTrue(any(e.label == "Earlier in this conversation" for e in at.sidebar.expander))
-        next(b for b in at.sidebar.button if b.label == "Clear conversation").click()
+        next(b for b in at.sidebar.button if b.label == "New conversation").click()
         at.run()
         self.assertNotIn("You asked:", _sidebar_text(at))
         self.assertNotIn("_ami_assistant_conversation", at.session_state)
