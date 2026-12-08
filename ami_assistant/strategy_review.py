@@ -18,6 +18,7 @@ Availability in a draft is not known here: answers say so.
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -67,11 +68,34 @@ class Review:
 def _categories(profile: StrategyProfile) -> tuple[list[str], str]:
     from ami_assistant.rank_between import _categories as cats
 
-    return cats(profile)
+    out, source = cats(profile)
+    st = _SETTINGS.get()
+    # No strategy / goal categories: the league's own scoring categories, not a generic 5x5 (2026-12-08).
+    if source.startswith("standard") and st is not None and st.from_league and st.categories and not st.is_points:
+        mapped = [_CAT_STAT[c] for c in st.categories if c in _CAT_STAT]
+        if mapped:
+            return list(dict.fromkeys(mapped)), f"your league's categories ({st.scoring_format})"
+    return out, source
 
 
-def season_table(ds: Any, seasons: int = SEASONS) -> pd.DataFrame:
-    """Per-season averages over the last ``seasons`` seasons; rates from totals. Index: playerID."""
+# The research window for this request (2026-12-08): the effective projection window from settings_context, set by
+# handle_strategy_review / the engine. A ContextVar, not a global: Streamlit serves sessions on separate threads.
+_SETTINGS: ContextVar[Any] = ContextVar("ami_review_settings", default=None)
+
+
+def use_settings(settings: Any) -> None:
+    _SETTINGS.set(settings)
+
+
+def _window_default() -> int:
+    st = _SETTINGS.get()
+    return int(getattr(st, "window", 0) or SEASONS)
+
+
+def season_table(ds: Any, seasons: int | None = None) -> pd.DataFrame:
+    """Per-season averages over the last ``seasons`` seasons (default: the effective projection window); rates from
+    totals. Index: playerID."""
+    seasons = int(seasons or _window_default())
     y = ds.yearly
     lo = int(ds.latest_season) - seasons + 1
     sub = y[y["yearID"] >= lo]
@@ -159,8 +183,10 @@ def _weights(cats: list[str], profile: StrategyProfile) -> dict[str, float]:
 
 def _footer(tab: pd.DataFrame, source: str, extra: str = "") -> str:
     lo, hi = tab.attrs.get("window", (0, 0))
-    return (f"_Weighted by {source}. Per-season averages {lo}–{hi}; percentiles among hitters with ≥ {REGULAR_G} games a "
-            f"season. General MLB data — not your draft's availability.{(' ' + extra) if extra else ''}_")
+    st = _SETTINGS.get()
+    basis = f" ({hi - lo + 1} seasons — {st.basis().replace('**', '')})" if st is not None and hi else ""
+    return (f"_Weighted by {source}. Per-season averages {lo}–{hi}{basis}; percentiles among hitters with ≥ {REGULAR_G} "
+            f"games a season. General MLB data — not your draft's availability.{(' ' + extra) if extra else ''}_")
 
 
 # ------------------------------------------------------------------------------------------- answers
@@ -288,31 +314,33 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
             need[c] = 1.0 + max(0.0, (50 - _pct(dpool, c, float(mine[c].mean()))) / 50.0)  # weaker → heavier
     weights = {c: w[c] * need.get(c, 1.0) for c in cats}
     taken = {pid for pid in (_resolve(ds, n) for n in queue) if pid}  # by identity: "Bobby Witt Jr." = Bobby Witt
-    pool = reg[~reg.index.isin(taken) & (reg["seasons"] >= 2)].copy()
-    pcts = {c: pool[c].rank(pct=True) * 100 for c in cats}
-    pool["fit"] = sum(weights[c] * pcts[c] for c in cats) / (sum(weights.values()) or 1.0)
-    floor = profile.floors.get("BA") if profile.floors else None
-    if floor:
-        pool = pool[pool["BA"] >= floor]
-    top = pool.sort_values("fit", ascending=False).iloc[offset:offset + 6]
-    if top.empty:
+    from ami_assistant import candidate_ranking as cr
+
+    floors = {k: v for k, v in (profile.floors or {}).items() if k in ("BA", "OBP", "SLG", "OPS")}
+    st = _SETTINGS.get()
+    points = st.points if (st is not None and st.is_points and st.points) else None
+    ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
+                     points=points, offset=offset, limit=6)
+    if not ranked.rows:
         return Review("I've shown every candidate that fits your filters.", "next")
     gaps = [c for c in sorted(cats, key=lambda c: -need.get(c, 1.0)) if need.get(c, 1.0) > 1.05][:2]
-    lines = []
-    for i, (_pid, r) in enumerate(top.iterrows(), start=offset + 1):
-        best = sorted(cats, key=lambda c: -float(pcts[c].get(_pid, 0)))[:2]
-        lines.append(f"{i}. **{r['name']}** — fit {r['fit']:.0f}: " +
-                     ", ".join(f"{_fmt(c, float(r[c]))} {_LABEL.get(c, c)}" for c in best))
     doubled = [_LABEL.get(c, c) for c in cats if w[c] > 1]
-    lead = (f"**Next targets for {profile.name or 'your strategy'}** — ranked on its categories"
-            + (f" ({', '.join(doubled)} counts double)" if doubled else "")
+    lead = (f"**Next targets for {profile.name or 'your strategy'}** — ranked on "
+            + ("your league's point values" if points else "its categories")
+            + (f" ({', '.join(doubled)} counts double)" if doubled and not points else "")
             + (f", with extra weight on {' and '.join(_LABEL.get(c, c) for c in gaps)}, where your queue is weakest."
-               if gaps else "."))
-    parts = [lead, "\n".join(lines)]
-    if floor:
-        parts.append(f"Only hitters with BA ≥ {_fmt('BA', floor)} (your coaching condition).")
-    parts.append(_footer(tab, source, "Players already in your queue are left out."))
-    names = [str(r["name"]) for _p, r in top.iterrows()]
+               if gaps and not points else "."))
+    parts = [lead, cr.lines(ranked, start=offset + 1)]
+    if ranked.removed:
+        parts.append("Left out by your condition: " + ", ".join(
+            f"{n} ({stat} {cr.fmt('BA', v)})" for n, stat, v in ranked.removed[:4]) + ".")
+    if st is not None and st.is_points and not points:
+        parts.append(f"_Your league is **{st.scoring_format}** but has no saved point values, so I ranked by the standard "
+                     "hitting categories._")
+    basis = st.basis().replace("**", "") if st is not None else ""
+    parts.append(cr.method_note(ranked, source=source, basis=basis, floors=floors) +
+                 " _Players already in your queue are left out._")
+    names = [r["name"] for r in ranked.rows]
     return Review("\n\n".join(parts), "next", listed=names,
                   followups=["Show me more candidates", f"Does {names[0]} fit my strategy?", "Compare the first two"])
 
@@ -352,6 +380,12 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
     if not profile.has_strategy or dataset is None:
         return None
     q = str(question or "").strip()
+    try:
+        from ami_assistant.settings_context import ami_settings
+
+        use_settings(ami_settings(session))
+    except Exception:
+        use_settings(None)
     queue = queue_names(session)
     m = FIT.search(q)
     if m:

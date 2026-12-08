@@ -290,12 +290,56 @@ def apply_floors(cands: list[dict[str, Any]], floors: dict[str, float], dataset:
 
 def floors_paragraph(floors: dict[str, float], removed: list[tuple[str, str, float]], window: str) -> str:
     rule = " and ".join(f"{stat} ≥ {floor:.3f}".replace("0.", ".", 1) for stat, floor in floors.items())
-    text = (f"**Your condition:** {rule} (each player's per-season average, {window}). "
-            "Candidates below are filtered to it.")
+    text = (f"**Your condition:** {rule} — each player's pooled value over {window} (total hits ÷ total at-bats for "
+            "AVG), an individual floor rather than a team average. Candidates below are filtered to it.")
     shown = [r for r in removed if r[2] == r[2]][:5]
     if shown:
-        text += " Left out: " + ", ".join(f"{n} ({stat} {v:.3f})".replace("0.", ".", 1) for n, stat, v in shown) + "."
+        from ami_assistant.candidate_ranking import fmt_below
+
+        lim = {("AVG" if k == "BA" else k): v for k, v in floors.items()}
+        text += " Left out: " + ", ".join(f"{n} ({stat} {fmt_below(v, lim.get(stat, 0.0))})" for n, stat, v in shown) + "."
     return text
+
+
+_ASKED_CATS = (("home runs", "HR"), ("homers", "HR"), ("hr", "HR"), ("rbi", "RBI"), ("runs batted in", "RBI"),
+               ("stolen bases", "SB"), ("steals", "SB"), ("sb", "SB"), ("batting average", "BA"), ("average", "BA"),
+               ("avg", "BA"), ("runs", "R"), ("on-base", "OBP"), ("obp", "OBP"), ("slugging", "SLG"), ("ops", "OPS"))
+
+
+def asked_categories(question: str) -> list[str]:
+    """Categories the user names ("strong HR and RBI production") — weighted up in the ranking."""
+    low = f" {str(question or '').lower()} "
+    out = []
+    for word, cat in _ASKED_CATS:
+        if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", low) and cat not in out:
+            out.append(cat)
+    return out
+
+
+def ranked_candidates(objs: list[Objective], question: str, dataset: Any, settings: Any,
+                      floors: dict[str, float], *, limit: int = 12, exclude_ids: tuple[str, ...] = ()) -> tuple[list[dict[str, Any]], list[tuple[str, str, float]], str]:
+    """Candidates from ``candidate_ranking``: the goal's categories (plus the ones the user named, counted double),
+    the league's point values in a Points league, floors on pooled rates, reliability labels."""
+    from ami_assistant import candidate_ranking as cr
+
+    asked = asked_categories(question)
+    goal = [cr._CAT_STAT.get(c, c) for c in _categories(objs)]
+    league = [cr._CAT_STAT.get(c, c) for c in getattr(settings, "categories", ()) or ()]
+    cats = list(dict.fromkeys(asked + goal + ([] if goal else league)))
+    weights = {c: (2.0 if c in asked else 1.0) for c in cats}
+    points = settings.points if getattr(settings, "is_points", False) and getattr(settings, "points", None) else None
+    positions = [o.position for o in objs if getattr(o, "position", "")]
+    ranked = cr.rank(dataset, window=settings.window, cats=cats, weights=weights, floors=floors or None, points=points,
+                     limit=limit, positions=positions, exclude_ids=exclude_ids)
+    rows = cr.lines(ranked).splitlines()
+    cands = [{"name": r["name"], "player_id": r["player_id"], "score": r["fit"],
+              "why": [line.split(" — ", 1)[1] if " — " in line else line]} for r, line in zip(ranked.rows, rows)]
+    source = ("the categories you asked about (counted double) and the goal's" if asked else "the goal's categories")
+    method = cr.method_note(ranked, source=source, basis=settings.basis().replace("**", ""), floors=floors or None)
+    if getattr(settings, "is_points", False) and not points:
+        method += (f" _Your league is **{settings.scoring_format}** but has no saved point values, so I used the hitting "
+                   "categories._")
+    return cands, ranked.removed, method
 
 
 def find_candidates(objs: list[Objective], call: Call, latest: int, limit: int = 12) -> tuple[list[dict[str, Any]], list[str]]:
@@ -353,7 +397,7 @@ def _categories(objs: list[Objective]) -> list[str]:
 
 
 def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, Any]], sources: list[str],
-                   strategy_note: str) -> str:
+                   strategy_note: str, window: int = 3, league_known: bool = False, scoring: str = "") -> str:
     cats = _categories(objs)
     lead = objs[0]
     stats = ", ".join(dict.fromkeys(s for o in objs for s in o.trend_stats)) or "the key stats"
@@ -364,16 +408,24 @@ def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, 
     if trade:
         parts.append("**Trade-offs:**\n" + "\n".join(f"- {t}" for t in trade))
     steps = list(dict.fromkeys(p for o in objs for p in o.pages))
+    def _windowed(text: str) -> str:  # the pages' window = the effective projection window (2026-12-08)
+        return (text.replace("last 3 seasons", f"last {window} seasons").replace("**3 seasons**", f"**{window} seasons**"))
+
     parts.append("**How to research it here:**\n" + "\n".join(
-        f"{i}. {p.format(stats=stats, strategy=(' to my ' + st.strategy_name + ' strategy') if st.strategy_name else '')}"
+        f"{i}. {_windowed(p.format(stats=stats, strategy=(' to my ' + st.strategy_name + ' strategy') if st.strategy_name else ''))}"
         for i, p in enumerate(steps, 1)))
     if cands:
-        parts.append("**Candidates from the app's data** (" + "; ".join(sources[:3]) + "):\n" + "\n".join(
+        head = ("**Candidates from the app's data** (" + "; ".join(sources[:3]) + "):") if sources else \
+            "**Candidates from the app's data** (ranked as explained below):"
+        parts.append(head + "\n" + "\n".join(
             f"{i}. **{c['name']}** — {', '.join(c['why'][:2])}" for i, c in enumerate(cands[:6], 1)))
     else:
         parts.append("I couldn't pull candidates from the data right now; the pages above will list them.")
     parts.append(strategy_note)
-    qs = [q for o in objs for q in o.questions][:2]
+    # Never ask which categories the league scores when its settings already say (2026-12-08).
+    qs = [q for o in objs for q in o.questions if not (league_known and "categories does your league" in q)][:2]
+    if league_known and scoring:
+        parts.append(f"**Your league's scoring:** {scoring}.")
     if qs:
         parts.append("**To refine it:** " + " ".join(qs))
     parts.append("Say “show me more candidates”, “add the top five”, or ask about any player as you research — "
@@ -491,19 +543,39 @@ def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: A
         st = CoachState(objectives=[o.id for o in objs], strategy_name=_named_strategy(q), started_at=time.time(),
                         page=page, floors=floors)
         latest = int(getattr(dataset, "latest_season", 0) or time.gmtime().tm_year)
-        cands, sources = find_candidates(objs, call, latest, limit=30 if floors else 12)
+        from ami_assistant.settings_context import ami_settings
+
+        settings = ami_settings(session)
         removed: list[tuple[str, str, float]] = []
-        if floors:
-            cands, removed = apply_floors(cands, floors, dataset)
-            cands = cands[:12]
+        method = ""
+        if dataset is not None and getattr(dataset, "yearly", None) is not None:
+            # One explainable ranking over the effective window (2026-12-08), not leaders merged from three lists.
+            # Players already in the selected strategy aren't recommended again (by identity: accents, "Jr.").
+            from ami_assistant.strategy_review import _resolve, queue_names
+
+            queued = tuple(pid for pid in (_resolve(dataset, n) for n in queue_names(session)) if pid)
+            cands, removed, method = ranked_candidates(objs, q, dataset, settings, floors, limit=12, exclude_ids=queued)
+            if queued:
+                method += " _Players already in your strategy's queue are left out._"
+            sources = []
+        else:
+            cands, sources = find_candidates(objs, call, latest, limit=30 if floors else 12)
+            if floors:
+                cands, removed = apply_floors(cands, floors, dataset)
+                cands = cands[:12]
         st.candidates, st.shown = cands, min(6, len(cands))
         save_coach(session, st)
         note = _strategy_note(session, st)
-        answer = _intake_answer(objs, st, cands, sources, note)
+        answer = _intake_answer(objs, st, cands, sources, note, window=settings.window,
+                                league_known=bool(settings.from_league and (settings.categories or settings.points)),
+                                scoring=settings.scoring_phrase())
         if floors:
-            para = floors_paragraph(floors, removed, f"{latest - 2}–{latest}")
+            lo, hi = settings.years(latest)
+            para = floors_paragraph(floors, removed, f"{lo}–{hi}")
             marker = "**Candidates from the app's data**"
             answer = answer.replace(marker, para + "\n\n" + marker, 1) if marker in answer else answer + "\n\n" + para
+        if method:
+            answer = answer + "\n\n" + method
         drafting = draft_section(objs, st, call, session)
         # A6 (Part 2-A): say whether this is general or tailored to the user's draft.
         scope = ("_Tailored to your open draft: “In your draft” below uses its pick, open positions and who's still "
@@ -544,6 +616,6 @@ def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: A
                     "(steps above) to widen the search, or ask about specific players.")
         st.shown = end
         save_coach(session, st)
-        return "More candidates for **" + st.objective_names() + "**:\n" + "\n".join(
+        return "More candidates for **" + st.objective_names() + "** (same ranking):\n" + "\n".join(
             f"{i}. **{c['name']}** — {', '.join(c['why'][:2])}" for i, c in enumerate(st.candidates[start:end], start + 1))
     return None
