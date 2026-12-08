@@ -104,6 +104,102 @@ def ensure_library_leagues(session: dict[str, Any]) -> str:
     return f"Some of your Shared Leagues couldn't be loaded ({len(errors)})." if errors else ""
 
 
+def _official_active_id(session: dict[str, Any]) -> str:
+    try:
+        from fantasy_league_context import ensure_fantasy_league_context_state, get_active_league_context
+
+        if get_active_league_context(session, respect_source_priority=False) is None:
+            return ""
+        return str(ensure_fantasy_league_context_state(session).get("active_league_context_id") or "")
+    except Exception:
+        return ""
+
+
+def restore_account_active_league(session: dict[str, Any]) -> str:
+    """After a reload + sign-in the session may have lost its Active League while the account still has one saved
+    (2026-12-08: the cloud preference apply only restores a league that came from a saved draft, so a manager who
+    joined a Shared League by invitation came back to "Choose a Shared League first"). Once the account's Shared
+    Leagues are loaded, re-select the league the account saved — never guess. Returns the restored id or ""."""
+    if _official_active_id(session) or not session.get("_suite_auth_user_id"):
+        return ""
+    try:
+        from account_fantasy_preferences import _load_cloud_prefs
+        from fantasy_league_context import activate_league_context, ensure_fantasy_league_context_state
+        from fantasy_league_identity import resolve_canonical_league_id
+
+        prefs = _load_cloud_prefs(session) or {}
+        want_ctx = str(prefs.get("active_league_context_id") or "").strip()
+        want_league = str(prefs.get("active_canonical_league_id") or "").strip()
+        contexts = ensure_fantasy_league_context_state(session).get("contexts") or {}
+        target = want_ctx if want_ctx in contexts else ""
+        if not target and want_league:
+            target = next((cid for cid, ctx in contexts.items() if isinstance(ctx, dict)
+                           and str(resolve_canonical_league_id(ctx) or "") == want_league), "")
+        if target and activate_league_context(session, target) is not None:
+            return target
+    except Exception:
+        return ""
+    return ""
+
+
+_PENDING_RENDERS = "_lgd_restore_pending_renders"
+
+
+def _restore_pending(session: dict[str, Any]) -> bool:
+    """Signed in, but the workspace restore hasn't finished yet (a few renders at most, then the real reason)."""
+    if not session.get("_suite_auth_user_id"):
+        return False
+    hydrate = session.get("_suite_post_auth_workflow_hydrate")
+    done = bool(session.get("_suite_startup_canonical_sync_complete") or session.get("_suite_workflow_hydrated_this_run")
+                or (isinstance(hydrate, dict) and hydrate.get("hydrated")))
+    if done:
+        session.pop(_PENDING_RENDERS, None)
+        return False
+    n = int(session.get(_PENDING_RENDERS) or 0) + 1
+    session[_PENDING_RENDERS] = n
+    return n <= 3
+
+
+def _diag(session: dict[str, Any], access: Any, restored: str) -> None:
+    """One log line per room render (no secrets): what the room saw when it chose a league."""
+    try:
+        import hashlib
+        import json as _json
+        import logging
+
+        uid = str(session.get("_suite_auth_user_id") or "")
+        hydrate = session.get("_suite_post_auth_workflow_hydrate")
+        try:
+            from fantasy_context_source import resolve_fantasy_context_source
+            from fantasy_league_context import ensure_fantasy_league_context_state
+
+            store = ensure_fantasy_league_context_state(session)
+            contexts = store.get("contexts") or {}
+            source = resolve_fantasy_context_source(session).kind
+        except Exception:
+            store, contexts, source = {}, {}, "?"
+        row = {
+            "signed_in": bool(uid), "uid": hashlib.sha256(uid.encode()).hexdigest()[:10] if uid else "",
+            "startup_sync_complete": bool(session.get("_suite_startup_canonical_sync_complete")),
+            "workflow_hydrated_this_run": bool(session.get("_suite_workflow_hydrated_this_run")),
+            "post_auth_hydrated": bool(isinstance(hydrate, dict) and hydrate.get("hydrated")),
+            "cloud_workspace_restored": bool(session.get("_cloud_workspace_restored")),
+            "active_ctx_in_session": str(store.get("active_league_context_id") or ""),
+            "active_ctx_exists": str(store.get("active_league_context_id") or "") in contexts,
+            "official_active": _official_active_id(session),
+            "effective_source": source,
+            "shared_contexts": sum(1 for k in contexts if str(k).startswith("league:")),
+            "restored_from_account": restored,
+            "room_league": getattr(access, "league_id", "") if getattr(access, "ok", False) else "",
+            "ok": bool(getattr(access, "ok", False)),
+            "reason": "" if getattr(access, "ok", False) else str(getattr(access, "reason", ""))[:60],
+        }
+        session["_lgd_last_diag"] = row
+        logging.getLogger("league_room_diag").warning("LGD_DIAG %s", _json.dumps(row, sort_keys=True))
+    except Exception:
+        pass
+
+
 def _close(session: dict[str, Any]) -> None:
     session.pop(MODE_KEY, None)
     session.pop(LEAGUE_ID_KEY, None)
@@ -196,11 +292,16 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     library_err = ensure_library_leagues(session)
     if library_err:
         st.warning(library_err)
+    restored = restore_account_active_league(session)
     _league_picker(st, session)
     access = ld.resolve_room(session, str(session.get(LEAGUE_ID_KEY) or ""))
+    _diag(session, access, restored)
     with top[0]:
         st.markdown(f"### 💬 {html.escape(access.league_name) if access.ok else 'League Discussion Room'}")
     if not access.ok:
+        if access.reason.startswith("Choose a Shared League") and _restore_pending(session):
+            st.info("Loading your league… (your workspace is still being restored after sign-in)")
+            return
         st.info(access.reason)
         return
     _active_league_note(st, session, access)

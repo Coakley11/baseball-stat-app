@@ -91,19 +91,24 @@ def resolve_room(session: MutableMapping[str, Any], league_id: str = "") -> Room
         from fantasy_shared_league_store import load_shared_league
     except ImportError:
         return RoomAccess(False, "League rooms are unavailable in this build.")
+    # Sign-in first (2026-12-08): a render before sign-in or before the workspace restore finished used to say
+    # "Choose a Shared League first" — misleading while the league was still loading.
+    ids = verified_account_ids(session)
+    if not ids:
+        return RoomAccess(False, "Sign in to enter your league's discussion room.")
     lid = str(league_id or session.get(ROOM_LEAGUE_KEY) or "").strip()  # the room's league, when one was chosen
     if not lid:
         try:
             from fantasy_league_context import get_active_league_context
 
-            lid = str(resolve_canonical_league_id(get_active_league_context(session)) or "").strip()
+            # The official Active League from Saved Draft Library — never a temporary Simulator / Live Draft
+            # research context, which has no discussion room (owner requirement 2026-12-08).
+            lid = str(resolve_canonical_league_id(
+                get_active_league_context(session, respect_source_priority=False)) or "").strip()
         except ImportError:
             lid = ""
     if not lid:
         return RoomAccess(False, "Choose a Shared League first (Saved Draft Library → Set active).")
-    ids = verified_account_ids(session)
-    if not ids:
-        return RoomAccess(False, "Sign in to enter your league's discussion room.")
     document = load_shared_league(lid)  # returns nothing to a non-member (store-level read check)
     if not isinstance(document, dict):
         return RoomAccess(False, "This league's discussion room is only open to its members. If this is your own "
