@@ -83,5 +83,41 @@ class CandidateRanking(unittest.TestCase):
         self.assertIn("last 5 seasons", a)
 
 
+class WindowAndScoringQuestions(unittest.TestCase):
+    """Follow-up 2026-12-08: window questions on Draft Strategy fell to the projections notice or "Which player?";
+    a Points league without saved point values was researched by categories and asked for categories."""
+
+    def _ask(self, q: str, s: dict) -> str:
+        return ask(q, session_state=s, active_page="Draft Strategy Assistant", dataset=DS).answer
+
+    def test_window_questions_answer_with_the_effective_window(self) -> None:
+        s = {"draft_shared_settings": {"lookback_window": "4"}}
+        for q in ("What projection window should I use?", "How many seasons should I use?",
+                  "What lookback window should I use?"):
+            a = self._ask(q, dict(s))
+            self.assertIn("4 seasons (2022–2025)", a, q)
+            self.assertIn("I haven't changed it", a, q)
+            self.assertNotIn("ML Predictions", a, q)
+
+    def test_window_question_without_settings_is_a_general_recommendation(self) -> None:
+        a = self._ask("What projection window should I use?", {})
+        self.assertIn("No projection window is set", a)
+
+    def test_points_without_saved_values_uses_documented_defaults(self) -> None:
+        s = {"draft_shared_settings": {"lookback_window": "4", "fantasy_format": "Points League"}}
+        a = self._ask("Which scoring categories should I focus on?", s)
+        self.assertIn("pts/season", a)
+        self.assertIn("no point values are saved", a)
+        self.assertIn("HR 4, SB 2", a)
+        self.assertNotIn("Tell me your league's categories", a)
+        self.assertNotIn("with your league's point values", a)
+
+    def test_roto_draft_settings_are_not_asked_again(self) -> None:
+        s = {"draft_shared_settings": {"lookback_window": "3", "fantasy_format": "5x5 Roto"}}
+        a = self._ask("Which scoring categories should I focus on?", s)
+        self.assertIn("5x5 Roto** (R, HR, RBI, SB, AVG)", a)
+        self.assertNotIn("Tell me your league's categories", a)
+
+
 if __name__ == "__main__":
     unittest.main()

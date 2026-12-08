@@ -327,7 +327,8 @@ def ranked_candidates(objs: list[Objective], question: str, dataset: Any, settin
     league = [cr._CAT_STAT.get(c, c) for c in getattr(settings, "categories", ()) or ()]
     cats = list(dict.fromkeys(asked + goal + ([] if goal else league)))
     weights = {c: (2.0 if c in asked else 1.0) for c in cats}
-    points = settings.points if getattr(settings, "is_points", False) and getattr(settings, "points", None) else None
+    points = (settings.research_points() or None) if hasattr(settings, "research_points") else (
+        settings.points if getattr(settings, "is_points", False) and getattr(settings, "points", None) else None)
     positions = [o.position for o in objs if getattr(o, "position", "")]
     ranked = cr.rank(dataset, window=settings.window, cats=cats, weights=weights, floors=floors or None, points=points,
                      limit=limit, positions=positions, exclude_ids=exclude_ids)
@@ -336,9 +337,10 @@ def ranked_candidates(objs: list[Objective], question: str, dataset: Any, settin
               "why": [line.split(" — ", 1)[1] if " — " in line else line]} for r, line in zip(ranked.rows, rows)]
     source = ("the categories you asked about (counted double) and the goal's" if asked else "the goal's categories")
     method = cr.method_note(ranked, source=source, basis=settings.basis().replace("**", ""), floors=floors or None)
-    if getattr(settings, "is_points", False) and not points:
-        method += (f" _Your league is **{settings.scoring_format}** but has no saved point values, so I used the hitting "
-                   "categories._")
+    if getattr(settings, "points_are_default", False):
+        # No saved point values: say these are the app's documented defaults, never "your league's".
+        method = method.replace("with your league's point values", "with the app's default hitter point values "
+                                "(no point values are saved for your scoring)")
     return cands, ranked.removed, method
 
 
@@ -397,7 +399,8 @@ def _categories(objs: list[Objective]) -> list[str]:
 
 
 def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, Any]], sources: list[str],
-                   strategy_note: str, window: int = 3, league_known: bool = False, scoring: str = "") -> str:
+                   strategy_note: str, window: int = 3, league_known: bool = False, scoring: str = "",
+                   points_league: bool = False) -> str:
     cats = _categories(objs)
     lead = objs[0]
     stats = ", ".join(dict.fromkeys(s for o in objs for s in o.trend_stats)) or "the key stats"
@@ -405,9 +408,15 @@ def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, 
     if cats:
         parts.append(f"**Categories to weight:** {', '.join(cats)}." + (" (Plus SLG/OPS as tie-breakers.)" if lead.id == "power" else ""))
     trade = [t for o in objs for t in o.tradeoffs][:3]
+    if points_league:
+        trade = [("In a Points league every stat converts to points: rank by points per season, then by reliable "
+                  "playing time." if t.startswith("Weight each category") else t) for t in trade]
     if trade:
         parts.append("**Trade-offs:**\n" + "\n".join(f"- {t}" for t in trade))
     steps = list(dict.fromkeys(p for o in objs for p in o.pages))
+    if points_league:  # a Points league has point values, not categories to weight (2026-12-08)
+        steps = [("**League settings / Draft Assistant** → check your league's point values; players are ranked by "
+                  "points per season." if "check the scoring categories" in p else p) for p in steps]
     def _windowed(text: str) -> str:  # the pages' window = the effective projection window (2026-12-08)
         return (text.replace("last 3 seasons", f"last {window} seasons").replace("**3 seasons**", f"**{window} seasons**"))
 
@@ -423,9 +432,16 @@ def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, 
         parts.append("I couldn't pull candidates from the data right now; the pages above will list them.")
     parts.append(strategy_note)
     # Never ask which categories the league scores when its settings already say (2026-12-08).
-    qs = [q for o in objs for q in o.questions if not (league_known and "categories does your league" in q)][:2]
-    if league_known and scoring:
-        parts.append(f"**Your league's scoring:** {scoring}.")
+    qs = [q for o in objs for q in o.questions if not (league_known and "categories does your league" in q)]
+    if league_known and not points_league:
+        qs = [("If your league scores different categories, tell me and I'll re-rank." if
+               q.startswith("Tell me your league's categories") else q) for q in qs]
+    if points_league:
+        qs = [("Tell me your league's point values if they differ from the defaults above." if "categor" in q else q)
+              for q in qs]
+    qs = list(dict.fromkeys(qs))[:2]
+    if (league_known or points_league) and scoring:
+        parts.append(f"**Scoring I'm using:** {scoring}.")
     if qs:
         parts.append("**To refine it:** " + " ".join(qs))
     parts.append("Say “show me more candidates”, “add the top five”, or ask about any player as you research — "
@@ -567,8 +583,9 @@ def handle_coach(session: MutableMapping[str, Any], question: str, *, dataset: A
         save_coach(session, st)
         note = _strategy_note(session, st)
         answer = _intake_answer(objs, st, cands, sources, note, window=settings.window,
-                                league_known=bool(settings.from_league and (settings.categories or settings.points)),
-                                scoring=settings.scoring_phrase())
+                                # Known from the league or the user's own draft settings — never asked again.
+                                league_known=bool(settings.source != "default" and (settings.categories or settings.points)),
+                                scoring=settings.scoring_phrase(), points_league=bool(settings.is_points))
         if floors:
             lo, hi = settings.years(latest)
             para = floors_paragraph(floors, removed, f"{lo}–{hi}")

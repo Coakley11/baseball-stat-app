@@ -407,12 +407,68 @@ def _setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile:
 
 
 NO_FILTER_PAGES = ("Draft Strategy Assistant", "Home", "Saved Draft Library")
+# "What projection window should I use?" / "How many seasons should I use?" / "What lookback window …?"
+# (owner 2026-12-08 follow-up: on Draft Strategy these fell to the projections notice or "Which player?").
+_WINDOW_ASKED = re.compile(
+    r"\b(?:(?:projection|look\s?back|lookback|research|trend|data)\s+window|window\s+(?:size|length)|"
+    r"how\s+many\s+(?:seasons?|years?)|how\s+far\s+back|(?:2|3|4|5|two|three|four|five)\s+or\s+"
+    r"(?:2|3|4|5|two|three|four|five)\s+(?:seasons?|years?))\b", re.I)
+
+
+def _draft_window_answer(ds: Any, profile: StrategyProfile, settings: Any, question: str) -> Advice:
+    """The projection window for draft research, from the effective settings (pages without a window selector)."""
+    from ami_assistant.settings_context import DEFAULT_WINDOW
+
+    current = int(getattr(settings, "window", 0) or DEFAULT_WINDOW)
+    emerging = profile.wants("young_value")
+    asked = sorted({n for w, n in _NUMWORD.items() if re.search(rf"\b{w}\b", question, re.I)} |
+                   {n for w, n in (("2", 2), ("two", 2)) if re.search(rf"\b{w}\b", question, re.I)})
+    options = asked or sorted({2, 3, 4, 5} | {current})
+    known = settings is not None and getattr(settings, "source", "default") != "default"
+    rec = current if known else (3 if emerging else 4)
+    if asked and rec not in asked:
+        rec = min(asked) if emerging else (4 if 4 in asked else max(asked))
+    rows = ["| Window | Seasons | Hitters with ≥ 80 G a season | Played every season |", "|---|---|---|---|"]
+    for w in options:
+        pool, (lo, hi) = window_pool(ds, w)
+        regular = pool[(pool["G"] >= 80 * w)]
+        every = int((regular["seasons"] >= w).sum())
+        rows.append(f"| {w} seasons{' (yours)' if known and w == current else ''} | {lo}–{hi} | {len(regular):,} | "
+                    f"{every:,} |")
+    lo, hi = window_pool(ds, rec)[1]
+    why = []
+    if known:
+        why.append(f"- {settings.basis()} — research, recommendations and AMI's answers use **{lo}–{hi}**, the "
+                   f"latest {rec} seasons in the app's data." + ("" if rec == current else ""))
+    else:
+        why.append(f"- No projection window is set in your draft settings, so this is the general recommendation "
+                   f"({lo}–{hi}, the latest {rec} seasons in the app's data).")
+    if emerging:
+        why.append("- **Shorter windows catch risers sooner**: a young player's breakout isn't averaged against years "
+                   "when he barely played.")
+    else:
+        why.append("- **Three or four seasons** balances current roles against one-season noise; four is steadier "
+                   "when you're protecting a floor such as batting average.")
+    why.append("- Five or more seasons includes a different version of many players (age, role, park) — useful for "
+               "veterans, misleading for younger hitters.")
+    where = ("_Where: **Projection window** in your draft settings (Draft Strategy → Settings, or the Simulator "
+             "setup). I haven't changed it._")
+    head = (f"**Your projection window: {current} seasons ({window_pool(ds, current)[1][0]}–{hi}).**" if known
+            and rec == current else f"**Recommendation: {rec} seasons ({lo}–{hi}).**")
+    parts = [head, "\n".join(rows), "**Why**", "\n".join(why), f"_{_strategy_line(profile)}_", where]
+    return Advice("\n\n".join(parts), ["window"], ["Who else should I add?", "What min filters should I use?"],
+                  ["page_settings", "strategy"])
 _FILTERS_ASKED = re.compile(r"\b(?:filters?|minimums?|min|thresholds?|settings?)\b", re.I)
 
 
 def advise(question: str, *, session: Mapping[str, Any] | None, page: str, dataset: Any,
            page_players: tuple[str, ...] = ()) -> Advice | None:
     contract = contract_for(page)
+    if contract is None and dataset is not None and _WINDOW_ASKED.search(str(question or "")) \
+            and _ADVICE.search(str(question or "")):
+        from ami_assistant.settings_context import ami_settings
+
+        return _draft_window_answer(dataset, strategy_profile(session), ami_settings(session), str(question))
     if contract is None:
         # "What filters should I use?" on a page without filters (Draft Strategy): say so, and give the research
         # setup for the selected strategy on the page where those filters are (Trends).

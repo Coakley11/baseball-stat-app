@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 DEFAULT_WINDOW = 3
+# The app's documented default hitter point values (Lineup Management's "Points League" defaults,
+# fantasy_lineup_scoring.py). Used only when a Points league has no saved point values — and always said so.
+DEFAULT_POINTS = {"HR": 4.0, "SB": 2.0, "R": 1.0, "RBI": 1.0, "H": 1.0, "BB": 1.0}
 STANDARD_CATEGORIES = {"5x5 roto": ("R", "HR", "RBI", "SB", "AVG"), "4x4 roto": ("R", "HR", "RBI", "SB"),
                        "obp roto": ("R", "HR", "RBI", "SB", "OBP"), "6x6 roto": ("R", "HR", "RBI", "SB", "AVG", "OBP")}
 
@@ -54,7 +57,22 @@ class AmiSettings:
             return f"Your draft settings use a **{self.window}-season** projection window"
         return f"I'm using a **{self.window}-season** window"
 
+    @property
+    def points_are_default(self) -> bool:
+        """A Points league with no saved point values: research uses ``DEFAULT_POINTS`` and says so."""
+        return bool(self.is_points and not self.points)
+
+    def research_points(self) -> dict[str, float]:
+        """The point values to rank with in a Points league (saved values, else the documented defaults)."""
+        if not self.is_points:
+            return {}
+        return dict(self.points) if self.points else dict(DEFAULT_POINTS)
+
     def scoring_phrase(self) -> str:
+        if self.is_points and not self.points:
+            pts = ", ".join(f"{k} {v:g}" for k, v in DEFAULT_POINTS.items())
+            return (f"**{self.scoring_format}** scoring — no point values are saved, so I use the app's default "
+                    f"hitter values ({pts})")
         if self.is_points:
             pts = ", ".join(f"{k} {v:g}" for k, v in list(self.points.items())[:6])
             return f"**{self.scoring_format}** scoring" + (f" ({pts})" if pts else "")
