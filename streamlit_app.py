@@ -21624,6 +21624,27 @@ elif active_page == "Draft Room Simulator":
                 on_change=_draft_room_settings_changed,
             )
 
+        # Where the setup starts from (owner requirement 2026-12-08): the Active League's settings, or a
+        # temporary mock-draft setup that is never saved to the league.
+        try:
+            from fantasy_settings_context import differs_from_league, effective_fantasy_settings, restore_league_defaults
+
+            _eff = effective_fantasy_settings(st.session_state)
+            if _eff.source == "official":
+                _changed = differs_from_league(st.session_state)
+                st.caption(f"Starts from **{_eff.league_name or 'your Active League'}**: {_eff.projection_window}-season "
+                           f"window · {_eff.scoring_format}. Changing these makes a temporary mock-draft setup; your "
+                           "league's saved settings are not changed.")
+                if _changed:
+                    st.button(f"Use {_eff.league_name or 'Active League'} settings", key="draft_room_use_league_settings",
+                              on_click=restore_league_defaults, args=(st.session_state,),
+                              kwargs={"source_page": "Draft Room Simulator"},
+                              help="Put the window and format back to your Active League's saved settings.")
+            elif _eff.source == "temporary":
+                st.caption(f"Temporary mock-draft settings are in use for research ({_eff.summary()}). "
+                           "Turn the Simulator override off to return to your Active League.")
+        except Exception:
+            pass
         _room_format_options = ["5x5 Roto", "Points League"]
         _room_window_options = [3, 4, 5]
         with mobile_wrap_row(st, "draft-room-setup-filters"):
