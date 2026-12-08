@@ -518,12 +518,12 @@ def ask(
                                    followups=ranked.followups)
 
         # "Find strong RBI producers with a minimum .260 batting average" (Scenario E, cloud QA 2026-12-08: these fell
-        # to the generic reply). Named categories + floors, ranked over the effective window. Not while coaching.
+        # to the generic reply). Named categories + floors, ranked over the effective window. Also while coaching: an
+        # explicit "find players with HR, RBI and SB" is a direct question (it needs a finder verb and named
+        # categories, so coaching follow-ups like "show me more candidates" never land here) — cloud QA ami-only-2.
         from ami_assistant import category_research as cres
-        from ami_assistant.strategy_coach import load_coach as _load_coach
 
-        if not names and not (session is not None and _load_coach(session) is not None) and \
-                cres.is_category_research(q2):
+        if not names and cres.is_category_research(q2):
             from ami_assistant.strategy_review import _resolve, queue_names
 
             queued = tuple(pid for pid in (_resolve(dataset, n) for n in queue_names(session or {})) if pid)

@@ -46,6 +46,20 @@ class Answers(unittest.TestCase):
         self.assertIn("You didn't give a number", r.answer)
 
 
+class WhileCoaching(unittest.TestCase):
+    def test_explicit_category_question_is_answered_during_coaching(self) -> None:
+        """Cloud QA ami-only-2: after a coaching goal, "Find balanced players with good HR, RBI and SB production"
+        fell to the generic reply."""
+        s: dict = {}
+        ask("I want to build a balanced strategy with strong HR and RBI production without sacrificing batting "
+            "average.", session_state=s, active_page="Draft Strategy Assistant", dataset=DS)
+        r = ask("Find balanced players with good HR, RBI and SB production.", session_state=s,
+                active_page="Draft Strategy Assistant", dataset=DS)
+        self.assertEqual(r.intent, "category_research", r.answer[:200])
+        follow = ask("Show me more candidates", session_state=s, active_page="Draft Strategy Assistant", dataset=DS)
+        self.assertNotEqual(follow.intent, "category_research")
+
+
 class NoStrategies(unittest.TestCase):
     def test_note_request_without_strategies_is_not_waiver_text(self) -> None:
         from unittest import mock
