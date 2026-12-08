@@ -128,3 +128,58 @@ class SelectorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _panel_selector_script() -> None:
+    import streamlit as st
+
+    import draft_strategy_in_draft as sid
+
+    sid.render_strategy_selector(st, st.session_state, key_prefix="t", offer_saved=False,
+                                 label="Recommendation approach")
+
+
+class DraftRoomSelectionTests(unittest.TestCase):
+    """Owner mobile testing 2026-12-07: "Starting plan for this draft", "Draft strategy" and "Saved strategy"
+    asked for the same named strategy twice. In the draft rooms the starting plan picks the saved strategy (and
+    applies its approach); the remaining control is only the recommendation approach."""
+
+    def setUp(self) -> None:
+        import draft_strategy_store
+
+        patcher = mock.patch.object(draft_strategy_store, "list_strategies",
+                                    lambda _s: [{"id": "1", "name": "Good balanced lineup", "approach": "balanced"}])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_draft_room_shows_one_strategy_choice(self) -> None:
+        at = AppTest.from_function(_panel_selector_script, default_timeout=30)
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertEqual([s.label for s in at.selectbox], ["Recommendation approach"])
+
+    def test_panel_uses_the_single_choice_layout(self) -> None:
+        import inspect
+
+        import draft_queue_panel
+
+        src = inspect.getsource(draft_queue_panel.render_draft_strategy_panel)
+        self.assertIn("offer_saved=False", src)
+        self.assertIn('label="Recommendation approach"', src)
+
+    def test_choosing_a_saved_strategy_plan_applies_its_approach_without_changing_it(self) -> None:
+        import draft_plan_source as dps
+
+        session: dict = {"draft_queue": ["Aaron Judge"], "draft_strategy_approach": "balanced"}
+        strategy = {"id": "s1", "name": "Scarce first", "approach": "positional_scarcity", "revision": 3,
+                    "updated_at": "x", "queue": [{"name": "Adley Rutschman"}], "pins": [], "notes": {},
+                    "preferences": {}}
+        state: dict = {}
+        with mock.patch.object(dps, "_state", return_value=state), \
+                mock.patch("draft_strategy_v2.get_strategy_v2", return_value=strategy), \
+                mock.patch("draft_strategy_v2.research_log", return_value=[]):
+            msg = dps.choose(session, "live", "s1")
+        self.assertEqual(session["draft_strategy_approach"], "positional_scarcity")
+        self.assertIn("not changed", msg)
+        self.assertEqual(session["draft_queue"], ["Aaron Judge"], "Global Queue untouched")
+        self.assertEqual(strategy["queue"], [{"name": "Adley Rutschman"}], "saved strategy untouched")

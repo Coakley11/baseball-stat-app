@@ -297,25 +297,29 @@ def _apply_saved_strategy(session: Any, picker_key: str, saved: list[dict[str, A
         strategy_changed(session)
 
 
-def render_strategy_selector(st: Any, session: Any, *, key_prefix: str = "ldr", cards: bool = True) -> str:
-    """A compact "Draft strategy" control above the recommendation cards (this viewer only).
+def render_strategy_selector(st: Any, session: Any, *, key_prefix: str = "ldr", cards: bool = True,
+                             offer_saved: bool = True, label: str = "Draft strategy") -> str:
+    """A compact recommendation-approach control above the recommendation cards (this viewer only).
 
     The control is bound to the same session key as the Draft Strategy page, so both always agree.
-    Saved strategies are offered too: choosing one applies its approach here; loading its players
-    into the queue stays on the Draft Strategy page, which asks before replacing the queue."""
+    ``offer_saved``: also offer a "Saved strategy" picker that applies a saved strategy's approach. The draft
+    rooms' Draft Strategy panel passes False: its "Starting plan for this draft" already picks the saved
+    strategy and applies its approach (``draft_plan_source.choose``), so a second picker for the same named
+    strategy was redundant (owner mobile testing 2026-12-07)."""
     if session.get(APPROACH_KEY) not in APPROACHES:
         session[APPROACH_KEY] = "balanced"
     saved: list[dict[str, Any]] = []
-    try:
-        import draft_strategy_store as store
+    if offer_saved:
+        try:
+            import draft_strategy_store as store
 
-        saved = [s for s in store.list_strategies(session) if isinstance(s, dict)]
-    except Exception:
-        saved = []
+            saved = [s for s in store.list_strategies(session) if isinstance(s, dict)]
+        except Exception:
+            saved = []
     cols = st.columns([3, 2]) if saved else [st.container()]
     with cols[0]:
         st.selectbox(
-            "Draft strategy",
+            label,
             list(APPROACHES),
             format_func=lambda a: LABELS.get(a, a),
             key=APPROACH_KEY,
