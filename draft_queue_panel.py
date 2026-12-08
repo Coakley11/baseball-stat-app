@@ -435,7 +435,13 @@ def render_draft_strategy_panel(st: Any, session: dict[str, Any], room: dict[str
     # expander whatever moves above it: it stays open when a change inside it reruns the page.
     with st.expander(PANEL_LABEL, icon=_icons.STRATEGY, expanded=False, key=f"{key_prefix}_dq_panel"):
         render_plan_selector(st, session, view, key_prefix)
-        render_strategy_selector(st, session, key_prefix=key_prefix, cards=cards)
+        # One place picks the saved strategy (the starting plan, a per-draft copy); this control is only the
+        # recommendation approach, which a chosen strategy sets automatically (draft_plan_source.choose).
+        if plan_src.get("kind") == "strategy":
+            st.caption(f"The recommendation approach below came from **{plan_src.get('name') or 'your plan'}**. "
+                       "Change it only if you want the cards ranked differently — the plan's players stay.")
+        render_strategy_selector(st, session, key_prefix=key_prefix, cards=cards, offer_saved=False,
+                                 label="Recommendation approach")
         st.radio("Draft Queue mode", list(dqm.MODES), format_func=lambda m: dqm.MODE_LABELS[m],
                  key=dqm.MODE_KEY, horizontal=True, on_change=dqm.mark_personal_change, args=(session,))
         is_strategy = (view.get("plan_source") or {}).get("kind") == "strategy"
