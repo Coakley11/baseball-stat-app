@@ -993,7 +993,7 @@ def fingerprint_payload_for_archive_save(
             fantasy_format or cfg.get("fantasy_format") or cfg.get("scoring_type") or ""
         ).strip(),
         "scoring_settings": {
-            "projection_window": cfg.get("projection_window"),
+            "projection_window": cfg.get("projection_window") or cfg.get("lookback_window"),
             "projection_style": cfg.get("projection_style"),
             "use_ml_blend": cfg.get("use_ml_blend"),
             "ml_blend_weight": cfg.get("ml_blend_weight"),
@@ -1498,7 +1498,7 @@ def create_league_context_from_live_room(
         league_rosters=league_rosters,
         fantasy_format=str(cfg.get("fantasy_format") or cfg.get("scoring_type") or "").strip(),
         scoring_settings={
-            "projection_window": cfg.get("projection_window"),
+            "projection_window": cfg.get("projection_window") or cfg.get("lookback_window"),
             "projection_style": cfg.get("projection_style"),
             "use_ml_blend": cfg.get("use_ml_blend"),
             "ml_blend_weight": cfg.get("ml_blend_weight"),
@@ -1563,7 +1563,7 @@ def create_league_context_from_simulator_board(
         league_rosters=league_rosters,
         fantasy_format=str(cfg.get("fantasy_format") or cfg.get("scoring_type") or "").strip(),
         scoring_settings={
-            "projection_window": cfg.get("projection_window"),
+            "projection_window": cfg.get("projection_window") or cfg.get("lookback_window"),
             "projection_style": cfg.get("projection_style"),
             "use_ml_blend": cfg.get("use_ml_blend"),
             "ml_blend_weight": cfg.get("ml_blend_weight"),
@@ -1608,7 +1608,7 @@ def create_league_context_from_imported_board(
         league_rosters=league_rosters,
         fantasy_format=str(cfg.get("fantasy_format") or cfg.get("scoring_type") or "").strip(),
         scoring_settings={
-            "projection_window": cfg.get("projection_window"),
+            "projection_window": cfg.get("projection_window") or cfg.get("lookback_window"),
             "projection_style": cfg.get("projection_style"),
             "use_ml_blend": cfg.get("use_ml_blend"),
             "ml_blend_weight": cfg.get("ml_blend_weight"),
