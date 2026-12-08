@@ -188,8 +188,15 @@ def _strings(val: Any, limit: int) -> tuple[str, ...]:
     return tuple(x for x in out if x)[:limit]
 
 
-def _draft_summary(session: Mapping[str, Any]) -> dict[str, Any]:
-    snap = session.get(DRAFT_SNAPSHOT_KEY)
+def _draft_summary(session: Mapping[str, Any], page: str = "") -> dict[str, Any]:
+    try:
+        from ami_assistant.tools.draft import live_snapshot
+
+        snap = live_snapshot(session, page)  # on the Live Draft Room page, the live room itself (2026-12-08)
+    except Exception:
+        snap = None
+    if snap is None:
+        snap = session.get(DRAFT_SNAPSHOT_KEY)
     if not isinstance(snap, dict):
         return {}
     out: dict[str, Any] = {"available": True}
@@ -271,7 +278,7 @@ def build_ami_context(session: Mapping[str, Any] | None, active_page: str) -> Am
     if page in LEAGUE_PAGES:
         fields["league"] = _league_summary(session)
     if page in DRAFT_PAGES:
-        fields["draft"] = _draft_summary(session)
+        fields["draft"] = _draft_summary(session, page)
     if "strategy" in keys:
         fields["strategy"] = _strategy_summary(session, keys["strategy"])
     return AmiPageContext(**fields)

@@ -97,7 +97,9 @@ def board_state(session: Mapping[str, Any]) -> dict[str, Any] | None:
     picks: list[tuple[str, str]] = []  # (team, player)
     if live:
         room = _live_room(session)
-        my_team = my_team or clean_text(room.get("user_team"), 60)
+        from ami_assistant.tools.draft import live_user_team
+
+        my_team = my_team or clean_text(live_user_team(session, room), 60)
         for entry in room.get("draft_board") or []:
             if isinstance(entry, Mapping) and _name(entry):
                 picks.append((_team(entry), _name(entry)))

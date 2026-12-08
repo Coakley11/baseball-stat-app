@@ -1,0 +1,113 @@
+"""The strategy AMI should assume: the Draft Strategy the user has selected, plus this session's coaching goal.
+
+Owner testing 2026-12-07: the context line showed "Strategy: Good balanced lineup" but answers ignored it.
+This module is the one place answers get the *working* strategy from, so every handler sees the same thing:
+
+* ``selected`` — the Pro strategy open in the Draft Strategy editor (``draft_strategy_work``): id, name,
+  approach, category priorities. Read from this session's editor state only (no storage call, never written).
+  Switching strategies in the editor changes it on the next question — nothing stale is cached here.
+* ``objectives`` — what the strategy is *for*: the temporary coaching objective if one is active
+  (``strategy_coach``), otherwise inferred from the selected strategy's name / approach / categories
+  ("Good balanced lineup" → balanced). Inferred objectives are labelled as such.
+* ``floors`` — rate-stat floors from coaching ("without sacrificing batting average").
+
+Temporary coaching context and the saved strategy stay separate: nothing here is ever saved.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+from ami_assistant.safety import clean_text
+
+_APPROACH_OBJECTIVE = {"balanced": "balanced", "value_based": "young_value", "positional_scarcity": "scarcity",
+                       "roster_aware": "league_categories"}
+
+
+@dataclass(frozen=True)
+class StrategyProfile:
+    strategy_id: str = ""
+    name: str = ""
+    approach: str = ""
+    categories: tuple[str, ...] = ()
+    unsaved: bool = False
+    never_saved: bool = False
+    objectives: tuple[str, ...] = ()       # strategy_coach objective ids
+    objective_names: str = ""
+    objective_source: str = ""             # "coaching" | "strategy" | ""
+    floors: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def has_strategy(self) -> bool:
+        return bool(self.name)
+
+    def wants(self, objective_id: str) -> bool:
+        return objective_id in self.objectives
+
+    def label(self) -> str:
+        """“your selected strategy **Good balanced lineup** (balanced production …)”."""
+        if not self.name and not self.objective_names:
+            return ""
+        if self.name and self.objective_names:
+            return f"your selected strategy **{self.name}** ({self.objective_names.lower()})"
+        if self.name:
+            return f"your selected strategy **{self.name}**"
+        return f"your goal ({self.objective_names.lower()})"
+
+
+def selected_strategy(session: Mapping[str, Any] | None) -> dict[str, Any]:
+    """{id, name, approach, categories, unsaved, never_saved} of the strategy open in the editor, or {}."""
+    if not session:
+        return {}
+    try:
+        import draft_strategy_work as work
+
+        open_key, work_key = work.OPEN_KEY, work.WORK_KEY
+    except Exception:
+        open_key, work_key = "_draft_strategy_open_id", "_draft_strategy_work"
+    open_id = session.get(open_key)
+    recs = session.get(work_key)
+    rec = recs.get(open_id) if isinstance(recs, dict) and open_id else None
+    strategy = rec.get("strategy") if isinstance(rec, dict) else None
+    if not isinstance(strategy, dict) or not clean_text(strategy.get("name"), 60):
+        return {}
+    prefs = strategy.get("preferences") if isinstance(strategy.get("preferences"), dict) else {}
+    return {
+        "id": str(open_id),
+        "name": clean_text(strategy.get("name"), 60),
+        "approach": clean_text(strategy.get("approach"), 30),
+        "categories": tuple(clean_text(c, 12) for c in prefs.get("category_priorities") or [] if clean_text(c, 12)),
+        "unsaved": bool(rec.get("dirty")),
+        "never_saved": bool(rec.get("new")),
+    }
+
+
+def strategy_profile(session: Mapping[str, Any] | None) -> StrategyProfile:
+    from ami_assistant import strategy_coach as coach
+
+    sel = selected_strategy(session)
+    objectives: list[str] = []
+    source = ""
+    floors: dict[str, float] = {}
+    st = coach.load_coach(session) if isinstance(session, dict) else None  # load_coach may pop an expired goal
+    if st is not None:
+        objectives, source, floors = list(st.objectives), "coaching", dict(st.floors or {})
+    elif sel:
+        text = " ".join([sel["name"], sel.get("approach", "").replace("_", " ")])
+        ranked = coach.score_objectives(text)
+        if ranked:
+            best = ranked[0][0]
+            objectives = [o.id for s, o in ranked if s >= best * 0.6][:2]
+        elif sel.get("approach") in _APPROACH_OBJECTIVE:
+            objectives = [_APPROACH_OBJECTIVE[sel["approach"]]]
+        source = "strategy" if objectives else ""
+        if "balanced" in objectives and not floors:
+            floors = {}  # balanced builds protect AVG by default (advice only; never applied)
+    names = " + ".join(coach._BY_ID[i].name for i in objectives if i in coach._BY_ID)
+    return StrategyProfile(
+        strategy_id=sel.get("id", ""), name=sel.get("name", ""), approach=sel.get("approach", ""),
+        categories=tuple(sel.get("categories") or ()), unsaved=bool(sel.get("unsaved")),
+        never_saved=bool(sel.get("never_saved")), objectives=tuple(objectives), objective_names=names,
+        objective_source=source, floors=floors,
+    )

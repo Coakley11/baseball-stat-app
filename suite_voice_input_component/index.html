@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root { color-scheme: light; }
+      html, body { margin: 0; padding: 0; background: transparent; font-family: "Source Sans Pro", "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif; }
+      .row { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; padding: 2px 1px 4px 1px; }
+      button {
+        display: inline-flex; align-items: center; gap: 0.4rem; min-height: 40px; padding: 0.35rem 0.9rem;
+        border-radius: 999px; border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a;
+        font: inherit; font-size: 0.95rem; font-weight: 600; cursor: pointer; touch-action: manipulation;
+      }
+      button:hover:not(:disabled) { border-color: #6366f1; color: #3730a3; }
+      button:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+      button:disabled { opacity: 0.55; cursor: not-allowed; }
+      button.listening { background: #fee2e2; border-color: #ef4444; color: #991b1b; }
+      .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #dc2626; animation: pulse 1.1s ease-in-out infinite; flex: none; }
+      .dot[hidden] { display: none; }
+      button.processing { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
+      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+      .status { font-size: 0.86rem; color: #475569; line-height: 1.3; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+      .status.error { color: #b91c1c; }
+      .interim { font-style: italic; color: #334155; }
+      /* dark sidebars */
+      body.dark .status { color: #e2e8f0; }
+      body.dark .status.error { color: #fecaca; }
+      body.dark .interim { color: #f8fafc; }
+    </style>
+  </head>
+  <body>
+    <div class="row" id="root">
+      <button id="mic" type="button" aria-pressed="false" aria-describedby="status">
+        <span aria-hidden="true" id="dot" class="dot" hidden></span><span aria-hidden="true" id="icon">🎤</span><span id="label">Speak a question</span>
+      </button>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </div>
+    <script>
+      // Daniel AI Suite voice input (from Music AMI 7afa1910): the browser's own speech recognition turns a spoken question into TEXT.
+      //
+      // - Only text leaves this frame (to the app, which puts it in the editable question box). No audio is recorded,
+      //   kept or sent by this code; the browser's recognizer may itself send audio to its speech service
+      //   (Chrome: Google, Edge: Microsoft, Safari: Apple) - approved for Music 2026-12-02; for Baseball the owner asked for browser-native speech (2026-12-07) and the panel states it.
+      // - It never submits anything. The user reads, edits, then presses the app's Ask button.
+      // - Listening starts and stops only by an explicit press (plus a safety limit), and stops when the page is hidden,
+      //   left, or the question box it belongs to is replaced (after a send).
+      const send = (type, data) => window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type }, data), "*");
+      const $ = (id) => document.getElementById(id);
+      const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+      const isAndroid = /Android/i.test(navigator.userAgent || "");
+      const MAX_LISTEN_MS = 60000;
+
+      let args = {};
+      let context = null;          // the question box this frame serves; a new one means "discard what was being heard"
+      let rec = null;
+      let state = "idle";          // idle | starting | listening | stopping | error | unsupported
+      let finals = [];             // final phrases heard in this listening turn
+      let interim = "";
+      let wantListening = false;   // the user's intent (Android restarts the one-shot recognizer while true)
+      let discard = false;
+      let limitTimer = null;
+      let seq = 0;
+      let lastHeight = 0;
+      let rec_error = "";
+      let stopNote = "";
+
+      function setHeight() {
+        // The control's own row, not body.scrollHeight: the body never reports less than the frame it was given, so a
+        // two-line message left a blank band under a later one-line message.
+        const row = $("root");
+        const h = Math.max(46, Math.ceil(row ? row.getBoundingClientRect().height : 0) + 6);
+        if (h !== lastHeight) { lastHeight = h; send("streamlit:setFrameHeight", { height: h }); }
+      }
+
+      function text(id, s) { $(id).textContent = s; }
+
+      function show(kind, message) {
+        const st = $("status");
+        st.className = "status" + (kind === "error" ? " error" : "");
+        st.textContent = "";
+        if (message) st.appendChild(document.createTextNode(message));
+        if (kind === "listening" && interim) {
+          const span = document.createElement("span");
+          span.className = "interim";
+          span.textContent = " " + interim;
+          st.appendChild(span);
+        }
+        setHeight();
+      }
+
+      // Ready: "🎤 Speak a question". Listening: red recording dot + 🎤 "Finish speaking". Then "Processing speech…"
+      // until the browser hands back its final words, which go into the question box (never sent).
+      const LABELS = { listening: "Finish speaking", starting: "Finish speaking", stopping: "Processing speech…" };
+      function paint() {
+        const btn = $("mic");
+        const live = state === "listening" || state === "starting";
+        btn.classList.toggle("listening", live);
+        btn.classList.toggle("processing", state === "stopping");
+        btn.setAttribute("aria-pressed", live ? "true" : "false");
+        btn.disabled = state === "unsupported" || state === "stopping";
+        $("dot").hidden = !live;
+        text("label", LABELS[state] || "Speak a question");
+        btn.dataset.state = state;
+        document.body.dataset.state = state;
+      }
+
+      function heard() { return finals.join(" ").replace(/\s+/g, " ").trim(); }
+
+      function deliver() {
+        const t = heard();
+        finals = []; interim = "";
+        if (discard || !t) return false;
+        seq += 1;
+        const id = (crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + "-" + Math.random().toString(16).slice(2)) + "-" + seq;
+        send("streamlit:setComponentValue", { value: { id, text: t, context, lang: rec ? rec.lang : "" }, dataType: "json" });
+        return true;
+      }
+
+      function finish(message, kind) {
+        clearTimeout(limitTimer); limitTimer = null;
+        wantListening = false;
+        const delivered = deliver();
+        stopNote = "";
+        if (state !== "unsupported") state = kind === "error" ? "error" : "idle";
+        paint();
+        const added = delivered ? "Speech added — review and send." : "";
+        show(kind || "info", [message, added].filter(Boolean).join(" "));
+      }
+
+      function makeRecognizer() {
+        const r = new Recognition();
+        r.lang = String(args.lang || navigator.language || "en-US");
+        r.interimResults = true;
+        r.maxAlternatives = 1;
+        // Chrome on Android repeats earlier phrases in continuous mode, so there it listens one phrase at a time and is
+        // restarted while the user has not pressed Finish speaking.
+        r.continuous = !isAndroid;
+        r.onstart = () => { state = "listening"; paint(); show("listening", "Listening… press Finish speaking when you're done."); };
+        r.onresult = (ev) => {
+          interim = "";
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const res = ev.results[i];
+            const t = String((res[0] && res[0].transcript) || "").trim();
+            if (!t) continue;
+            if (res.isFinal) finals.push(t); else interim += (interim ? " " : "") + t;
+          }
+          show("listening", "Listening…");
+        };
+        r.onerror = (ev) => {
+          const e = String(ev.error || "");
+          if (e === "aborted") return;                       // our own abort (page hidden, box replaced)
+          if (e === "no-speech" && isAndroid && wantListening && finals.length) return;   // a pause between phrases
+          wantListening = false;
+          const messages = {
+            "not-allowed": "Microphone permission is blocked for this site. Allow the microphone in your browser's site settings and try again — typing works as usual.",
+            "service-not-allowed": "This browser's speech service isn't allowed here (on Safari, Siri & Dictation must be on). Typing works as usual.",
+            "audio-capture": "No microphone was found. Check that one is connected and not used by another app — typing works as usual.",
+            "network": "The browser's speech service couldn't be reached. Check the connection and try again — typing works as usual.",
+            "no-speech": "I didn't hear anything. Press Speak a question and try again.",
+            "language-not-supported": "Speech recognition doesn't support this browser language. Typing works as usual.",
+          };
+          rec_error = messages[e] || ("Speech recognition stopped (" + (e || "unknown error") + "). Typing works as usual.");
+        };
+        r.onend = () => {
+          if (wantListening && isAndroid && !rec_error) {
+            try { r.start(); return; } catch (err) { /* fall through to finish */ }
+          }
+          const err = rec_error; rec_error = "";
+          rec = null;
+          finish(err || stopNote, err ? "error" : "info");
+        };
+        return r;
+      }
+
+      function start() {
+        if (!Recognition) return;
+        discard = false; finals = []; interim = ""; rec_error = "";
+        try {
+          rec = makeRecognizer();
+          wantListening = true;
+          state = "starting"; paint(); show("info", "Starting the microphone…");
+          rec.start();
+          clearTimeout(limitTimer);
+          limitTimer = setTimeout(() => stop("Stopped after a minute of listening. Press Speak a question to add more."), MAX_LISTEN_MS);
+        } catch (err) {
+          rec = null; wantListening = false; state = "error"; paint();
+          show("error", "The microphone couldn't start (" + (err && err.name ? err.name : "error") + "). Typing works as usual.");
+        }
+      }
+
+      function stop(note) {
+        wantListening = false;
+        stopNote = note || "";
+        if (!rec) { finish(stopNote); return; }
+        state = "stopping"; paint(); show("info", "");
+        try { rec.stop(); } catch (err) { rec = null; finish(stopNote); }
+      }
+
+      function abandon() {           // the page is going away or the box was replaced: stop and keep nothing
+        discard = true; wantListening = false;
+        if (rec) { try { rec.abort(); } catch (err) { /* ignore */ } }
+      }
+
+      $("mic").addEventListener("click", () => {
+        if (state === "listening" || state === "starting") stop("");
+        else if (state !== "stopping" && state !== "unsupported") start();
+      });
+
+      document.addEventListener("visibilitychange", () => { if (document.hidden && (state === "listening" || state === "starting")) stop("Stopped because the page was hidden."); });
+      window.addEventListener("pagehide", abandon);
+      window.addEventListener("beforeunload", abandon);
+
+      window.addEventListener("message", (event) => {
+        if (!event.data || event.data.type !== "streamlit:render") return;
+        args = event.data.args || {};
+        document.body.classList.toggle("dark", args.tone === "dark");
+        const next = String(args.context || "");
+        if (context !== null && next !== context && (state === "listening" || state === "starting" || state === "stopping")) {
+          abandon();
+          stopNote = "Stopped listening — the question was sent, so what was being heard was not added.";
+          show("info", stopNote);
+        }
+        context = next;
+        if (args.disabled_reason && state !== "listening") { state = "unsupported"; paint(); show("info", String(args.disabled_reason)); }
+        setHeight();
+      });
+
+      if (!Recognition) {
+        state = "unsupported";
+        paint();
+        show("info", "Voice input isn't available in this browser — it works in Chrome, Edge and Safari. Typing works as usual.");
+      } else if (!window.isSecureContext) {
+        state = "unsupported";
+        paint();
+        show("info", "Voice input needs a secure (https) page. Typing works as usual.");
+      } else {
+        paint();
+        show("info", "");
+      }
+      send("streamlit:componentReady", { apiVersion: 1 });
+      setHeight();
+    </script>
+  </body>
+</html>

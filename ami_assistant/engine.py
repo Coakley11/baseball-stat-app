@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, MutableMapping
@@ -44,7 +45,7 @@ def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 2)
 
 
-def ask(
+def _ask_core(
     question: str,
     *,
     session_state: MutableMapping[str, Any] | None = None,
@@ -90,6 +91,28 @@ def ask(
                             "error_code": ""}],
                     context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
                 )
+
+        # Page settings ("What min filters should I use?", "Should I use three or four seasons?", "Should I
+        # increase the trend weight?"): answered from the current page's control contract, its current values,
+        # the app's data and the active strategy. Only on pages with a contract; never changes a setting.
+        from ami_assistant.page_advisor import PAGE_SETTINGS, advise
+
+        t = time.perf_counter()
+        advice = advise(q, session=session, page=ctx.page, dataset=dataset, page_players=ctx.players)
+        if advice is not None:
+            timings["page_settings_ms"] = _ms(t)
+            timings["total_ms"] = _ms(t_all)
+            if remember and session_state is not None:
+                conv.remember(intent=PAGE_SETTINGS, page=ctx.page)
+                conv.add_turn(Turn(q, advice.text, PAGE_SETTINGS, "app_data", ["page_contract"]))
+                save_conversation(session_state, conv)
+            return AmiResponse(
+                answer=advice.text, intent=PAGE_SETTINGS, grounding="app_data",
+                grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                tools=[{"tool": "page_settings_advice", "ok": True, "ms": timings["page_settings_ms"], "error_code": ""}],
+                context_summary=ctx.summary(), used_context=advice.used_context, timings_ms=timings,
+                provider="deterministic", followups=advice.followups[:3],
+            )
 
         # A6: live-draft questions (available-only category leaders, strategy fit, now-or-wait, category
         # standing, pick effect, alternatives) and positional depth. Read-only; never drafts or queues.
@@ -265,3 +288,251 @@ def ask(
             timings_ms=timings,
             error=True,
         )
+
+
+# --- conversation layer (2026-12-07): references, active strategy, research focus -------------------------
+
+_BARE_SAVE = re.compile(r"^\s*(?:please\s+)?(?:save|add|record|log|keep|store|remember|note)\s+(?:this|that|it|"
+                        r"the\s+(?:finding|answer|result|research|comparison)|(?:this|that)\s+(?:finding|result|"
+                        r"comparison|research|answer|observation|note))(?:\s+(?:for\s+me|please))?\s*[.!]?\s*$", re.I)
+_MY_QUEUE = re.compile(r"\b(?:in|on|to|from|of|within)\s+(?:my|the)\s+(?:ranked\s+)?(?:queue|list|rankings?)\b", re.I)
+_GLOBAL = re.compile(r"\bglobal\b", re.I)
+# "Which player would help balance my lineup?" is a next-target question about the strategy, not "which one".
+_STRATEGY_NEXT = re.compile(r"\bwhich\s+players?\s+(?:would|could|should|might)\s+(?:help|improve|balance|fill)\b", re.I)
+# "1. **Aaron Judge** — …" (coach, strategy) and "1. Elly De La Cruz — 139 SB" (leaderboards, value boards).
+_LIST_ITEM = re.compile(r"^\s*\d+\.\s+(?:\*\*)?(?P<name>[A-Z][^*—–\n]{2,40}?)(?:\*\*)?\s+(?:—|–|-)\s", re.M)
+_BOLD = re.compile(r"\*\*(?P<name>[A-Z][^*]{2,40})\*\*")
+
+
+def _resolved_names(ds: BaseballDataset | None, text: str) -> list[str]:
+    if ds is None:
+        return []
+    from ami_assistant.players import RESOLVED, find_player_mentions
+
+    return [m.resolution.player.name for m in find_player_mentions(ds, text)
+            if m.resolution.status == RESOLVED and m.resolution.player]
+
+
+def _answer_list(ds: BaseballDataset | None, answer: str) -> list[str]:
+    """Players of a numbered list in the answer (“1. **Aaron Judge** — …”), in order."""
+    if ds is None:
+        return []
+    from ami_assistant.players import RESOLVED, resolve_player
+
+    out = []
+    for m in _LIST_ITEM.finditer(answer or ""):
+        res = resolve_player(ds, m.group("name").strip())
+        if res.status == RESOLVED and res.player:
+            out.append(res.player.name)
+    return list(dict.fromkeys(out))
+
+
+def ask(
+    question: str,
+    *,
+    session_state: MutableMapping[str, Any] | None = None,
+    active_page: str = "",
+    yearly_df: pd.DataFrame | None = None,
+    dataset: BaseballDataset | None = None,
+    provider: AnswerProvider | None = None,
+    remember: bool = True,
+    entitlement: Any = None,
+) -> AmiResponse:
+    """One question → one answer, with conversation continuity.
+
+    Before routing: AMI's temporary state is checked against the signed-in account (``owner``); natural
+    references (“he”, “Elly”, “the other player”, “the first three”, “which one”) are rewritten to names from
+    the research focus (``references``); “my queue” / a bare “save that finding” mean the **selected** Draft
+    Strategy. After answering: the research focus (players discussed, last pair, last list) is updated.
+    """
+    from ami_assistant.owner import ensure_owner
+    from ami_assistant.rank_between import RANK_BETWEEN, is_rank_between, rank_between
+    from ami_assistant.references import resolve_references
+    from ami_assistant.strategy_context import strategy_profile
+
+    t_all = time.perf_counter()
+    q = str(question or "").strip()[:MAX_QUESTION_CHARS]
+    session = session_state
+    try:
+        if session is not None:
+            ensure_owner(session)
+        if dataset is None:
+            dataset = dataset_from_yearly(yearly_df) if yearly_df is not None else load_standalone_dataset()
+        ctx = build_ami_context(session or {}, active_page)
+        conv = load_conversation(session)
+        profile = strategy_profile(session)
+        if conv.strategy_id and profile.strategy_id and conv.strategy_id != profile.strategy_id:
+            conv.recommended = ""  # a recommendation was made for another strategy
+        rw = resolve_references(q, conv, dataset, ctx.players, ctx.page)
+        if rw.clarification:
+            return AmiResponse(answer=rw.clarification, intent="clarify", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
+        q2, notes = rw.text, list(rw.notes)
+        if profile.has_strategy:
+            if _BARE_SAVE.match(q2):
+                q2 = q2.rstrip(" .!") + " to my strategy"
+                notes.append(f"“save” as a save to your selected strategy **{profile.name}**")
+            elif _MY_QUEUE.search(q2) and not _GLOBAL.search(q2) and re.search(
+                    r"\b(?:move|bump|raise|lower|drop|put|rank|add|remove|pin|unpin)\b", q2, re.I):
+                q2 = _MY_QUEUE.sub(f"in my {profile.name} strategy", q2, count=1)
+                notes.append(f"“my queue” as the ranked queue of your selected strategy **{profile.name}** "
+                             "(say “Global Queue” for that one)")
+        # "Move Judge higher in my Global Queue": AMI never changes the Global Queue — say so plainly, with where.
+        if _GLOBAL.search(q2) and re.search(r"\b(?:move|bump|raise|lower|drop|put|add|remove|pin|unpin|re-?order)\b",
+                                            q2, re.I):
+            text = ("**AMI doesn't change your Global Queue.** Edit it yourself on **Draft Strategy · PRO** (its "
+                    "**Global Queue** tab), or copy a strategy's order into it with **Replace Global Queue with This "
+                    "Strategy**, which shows the change and asks first. " +
+                    (f"I can propose the same change to your selected strategy **{profile.name}** — say “move him "
+                     "higher in my queue”." if profile.has_strategy else ""))
+            return AmiResponse(answer=text, intent="action_request", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
+        names = _resolved_names(dataset, q2)
+        # "Who are my best alternatives?" during a draft names nobody: alternatives to the current top recommendation
+        # (cloud QA 2026-12-08: it fell through to an all-time OPS leaderboard).
+        if not names and re.search(r"\balternatives?\b|\bbackups?\b|\bplan b\b", q2, re.I) and ctx.draft:
+            from ami_assistant.tools.draft import _snapshot
+
+            dsnap, _dproj = _snapshot(session or {})
+            recs = [r for r in dsnap.get("recommended_players") or [] if isinstance(r, dict) and r.get("player")]
+            if recs:
+                top = str(recs[0]["player"])
+                q2 = f"Who are some alternatives to {top}?"
+                notes.append(f"“alternatives” as alternatives to your top recommendation **{top}**")
+                names = [top]
+
+        if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
+                and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I) \
+                and not (profile.has_strategy and _STRATEGY_NEXT.search(q2)):
+            options = ", ".join(f"**{n}**" for n in conv.discussed[:3])
+            text = ("Which players should I rank against each other?" +
+                    (f" We've discussed {options}." if options else " Name two players."))
+            return AmiResponse(answer=text, intent="clarify", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
+
+        from ami_assistant.research_explain import WHY_RANKED, explain_decline, is_decline_question, why_ranked_lead
+
+        # "Why did Betts's numbers decline?": playing time vs hitting rates, season by season, with age.
+        if is_decline_question(q2) and len(names) == 1:
+            text = explain_decline(dataset, names[0])
+            if text:
+                if notes:
+                    text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, text, "decline_explain", "app_data", ["season_table"]))
+                    conv.note_players(names)
+                    conv.player_names, conv.player_ids = list(names), []
+                    conv.focus_page, conv.page = ctx.page, ctx.page
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent="decline_explain", grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "season_table", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=[f"Is {names[0]} improving or declining over three seasons?",
+                                              f"Does {names[0]} fit my strategy?"] if profile.has_strategy else
+                                   [f"How has {names[0]}'s power changed?"])
+
+        if (is_rank_between(q2) or WHY_RANKED.search(q2)) and len(names) == 2:
+            ranked = rank_between(names, dataset, profile)
+            if ranked is not None:
+                text = ranked.text
+                if WHY_RANKED.search(q2):  # "Why is Witt ranked higher than Freeman?": the user's own ranking first
+                    lead = why_ranked_lead(session or {}, profile, names)
+                    if lead:
+                        text = lead + "\n\n" + text
+                if notes:
+                    text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, ranked.finding or ranked.text, RANK_BETWEEN, "app_data", ["season_table"]))
+                    conv.note_players(ranked.pair, pair=True)
+                    conv.focus_page = ctx.page
+                    conv.recommended = ranked.winner
+                    conv.strategy_id = profile.strategy_id
+                    conv.page = ctx.page
+                    # A saved finding about this comparison is filed under the recommended player.
+                    conv.player_names = [ranked.winner]
+                    conv.player_ids = []
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent=RANK_BETWEEN, grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "rank_between", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["conversation", "strategy"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=ranked.followups)
+
+        # Questions about the selected strategy itself (fit, weaknesses, concentration, next targets, who to move
+        # higher) — answered from the strategy's queue and categories. An active coaching goal keeps its own
+        # candidate list ("show me more" there pages the coach's list).
+        from ami_assistant.strategy_coach import load_coach
+        from ami_assistant.strategy_review import NEXT, STRATEGY_REVIEW, handle_strategy_review
+
+        coaching = isinstance(session, dict) and load_coach(session) is not None
+        if not (coaching and NEXT.search(q2)) and not re.search(r"\b(?:global queue|draft (?:next|now))\b", q2, re.I):
+            last_next = conv.strategy_focus.startswith("next:") and conv.turns and conv.turns[-1].intent == STRATEGY_REVIEW
+            review = handle_strategy_review(session or {}, q2, dataset=dataset, profile=profile, page=ctx.page)
+            if review is not None and review.kind == "next" and re.search(r"\bmore\b", q2, re.I) and last_next:
+                from ami_assistant.strategy_review import candidates, queue_names
+
+                review = candidates(dataset, profile, queue_names(session or {}),
+                                    offset=int(conv.strategy_focus.split(":")[1]) + 6)
+            if review is not None:
+                text = review.text if not notes else "_I took " + "; ".join(notes) + "._\n\n" + review.text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, review.text, STRATEGY_REVIEW, "app_data", ["season_table", "strategy"]))
+                    if review.listed:
+                        conv.note_players(review.listed, listed=True)
+                        conv.player_names, conv.player_ids, conv.subject_player = [], [], ""  # a saved list: general finding
+                        shown = re.search(r"^\s*(\d+)\.", review.text, re.M)
+                        conv.strategy_focus = f"next:{int(shown.group(1)) - 1 if shown else 0}"
+                    elif review.players:
+                        conv.note_players(review.players)
+                        conv.player_names = list(review.players[:1])
+                        conv.player_ids = []
+                    conv.focus_page, conv.page, conv.strategy_id = ctx.page, ctx.page, profile.strategy_id
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent=STRATEGY_REVIEW, grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": f"strategy_review:{review.kind}", "ok": True, "ms": _ms(t_all),
+                                           "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["strategy", "conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=review.followups[:3])
+
+        resp = _ask_core(q2, session_state=session_state, active_page=active_page, dataset=dataset,
+                         provider=provider, remember=remember, entitlement=entitlement)
+        # A draft question with no draft open: keep the honest answer, add what's useful before a draft.
+        if not resp.error and "no draft in progress" in resp.answer.lower():
+            from ami_assistant.research_explain import predraft_addendum
+
+            extra = predraft_addendum(dataset, profile, session or {}, q2)
+            if extra:
+                resp.answer = resp.answer + "\n\n" + extra
+        if notes and not resp.error:
+            resp.answer = "_I took " + "; ".join(notes) + "._\n\n" + resp.answer
+            resp.used_context = list(resp.used_context) + ["conversation"]
+        if remember and session is not None and not resp.error and resp.intent != "strategy_save":
+            conv = load_conversation(session)  # the core may have added a turn
+            listed = _answer_list(dataset, resp.answer)
+            if names:
+                if conv.recommended and conv.recommended not in names:
+                    conv.recommended = ""
+                conv.note_players(names, pair=len(names) == 2)
+                conv.focus_page = ctx.page
+            if len(listed) >= 2:
+                conv.note_players(listed, listed=True)
+                conv.focus_page = ctx.page
+            elif not names and ctx.players and not conv.discussed:
+                conv.note_players([p.split(" (")[0] for p in ctx.players[:1]])
+            conv.strategy_id = profile.strategy_id
+            conv.page = ctx.page
+            save_conversation(session, conv)
+        resp.timings_ms["total_ms"] = _ms(t_all)
+        return resp
+    except Exception:
+        log.exception("AMI conversation layer failed for page %s", active_page)
+        return _ask_core(q, session_state=session_state, active_page=active_page, yearly_df=yearly_df,
+                         dataset=dataset, provider=provider, remember=remember, entitlement=entitlement)
