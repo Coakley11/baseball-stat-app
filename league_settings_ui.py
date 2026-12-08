@@ -71,7 +71,7 @@ def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[st
         try:
             from fantasy_league_context import get_active_league_context
 
-            context = get_active_league_context(session)
+            context = get_active_league_context(session, respect_source_priority=False)  # the official Active League, never a running draft
         except ImportError:
             context = None
     if not isinstance(context, dict):

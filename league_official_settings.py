@@ -390,7 +390,7 @@ def _refresh_caches(session: MutableMapping[str, Any], ctx: Mapping[str, Any]) -
         from fantasy_league_context import get_active_league_context
         from fantasy_settings_context import sync_league_defaults
 
-        active = get_active_league_context(session)  # type: ignore[arg-type]
+        active = get_active_league_context(session, respect_source_priority=False)  # type: ignore[arg-type]
         if isinstance(active, Mapping) and str(active.get("league_context_id")) == str(ctx.get("league_context_id")):
             sync_league_defaults(session, force=True, source_page="league_settings")
     except Exception:
