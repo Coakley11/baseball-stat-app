@@ -57,8 +57,14 @@ def _open(session: dict[str, Any]) -> None:
     session[MODE_KEY] = True
     # Entering from the setup page always starts on the active league (Saved Draft Library).
     session.pop(LEAGUE_ID_KEY, None)
-    session.pop("lgd_league_pick", None)
+    # Never remove a widget's key inside a callback: Streamlit is iterating its widget states then, and the
+    # commissioner's entry crashed with "RuntimeError: dictionary changed size during iteration" (cloud QA
+    # 2026-12-08). The picker's key is cleared at the start of the next render, before the picker is drawn.
+    session[_RESET_PICK] = True
     session.pop(LIBRARY_SYNC_KEY, None)  # load this account's Shared Leagues once per visit
+
+
+_RESET_PICK = "_lgd_reset_league_pick"
 
 
 LIBRARY_SYNC_KEY = "_league_discussion_library_synced"
@@ -284,6 +290,8 @@ def _open_trade_center(session: dict[str, Any]) -> None:
 
 
 def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
+    if session.pop(_RESET_PICK, False):
+        session.pop("lgd_league_pick", None)  # safe here: the picker hasn't been drawn in this run yet
     st.markdown(_CSS, unsafe_allow_html=True)
     top = st.columns([3, 1])
     with top[1]:

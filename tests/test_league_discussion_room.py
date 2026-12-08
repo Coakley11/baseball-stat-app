@@ -510,7 +510,19 @@ class OwnerRequirementTests(unittest.TestCase):
         ui._open(session)
         self.assertTrue(session[ui.MODE_KEY])
         self.assertNotIn(ui.LEAGUE_ID_KEY, session)
+        # The picker's widget key is never removed inside the callback (Streamlit iterates widget states then:
+        # "dictionary changed size during iteration", cloud QA 2026-12-08); the next render clears it first.
+        self.assertEqual(session["lgd_league_pick"], "c-old")
+        self.assertTrue(session[ui._RESET_PICK])
+        from unittest import mock
+
+        with mock.patch.object(ui, "ensure_library_leagues", return_value=""), \
+                mock.patch.object(ui, "restore_account_active_league", return_value=""), \
+                mock.patch.object(ui, "_league_picker"), \
+                mock.patch.object(ui.ld, "resolve_room", return_value=ui.ld.RoomAccess(False, "Sign in")):
+            ui.render_league_discussion_room(mock.MagicMock(), session)
         self.assertNotIn("lgd_league_pick", session)
+        self.assertNotIn(ui._RESET_PICK, session)
 
     def test_switching_league_is_explicit_and_never_touches_draft_progress(self) -> None:
         import pandas as pd
