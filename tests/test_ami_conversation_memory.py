@@ -269,3 +269,20 @@ class EvaluationFindings2(_Store):
         self.ask("Save that finding.")
         p = sp.pending(self.s)
         self.assertEqual((p.kind, p.player), (sp.FINDING, ""))
+
+
+class EvaluationFindings3(_Store):
+    def test_global_queue_moves_are_explained_not_made(self) -> None:
+        before = list(self.s["draft_queue"])
+        r = self.ask("Move Aaron Judge higher in my Global Queue")
+        self.assertIn("AMI doesn't change your Global Queue", r.answer)
+        self.assertEqual(self.s["draft_queue"], before)
+        self.assertIsNone(sp.pending(self.s))
+
+    def test_ranking_page_settings_are_concrete(self) -> None:
+        self.s.update({"leaders_year_range_filter": [2019, 2025], "leaders_sort_stat_filter": "HR",
+                       "leaders_top_n_filter": 25})
+        r = self.ask("What settings would you recommend?", page="Leaderboards")
+        self.assertIn("Recommended setup for Leaderboards", r.answer)
+        self.assertIn("2023–2025", r.answer)
+        self.assertIn("keep automatic", r.answer)

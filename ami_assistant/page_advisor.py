@@ -425,4 +425,42 @@ def advise(question: str, *, session: Mapping[str, Any] | None, page: str, datas
     if (not topics and has_window and contract.control("min_games") is not None and dataset is not None
             and _ADVICE.search(question)):
         return _setup_answer(contract, now, dataset, profile, subject)
+    if contract.control("year_range") is not None and dataset is not None and _ADVICE.search(question):
+        return _ranking_setup_answer(contract, now, dataset, profile)
     return _general_answer(contract, now, profile)
+
+
+_LEAD_STAT = {"power": "HR", "speed": "SB", "balanced": "OPS", "young_value": "OPS", "scarcity": "OPS",
+              "league_categories": "OPS"}
+
+
+def _ranking_setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile: StrategyProfile) -> Advice:
+    """Leaderboards / Career Totals / Historical Explorer: concrete settings for draft research (evaluation
+    2026-12-07: these answered with the control list only)."""
+    latest = int(ds.latest_season)
+    lo = latest - 2
+    lead = next((_LEAD_STAT[o] for o in profile.objectives if o in _LEAD_STAT), "OPS")
+    yr = now.get("year_range")
+    sort_now = now.get("sort") or "page default"
+    rows = ["| Setting | Now | Suggested |", "|---|---|---|",
+            f"| {contract.control('year_range').label} | {f'{yr[0]}–{yr[1]}' if yr else 'page default'} | "
+            f"**{lo}–{latest}** |",
+            f"| {contract.control('sort').label if contract.control('sort') else 'Sort by'} | {sort_now} | **{lead}**"
+            + (" (then BA)" if lead == "OPS" and profile.wants("balanced") else "") + " |"]
+    if contract.control("top_n") is not None:
+        rows.append(f"| {contract.control('top_n').label} | {now.get('top_n')} | **50** |")
+    rows.append("| Stat minimum filters → Min AB | automatic for rate stats | **keep automatic** |")
+    single = contract.page == "Historical Explorer"
+    why = [f"- The last three seasons ({lo}–{latest}) reflect current roles and skills; older seasons describe a "
+           "different version of many players.",
+           f"- {lead} is the clearest single measure for {profile.label() or 'a general draft'}.",
+           "- Ranking by BA/OBP/SLG/OPS sets Min AB to a qualified minimum automatically, so part-time hitters with a "
+           "few great weeks don't top the list" + (" (one full season's worth on this page, since rows are single "
+           "seasons)." if single else ".")]
+    if contract.control("top_n") is not None:
+        why.append("- 50 rows shows the depth of the position or category, not just the stars.")
+    parts = [f"**Recommended setup for {contract.page}**", "\n".join(rows), "**Why**", "\n".join(why),
+             f"_{_strategy_line(profile)}_", "_I haven't changed anything — these are the page's own controls._"]
+    return Advice("\n\n".join(parts), ["setup"], ["Who led in OPS over the last three seasons?",
+                                                  "Show me the best fits for my strategy"],
+                  ["page", "page_settings", "strategy"])

@@ -378,6 +378,17 @@ def ask(
                 q2 = _MY_QUEUE.sub(f"in my {profile.name} strategy", q2, count=1)
                 notes.append(f"“my queue” as the ranked queue of your selected strategy **{profile.name}** "
                              "(say “Global Queue” for that one)")
+        # "Move Judge higher in my Global Queue": AMI never changes the Global Queue — say so plainly, with where.
+        if _GLOBAL.search(q2) and re.search(r"\b(?:move|bump|raise|lower|drop|put|add|remove|pin|unpin|re-?order)\b",
+                                            q2, re.I):
+            text = ("**AMI doesn't change your Global Queue.** Edit it yourself on **Draft Strategy · PRO** (its "
+                    "**Global Queue** tab), or copy a strategy's order into it with **Replace Global Queue with This "
+                    "Strategy**, which shows the change and asks first. " +
+                    (f"I can propose the same change to your selected strategy **{profile.name}** — say “move him "
+                     "higher in my queue”." if profile.has_strategy else ""))
+            return AmiResponse(answer=text, intent="action_request", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
         names = _resolved_names(dataset, q2)
 
         if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
