@@ -1,0 +1,25 @@
+# Baseball Explorer browser-test VM: the app's requirements.txt (Streamlit Cloud runtime: Python 3.12)
+# plus the test tools. Exact resolved versions are written to /srv/bb/venvs/py312/freeze.txt at provision time
+# and copied back to remote/freeze-<date>.txt locally.
+setuptools>=65.5.0,<81
+streamlit==1.59.1
+starlette==0.52.1
+uvicorn>=0.30.0,<1.0.0
+streamlit-sortables>=0.3.1,<0.5.0
+numpy>=2.1.0,<2.3.0
+pandas>=2.2.0,<2.3.0
+pyarrow>=17.0.0,<20.0.0
+scipy>=1.14.0,<1.16.0
+scikit-learn>=1.5.0,<1.7.0
+matplotlib>=3.8.0,<3.10.0
+plotly>=5.24.0,<6.0.0
+statsmodels>=0.14.0,<0.15.0
+requests>=2.31.0,<3.0.0
+pybaseball
+openpyxl
+xlsxwriter
+supabase>=2.0.0,<3.0.0
+# test tools (same versions as the laptop's test environment)
+playwright==1.60.0
+pytest>=8,<9
+pytest-timeout

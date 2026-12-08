@@ -1,0 +1,7 @@
+[Unit]
+Description=Baseball browser-test job folder cleanup
+
+[Service]
+Type=oneshot
+Environment=RETENTION_HOURS=72
+ExecStart=/srv/bb/bin/cleanup.sh

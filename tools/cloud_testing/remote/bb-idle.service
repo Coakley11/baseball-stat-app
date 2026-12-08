@@ -1,0 +1,7 @@
+[Unit]
+Description=Baseball browser-test VM idle shutdown check
+
+[Service]
+Type=oneshot
+Environment=IDLE_MINUTES=20 MAX_UPTIME_HOURS=10
+ExecStart=/srv/bb/bin/idle_check.sh

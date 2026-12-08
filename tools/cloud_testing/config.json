@@ -1,0 +1,23 @@
+{
+  "project": "project-53880899-a229-48d1-a07",
+  "billing_account": "01FB40-4D53B8-0AC0CA",
+  "region": "us-east1",
+  "zone": "us-east1-b",
+  "vm": "bb-browser-1",
+  "machine_type": "e2-standard-4",
+  "disk_gb": 30,
+  "image_family": "ubuntu-2404-lts-amd64",
+  "image_project": "ubuntu-os-cloud",
+  "network": "bb-net",
+  "subnet": "bb-subnet",
+  "subnet_range": "10.30.0.0/24",
+  "network_tag": "bb-browser",
+  "iap_range": "35.235.240.0/20",
+  "max_parallel": 2,
+  "default_max_minutes": 60,
+  "default_mem_gb": 6,
+  "budget_usd": 50,
+  "rate_vm_per_hour": 0.134,
+  "rate_ip_per_hour": 0.005,
+  "rate_disk_per_gb_month": 0.1
+}
