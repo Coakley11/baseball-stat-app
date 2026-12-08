@@ -62,3 +62,20 @@ warning. Never commit or print them.
 
 `python bb_admin.py network && python bb_admin.py create && python bb_admin.py provision`
 (provision is idempotent; re-run after changing `remote/`). Never run a second budget: one exists.
+
+## Measured capacity (2026-12-08, `bench_capacity.py`)
+
+The same signed-out browser workload: 6 pages and 6 AMI questions.
+
+| Copies at once | Time per job | CPU per job | Peak memory per job |
+|---|---|---|---|
+| 1 | 85 s | 103 CPU-s | 2.1 GB |
+| 2 | 82–83 s | ~105 CPU-s | 1.6 GB |
+| 3 | 90–95 s (+8–12%) | ~116 CPU-s | 1.5 GB |
+
+Uploads stagger job starts by about 40 s, so the 3× round overlapped only partly.
+
+A heavy signed-in AMI job running next to the 155-file regression took 14 minutes instead of 10 (+40%). Music QA's
+measurement on the same machine type: 3 heavy jobs saturate the CPU.
+
+**Keep `max_parallel = 2`** for heavy jobs: signed-in multi-step, multi-account or long regressions.

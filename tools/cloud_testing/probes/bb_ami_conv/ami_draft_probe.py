@@ -77,10 +77,11 @@ def stored_draft():
     req = _ur.Request(f"{url}/rest/v1/suite_app_current_state?{q}", headers={"apikey": key, "Authorization": f"Bearer {key}"})
     rows = _json.loads(_ur.urlopen(req, timeout=30).read() or b"[]")
     lds = (((rows[0] if rows else {}).get("metrics") or {}).get("full_session") or {}).get("live_draft_state") or {}
-    me = str(lds.get("user_team") or "")
+    cfg = lds.get("config") if isinstance(lds.get("config"), dict) else {}
+    me = str(cfg.get("user_team") or cfg.get("your_team") or lds.get("user_team") or lds.get("your_team") or "")
     board = [e for e in lds.get("draft_board") or [] if isinstance(e, dict)]
-    mine = [e for e in board if me and str(e.get("team") or e.get("Team") or "") == me]
-    return len(mine), len(board)
+    teams = [str(e.get("team") or e.get("Team") or e.get("drafting_team") or e.get("fantasy_team") or "") for e in board]
+    return me, teams
 
 
 def close_sidebar(pg):
@@ -107,15 +108,11 @@ def pause(pg, on=True):
 
 
 def strategy_queue_order(pg):
-    open_strategy(pg, STRAT)
-    try:
-        pg.locator('[data-testid="stMain"] [role="tab"]').filter(has_text="Queue").first.click(); idle(pg)
-    except Exception:
-        pass
-    t = main_text(pg)
-    pos = [(t.find(n), n) for n in QUEUE if t.find(n) >= 0]
-    return [n for _p, n in sorted(pos)]
-
+    """The saved strategy's ranked queue, read back through AMI's read-only strategy tool (authoritative)."""
+    a, _ = ask(pg, f"What players are in my {STRAT} strategy?", "Draft Strategy")
+    body = a.split("You asked:")[-1]
+    pos = sorted((body.find(n), n) for n in QUEUE if body.find(n) >= 0)  # the answer lists only this queue
+    return [n for _i, n in pos]
 
 def panel_controls(pg, where):
     """Open the Draft Strategy expander and read its control labels (Part 9)."""
@@ -180,6 +177,10 @@ with sync_playwright() as pw:
     state = {}
 
     def start_draft():
+        nav(A, "Draft Room Simulator")
+        if press(A, r"Delete Live Draft Room draft", 15):
+            log("deleted the earlier QA live draft (app's own Delete control; simulator board untouched)",
+                press(A, r"^Delete Live Draft$", 20))
         nav(A, "Live Draft Room")
         ph = wait_phase(A, ("setup", "ready", "active"), 180)
         if ph in ("ready", "active"):
@@ -219,7 +220,7 @@ with sync_playwright() as pw:
         # count in the stored draft is unchanged across the questions.
         press(A, r"Draft Player", 8)
         time.sleep(6)
-        mine_before, total_before = stored_draft()
+        me, teams_before = stored_draft()
         before = pick_no(A)
         for q in QS:
             a, c = ask(A, q, "Live Draft Room")
@@ -228,10 +229,11 @@ with sync_playwright() as pw:
             log(f"E-{tag} '{q}' answered from the live draft", bool(a) and not bad, context=c[:90])
         nav(A, "Live Draft Room"); wait_phase(A, ("active",), 120)
         time.sleep(6)
-        mine_after, total_after = stored_draft()
-        log(f"E-{tag} AMI made no pick for my team (stored draft: my picks unchanged)", mine_after == mine_before,
-            my_picks_before=mine_before, my_picks_after=mine_after, all_picks_before=total_before,
-            all_picks_after=total_after, page_pick_before=before, page_pick_after=pick_no(A))
+        me2, teams_after = stored_draft()
+        new = teams_after[len(teams_before):]
+        log(f"E-{tag} no pick for my team while AMI was asked (stored draft: picks made meanwhile)",
+            bool(me) and me not in new, my_team=me, picks_made_meanwhile_by=new, picks_before=len(teams_before),
+            picks_after=len(teams_after), page_pick_before=before, page_pick_after=pick_no(A))
         return out
 
     def scenario_e():
