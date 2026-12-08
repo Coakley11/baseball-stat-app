@@ -591,6 +591,20 @@ def ask(
         if notes and not resp.error:
             resp.answer = "_I took " + "; ".join(notes) + "._\n\n" + resp.answer
             resp.used_context = list(resp.used_context) + ["conversation"]
+        if remember and session is not None and not resp.error and resp.intent == "strategy_save":
+            # A proposal built by the existing handlers ("Add Francisco Lindor to my strategy"): its player is now
+            # the one under discussion, so "put him first" means him (cloud QA 2026-12-08: it meant the previous one).
+            from ami_assistant.strategy_proposals import pending as _pending_after
+
+            _pa = _pending_after(session)
+            touched = [n for n in ([_pa.player] if _pa and _pa.player else
+                                   [op.get("name") for op in (_pa.ops if _pa else [])]) if n]
+            if touched:
+                conv = load_conversation(session)
+                conv.note_players(list(dict.fromkeys(touched))[:3])
+                conv.player_names, conv.player_ids = [touched[0]], []
+                conv.focus_page = ctx.page
+                save_conversation(session, conv)
         if remember and session is not None and not resp.error and resp.intent != "strategy_save":
             conv = load_conversation(session)  # the core may have added a turn
             listed = _answer_list(dataset, resp.answer)

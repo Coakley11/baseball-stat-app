@@ -196,6 +196,28 @@ class NotesRankingsPins(_Store):
         self.assertIn("francisco lindor", self.stored()["pins"])
         self.assertEqual(self.queue().count("Francisco Lindor"), 1)
 
+    def test_him_after_an_add_is_the_added_player(self) -> None:
+        # Cloud QA 2026-12-08: "Add Francisco Lindor …" then "Put him first and pin him" moved José Ramírez.
+        self.ask("Add a note to José Ramírez saying I chose him because he's balanced.")
+        self.confirm()
+        self.ask("Add Francisco Lindor to my strategy.")
+        self.confirm()
+        r = self.ask("Put him first and pin him.")
+        self.assertIn("Francisco Lindor", r.answer)
+        self.confirm()
+        self.assertEqual(self.queue()[0], "Francisco Lindor")
+        self.assertIn("francisco lindor", self.stored()["pins"])
+
+    def test_notes_question_without_the_strategy_name_after_reload(self) -> None:
+        # Cloud QA 2026-12-08: after a reload (fresh conversation) this answered with a career profile.
+        self.ask("Add a note to José Ramírez saying I chose him because he's balanced.")
+        self.confirm()
+        from ami_assistant.conversation import SESSION_KEY
+
+        self.s.pop(SESSION_KEY, None)
+        r = self.ask("What notes do I have about Jose Ramirez?")
+        self.assertIn("I chose him because he's balanced", r.answer)
+
     def test_already_present_not_duplicated(self) -> None:
         r = self.ask("Add Jose Ramirez to my strategy.")
         self.assertIn("already in this strategy", r.answer)

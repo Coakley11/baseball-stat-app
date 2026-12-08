@@ -892,6 +892,10 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
             if not re.search(rf"\bmy\s+{re.escape(name)}\s+strategy\b", rewritten, re.I):
                 rewritten = re.sub(rf"\b(?:the|my|this)?\s*{re.escape(name)}\s+(?:draft\s+)?strategy\b",
                                    f"my {name} strategy", rewritten, flags=re.I)
+            if not re.search(rf"\bmy\s+{re.escape(name)}\s+strategy\b", rewritten, re.I):
+                # "What notes do I have about Jose Ramirez?" names no strategy; the existing reader needs one
+                # (cloud QA 2026-12-08: after a reload it answered with his career profile).
+                rewritten = rewritten.rstrip(" ?.!") + f" in my {name} strategy?"
             return ("", "delegate", rewritten)
         text = answer_read(session, req, question, dataset)
         return (text, READ_INTENT, "")
