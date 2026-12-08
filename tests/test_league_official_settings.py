@@ -114,6 +114,22 @@ class Changing(unittest.TestCase):
         self.assertNotIn(los.OFFICIAL_KEY, get_league_context(s, "ctx-robbins"))
 
 
+class SharedFailure(unittest.TestCase):
+    def test_failed_share_changes_nothing(self) -> None:
+        s = _session(projection_window=3)
+        store = mock.Mock(); store.load.return_value = {"league_id": "L1", "commissioner_user_id": "uid-commish"}
+        with mock.patch("fantasy_shared_league_store.get_shared_league_store", return_value=store), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="L1"), \
+                mock.patch("fantasy_shared_league_authz.is_league_commissioner", return_value=True), \
+                mock.patch("fantasy_shared_league_store.push_league_context_to_shared", return_value=None):
+            out = los.save_official_settings(s, "ctx-robbins", {"projection_window": 5})
+        self.assertFalse(out["ok"])
+        self.assertIn("nothing was changed", out["message"])
+        ctx = get_league_context(s, "ctx-robbins")
+        self.assertEqual(ctx["scoring_settings"]["projection_window"], 3)
+        self.assertNotIn(los.OFFICIAL_KEY, ctx)
+
+
 class SharedSync(unittest.TestCase):
     def test_pull_applies_newer_version_only(self) -> None:
         local = {"scoring_settings": {"projection_window": 3}, los.OFFICIAL_KEY: {"version": 2}}

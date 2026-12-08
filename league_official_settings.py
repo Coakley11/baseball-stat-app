@@ -315,6 +315,18 @@ def save_official_settings(session: MutableMapping[str, Any], context_id: str, c
     if lock and any(f in changed for f in SCORING_FIELDS):
         return {"ok": False, "message": lock + " Projection defaults can still be changed."}
 
+    original = copy.deepcopy(ctx)
+    # A shared league: the stored league decides the next version (this copy may be behind), and is updated first-class.
+    lid, stored_before = "", None
+    try:
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_shared_league_store import get_shared_league_store
+
+        lid = resolve_canonical_league_id(ctx) or ""
+        stored_before = get_shared_league_store().load(lid) if lid else None
+    except Exception:
+        return {"ok": False, "message": "The league couldn't be reached just now. Nothing was changed — try again."}
+    stored_version = int(((stored_before or {}).get(OFFICIAL_KEY) or {}).get("version") or 0)
     ctx = copy.deepcopy(ctx)
     scoring = dict(ctx.get("scoring_settings") or {})
     after = {**{k: current[k] for k in FIELD_LABELS}, **norm}
@@ -325,7 +337,7 @@ def save_official_settings(session: MutableMapping[str, Any], context_id: str, c
         if f in norm:
             scoring[f] = copy.deepcopy(norm[f])
     ctx["scoring_settings"] = scoring
-    version = int(current["version"]) + 1
+    version = max(int(current["version"]), stored_version) + 1
     stamp = _now()
     uid = _user_id(session)
     ctx[OFFICIAL_KEY] = {"version": version, "updated_at": stamp, "updated_by_user_id": uid,
@@ -338,25 +350,25 @@ def save_official_settings(session: MutableMapping[str, Any], context_id: str, c
     history.append(entry)
     ctx[HISTORY_KEY] = history[-HISTORY_CAP:]
     upsert_league_context(session, ctx)  # type: ignore[arg-type]
-    _refresh_caches(session, ctx)
 
     shared_note = ""
-    try:
-        from fantasy_shared_league_store import get_shared_league_store, push_league_context_to_shared
-        from fantasy_league_identity import resolve_canonical_league_id
+    if isinstance(stored_before, dict) and stored_before:
+        ok_shared = False
+        try:
+            from fantasy_shared_league_store import get_shared_league_store, push_league_context_to_shared
 
-        lid = resolve_canonical_league_id(ctx)
-        if lid and get_shared_league_store().load(lid):
             saved = push_league_context_to_shared(session, ctx)  # type: ignore[arg-type]
             stored = get_shared_league_store().load(lid) or {}
-            if not saved or int((stored.get(OFFICIAL_KEY) or {}).get("version") or 0) != version:
-                shared_note = (" Saved on this account, but the shared league couldn't be updated — other managers "
-                               "won't see it yet. Try again.")
-                return {"ok": False, "message": "The league settings were not shared." + shared_note,
-                        "changed": changed, "version": version}
-            shared_note = " Every manager in the league now uses these settings."
-    except Exception:
-        shared_note = " Saved on this account; the shared league couldn't be reached to share it — try again."
+            ok_shared = bool(saved) and int((stored.get(OFFICIAL_KEY) or {}).get("version") or 0) == version
+        except Exception:
+            ok_shared = False
+        if not ok_shared:
+            # Never leave this manager's copy different from the league's: put the original back.
+            upsert_league_context(session, original)  # type: ignore[arg-type]
+            return {"ok": False, "message": "The shared league couldn't be updated, so nothing was changed — try "
+                                             "again.", "changed": {}, "version": current["version"]}
+        shared_note = " Every manager in the league now uses these settings."
+    _refresh_caches(session, ctx)
     try:
         from baseball_persistent_state import force_save_baseball_state
 
