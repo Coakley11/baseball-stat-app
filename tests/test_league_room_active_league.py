@@ -73,3 +73,23 @@ class RestoreFromAccount(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoomSwitchUsesLibraryActivation(unittest.TestCase):
+    """Cloud QA 2026-12-08: the room's league picker activated only the league context; the next render put the
+    old league back. It now uses Saved Draft Library's activation (saved draft + context + account preference)."""
+
+    def test_switch_goes_through_the_library_activation(self) -> None:
+        from unittest import mock
+
+        import league_discussion as ld
+
+        s = {"_suite_auth_user_id": "uid"}
+        ctx = {"league_context_id": "archive:room-50rjb0", "league_name": "QA Security S"}
+        with mock.patch("draft_archive_state.get_draft_archive", return_value={"draft_id": "room-50rjb0"}), \
+                mock.patch("account_fantasy_preferences.activate_library_selection_and_sync_preferences",
+                           return_value={"entry": {"draft_id": "room-50rjb0"}, "context": ctx}) as act:
+            ok, name = ld.switch_active_league(s, "archive:room-50rjb0")
+        self.assertTrue(ok)
+        self.assertEqual(name, "QA Security S")
+        self.assertEqual(act.call_args.kwargs["draft_id"], "room-50rjb0")

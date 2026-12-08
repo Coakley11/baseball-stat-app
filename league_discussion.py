@@ -277,10 +277,32 @@ def switch_active_league(session: MutableMapping[str, Any], league_context_id: s
 
     Draft progress is never touched: activation doesn't write boards, picks, queues or Live Draft rooms,
     and while a draft is in progress the draft's own team/format settings are kept as they were."""
-    from fantasy_league_context import activate_league_context
+    from fantasy_league_context import activate_league_context, get_league_context
 
     keep = {k: session.get(k) for k in DRAFT_SETTING_KEYS} if draft_in_progress(session) else None
-    ctx = activate_league_context(session, league_context_id)
+    # The same activation as Saved Draft Library → Set Active: the saved draft, its league context and the account
+    # preference together. Activating only the context was undone on the next render (cloud QA 2026-12-08: the room
+    # said "Active league is now …" but stayed on the old league).
+    ctx = None
+    draft_id = _archive_for_context(session, league_context_id)
+    if draft_id:
+        try:
+            from account_fantasy_preferences import activate_library_selection_and_sync_preferences
+            from fantasy_context_source import (
+                USE_LIVE_DRAFT_AS_FANTASY_CONTEXT_KEY,
+                USE_SIMULATOR_BOARD_AS_FANTASY_CONTEXT_KEY,
+            )
+
+            session[USE_LIVE_DRAFT_AS_FANTASY_CONTEXT_KEY] = False
+            session[USE_SIMULATOR_BOARD_AS_FANTASY_CONTEXT_KEY] = False
+            result = activate_library_selection_and_sync_preferences(session, draft_id=draft_id,
+                                                                     reason="league_room_switch")
+            if result.get("entry"):
+                ctx = result.get("context") or get_league_context(session, league_context_id)
+        except ImportError:
+            ctx = None
+    if ctx is None:
+        ctx = activate_league_context(session, league_context_id)
     if keep is not None:
         for k, v in keep.items():
             if v is None:
@@ -292,4 +314,20 @@ def switch_active_league(session: MutableMapping[str, Any], league_context_id: s
     session.pop(ROOM_LEAGUE_KEY, None)  # the room now simply follows the active league
     session.pop(CACHE_KEY, None)
     meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
-    return True, str(meta.get("league_name") or ctx.get("name") or "the league")
+    return True, str(meta.get("league_name") or ctx.get("league_name") or ctx.get("display_name") or ctx.get("name")
+                     or "the league")
+
+
+def _archive_for_context(session: MutableMapping[str, Any], league_context_id: str) -> str:
+    """The saved draft behind a league context ("archive:<draft id>", or the archive that points at it)."""
+    cid = str(league_context_id or "").strip()
+    try:
+        from draft_archive_state import get_draft_archive, list_draft_archives
+    except ImportError:
+        return ""
+    if cid.startswith("archive:") and get_draft_archive(session, cid[len("archive:"):]):  # type: ignore[arg-type]
+        return cid[len("archive:"):]
+    for entry in list_draft_archives(session):  # type: ignore[arg-type]
+        if str(entry.get("league_context_id") or "") == cid:
+            return str(entry.get("draft_id") or "")
+    return ""
