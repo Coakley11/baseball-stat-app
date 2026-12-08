@@ -91,6 +91,28 @@ def ask(
                     context_summary=ctx.summary(), timings_ms=timings, provider="deterministic",
                 )
 
+        # Page settings ("What min filters should I use?", "Should I use three or four seasons?", "Should I
+        # increase the trend weight?"): answered from the current page's control contract, its current values,
+        # the app's data and the active strategy. Only on pages with a contract; never changes a setting.
+        from ami_assistant.page_advisor import PAGE_SETTINGS, advise
+
+        t = time.perf_counter()
+        advice = advise(q, session=session, page=ctx.page, dataset=dataset, page_players=ctx.players)
+        if advice is not None:
+            timings["page_settings_ms"] = _ms(t)
+            timings["total_ms"] = _ms(t_all)
+            if remember and session_state is not None:
+                conv.remember(intent=PAGE_SETTINGS, page=ctx.page)
+                conv.add_turn(Turn(q, advice.text, PAGE_SETTINGS, "app_data", ["page_contract"]))
+                save_conversation(session_state, conv)
+            return AmiResponse(
+                answer=advice.text, intent=PAGE_SETTINGS, grounding="app_data",
+                grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                tools=[{"tool": "page_settings_advice", "ok": True, "ms": timings["page_settings_ms"], "error_code": ""}],
+                context_summary=ctx.summary(), used_context=advice.used_context, timings_ms=timings,
+                provider="deterministic", followups=advice.followups[:3],
+            )
+
         # A6: live-draft questions (available-only category leaders, strategy fit, now-or-wait, category
         # standing, pick effect, alternatives) and positional depth. Read-only; never drafts or queues.
         if session_state is not None:
