@@ -17,6 +17,85 @@ MLB_HEADSHOT_URL = (
 )
 
 _CACHE_FILENAME = "player_mlbam_cache.json"
+
+# ---------------------------------------------------------------------------------------------------- photo source
+# 2026 MLB lockout: img.mlbstatic.com serves the same generic home-plate image for every player id (checked
+# 2026-12-08). Showing that image for every player says nothing, so while MLB withholds photos each player gets an
+# initials + position badge instead. The MLB id lookup and URLs are kept: when MLB serves real photos again the
+# automatic check sees different images for different players and photos come back without a code change.
+#   BASEBALL_PLAYER_PHOTOS = auto (default) | mlb (always MLB URLs) | initials (always badges)
+PHOTO_MODE_ENV = "BASEBALL_PLAYER_PHOTOS"
+_PROBE_IDS = (592450, 660271)  # Aaron Judge, Shohei Ohtani: two players whose real photos always differ
+_PROBE_TTL_SEC = 6 * 3600
+_probe_state: dict[str, Any] = {"t": 0.0, "generic": False}
+
+
+def _probe_mlb_generic() -> bool:
+    """True when MLB serves byte-identical images for two different players (photos withheld). Network errors →
+    False (keep MLB URLs; the browser fetches them itself)."""
+    import hashlib
+    import urllib.request
+
+    digests = []
+    for pid in _PROBE_IDS:
+        try:
+            req = urllib.request.Request(MLB_HEADSHOT_URL.format(size=60, mlbam_id=pid),
+                                         headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=3) as resp:  # noqa: S310 - fixed https MLB host
+                digests.append(hashlib.md5(resp.read()).hexdigest())  # noqa: S324 - equality check only
+        except Exception:
+            return False
+    return len(digests) == 2 and digests[0] == digests[1]
+
+
+def mlb_photos_withheld() -> bool:
+    """Whether to show initials badges instead of MLB URLs (env override, else a cached check every 6 hours)."""
+    import os
+    import sys
+    import time
+
+    mode = str(os.environ.get(PHOTO_MODE_ENV) or "auto").strip().lower()
+    if mode == "mlb":
+        return False
+    if mode == "initials":
+        return True
+    if "pytest" in sys.modules and os.environ.get("BASEBALL_PHOTO_PROBE") != "1":
+        return False  # tests never touch the network; they set the mode explicitly
+    now = time.time()
+    if now - float(_probe_state["t"]) > _PROBE_TTL_SEC:
+        _probe_state["generic"] = _probe_mlb_generic()
+        _probe_state["t"] = now
+    return bool(_probe_state["generic"])
+
+
+_BADGE_COLORS = ("#1e3a5f", "#24557a", "#2f5d50", "#5b4b8a", "#7a4b2a", "#3f4a5a", "#6b2f3f", "#2d4f6b")
+
+
+def initials_from_name(name: str | None) -> str:
+    parts = [p for p in re.split(r"[\s.]+", str(name or "").strip()) if p and p.lower() not in ("jr", "sr", "ii", "iii", "iv")]
+    if not parts:
+        return "?"
+    return (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
+
+
+def initials_badge_url(name: str | None, position: str | None = None) -> str:
+    """A self-contained SVG data URI: the player's initials, his position underneath, on a colour picked from the
+    name (stable, so the same player always looks the same). No network, no third-party image."""
+    import hashlib
+    import urllib.parse
+
+    ini = html.escape(initials_from_name(name))
+    pos = html.escape(str(position or "").strip().upper()[:5])
+    color = _BADGE_COLORS[int(hashlib.md5(str(name or "").encode("utf-8")).hexdigest(), 16) % len(_BADGE_COLORS)]  # noqa: S324
+    y = "47" if pos else "50"
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+           f'<circle cx="50" cy="50" r="50" fill="{color}"/>'
+           f'<text x="50" y="{y}" dy=".35em" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" '
+           f'font-size="36" font-weight="700" fill="#ffffff">{ini}</text>'
+           + (f'<text x="50" y="76" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="15" '
+              f'font-weight="600" fill="#dbe7f5">{pos}</text>' if pos else "")
+           + "</svg>")
+    return "data:image/svg+xml;utf8," + urllib.parse.quote(svg, safe="")
 _PEOPLE_PHOTO_COLS = ("playerID", "nameFirst", "nameLast", "birthYear", "bbrefID", "retroID")
 
 
@@ -414,12 +493,23 @@ def get_player_photo_info(
     )
     url = mlb_headshot_url(resolved, size=image_size) if resolved else None
     fallback_reason = resolve_source if url else resolve_source
+    position = None
+    if row is not None:
+        raw_pos = _scalar_row_value(row, "Primary Position", "Pos", "position", "Position", "POS")
+        position = str(raw_pos).strip() if raw_pos is not None and str(raw_pos).strip() not in ("", "nan") else None
+    kind = "mlb" if url else "none"
+    mlb_url = url
+    if url and mlb_photos_withheld():
+        # MLB serves one generic image for everyone: a badge that tells players apart instead (2026 lockout).
+        url, kind, fallback_reason = initials_badge_url(full_name, position), "initials", "mlb_photos_withheld"
     return {
         "player_id": str(player_id or "").strip() or None,
         "full_name": str(full_name or "").strip() or None,
         "mlbam_id": resolved,
         "headshot_url": url,
         "has_photo": bool(url),
+        "photo_kind": kind,
+        "mlb_headshot_url": mlb_url,
         "resolve_source": resolve_source,
         "fallback_reason": fallback_reason,
     }
