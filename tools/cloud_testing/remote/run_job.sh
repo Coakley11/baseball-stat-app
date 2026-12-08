@@ -37,6 +37,15 @@ NSERV=$(j .servers); [ -z "$NSERV" ] && NSERV=1
 T0=$(date +%s)
 echo "running" > "$JOB/status"
 
+# Submitted with --qa-secrets but nothing arrived (seen 2026-12-08, ami-draft-2): stop now with a clear error rather
+# than run a signed-in test without its credentials.
+if [ "$(j .qa_secrets)" = "true" ] && [ ! -f "$JOB/secrets/secrets.toml" ]; then
+  echo "QA secrets were requested but not delivered to this job" > "$OUT/error.txt"
+  echo "failed" > "$JOB/status"
+  jq -n --arg id "$(j .id)" '{id:$id, rc:4, error:"qa secrets requested but not delivered"}' > "$OUT/result.json"
+  tar -C "$JOB" -czf "$JOB/result.tgz" out
+  exit 4
+fi
 if [ -d "$JOB/secrets" ]; then
   mkdir -p "$JOB/code/.streamlit"
   [ -f "$JOB/secrets/secrets.toml" ] && install -m 600 "$JOB/secrets/secrets.toml" "$JOB/code/.streamlit/secrets.toml"
