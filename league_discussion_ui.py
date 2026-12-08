@@ -733,7 +733,7 @@ def _league_picker(st: Any, session: dict[str, Any]) -> None:
     try:
         from fantasy_league_context import get_active_league_context
 
-        active = str((get_active_league_context(session) or {}).get("league_context_id") or "")
+        active = str((get_active_league_context(session, respect_source_priority=False) or {}).get("league_context_id") or "")
     except ImportError:
         active = ""
     if not session.get(LEAGUE_ID_KEY):  # following the active league: keep the picker on it
@@ -752,7 +752,7 @@ def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess)
         from fantasy_league_identity import resolve_canonical_league_id
     except ImportError:
         return
-    if str(resolve_canonical_league_id(get_active_league_context(session)) or "") == access.league_id:
+    if str(resolve_canonical_league_id(get_active_league_context(session, respect_source_priority=False)) or "") == access.league_id:
         return
     ctx_id = next((c[2] for c in league_choices(session) if c[0] == access.league_id), "")
     if ctx_id:
