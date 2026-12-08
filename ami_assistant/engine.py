@@ -512,6 +512,35 @@ def ask(
                                    timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
                                    followups=ranked.followups)
 
+        # "Find strong RBI producers with a minimum .260 batting average" (Scenario E, cloud QA 2026-12-08: these fell
+        # to the generic reply). Named categories + floors, ranked over the effective window. Not while coaching.
+        from ami_assistant import category_research as cres
+        from ami_assistant.strategy_coach import load_coach as _load_coach
+
+        if not names and not (isinstance(session, dict) and _load_coach(session) is not None) and \
+                cres.is_category_research(q2):
+            from ami_assistant.strategy_review import _resolve, queue_names
+
+            queued = tuple(pid for pid in (_resolve(dataset, n) for n in queue_names(session or {})) if pid)
+            found = cres.answer(q2, dataset=dataset, session=session, exclude_ids=queued)
+            if found is not None:
+                text = found.text if not notes else "_I took " + "; ".join(notes) + "._\n\n" + found.text
+                if queued:
+                    text += "\n\n_Players already in your selected strategy are left out._"
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, text, "category_research", "app_data", ["season_table"]))
+                    if found.listed:
+                        conv.note_players(found.listed, listed=True)
+                        conv.player_names, conv.player_ids = [], []
+                    conv.focus_page, conv.page = ctx.page, ctx.page
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent="category_research", grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "candidate_ranking", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["settings", "conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=found.followups[:3])
+
         # Questions about the selected strategy itself (fit, weaknesses, concentration, next targets, who to move
         # higher) — answered from the strategy's queue and categories. An active coaching goal keeps its own
         # candidate list ("show me more" there pages the coach's list).

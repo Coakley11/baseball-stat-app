@@ -237,6 +237,10 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
     if strategies is None:
         # Not available to this account (Free plan / signed out): the existing handlers say why.
         return None
+    if not strategies and (note_request or (edit and (named_cue or _QUEUE_WORD.search(q)))):
+        # A note / ranking request with no saved strategy: say that, never the waiver/roster wording (cloud QA
+        # 2026-12-08: "Add a note … because he's balanced" with no strategies answered "I can't add a waiver player").
+        return StrategyRequest("no_strategies", None, "")
     live_ids = {str(s.get("id")) for s in strategies}
     if selected and selected not in live_ids:
         return None  # the open strategy was deleted elsewhere or never saved: the existing reader labels that
@@ -866,6 +870,10 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
                     "name. Nothing has been changed.", CLARIFY_INTENT, "")
         names = ", ".join(f"**{clean_text(s.get('name'), 60)}**" for s in req.candidates)
         return (f"Which strategy do you mean: {names}? Nothing has been changed.", CLARIFY_INTENT, "")
+    if req.kind == "no_strategies":
+        return ("You don't have a saved Draft Strategy yet, so there's nowhere to keep that note or ranking. Create one "
+                "on **Draft Strategy · PRO** (start empty or from your Global Queue), then ask again — I'll show the "
+                "change for you to confirm before anything is saved.", READ_INTENT, "")
     if req.kind == "unknown_strategy":
         names = "; ".join(f"**{clean_text(s.get('name'), 60)}**" for s in req.candidates) or "none yet"
         return (f"I couldn't find a saved strategy by that name. Your strategies: {names}.", READ_INTENT, "")

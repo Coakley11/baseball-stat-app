@@ -248,8 +248,8 @@ _FLOOR_WORDS = {"ops": "OPS", "obp": "OBP", "on base": "OBP", "on-base": "OBP", 
                 "slugging": "SLG", "slg": "SLG"}
 _FLOOR_STAT = r"(?:ops|obp|on[- ]base(?: percentage)?|batting average|average|avg|slugging|slg)"
 _FLOOR_RE = re.compile(
-    rf"\b(?:without|not|n't|never|no)\b[\w\s']{{0,24}}?\b(?:sacrific\w*|hurt\w*|los\w*|giv\w* up|tank\w*|kill\w*|cost\w*|drop\w*)"
-    rf"(?:\s+(?:my|our|the|much|any|too|a lot of))*\s+(?P<a>{_FLOOR_STAT})\b"
+    rf"\b(?:without|not|n't|never|no|won't|wont|don't|dont|doesn't|shouldn't|can't)\b[\w\s']{{0,24}}?\b(?:sacrific\w*|hurt\w*|los\w*|giv\w* up|tank\w*|kill\w*|cost\w*|drop\w*)"
+    rf"(?:\s+(?:my|our|the|much|any|too|a lot of|team|team's))*\s+(?P<a>{_FLOOR_STAT})\b"
     rf"|\b(?:keep|protect|maintain|preserve|hold)\w*(?:\s+(?:a|an|my|our|the|good|high|strong|solid|decent))*\s+(?P<b>{_FLOOR_STAT})\b"
     rf"|\b(?:not|n't|without)\s+(?:at\s+)?(?:the\s+)?(?:cost|expense)\s+of\s+(?:my\s+|our\s+|the\s+)?(?P<d>{_FLOOR_STAT})\b"
     rf"|\b(?P<c>{_FLOOR_STAT})\s*(?:of\s+)?(?:at least|above|over|>=?|≥|no lower than|not below)\s*(?P<v>0?\.\d{{3}}|1\.\d{{3}})",
