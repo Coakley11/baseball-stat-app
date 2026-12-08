@@ -119,6 +119,19 @@ def _clear(session: Any) -> None:
     session.pop(FULL_ANALYSIS_KEY, None)
 
 
+SUBMITTED_KEY = "_ami_assistant_submitted"
+
+
+def _submit_typed(session: Any, question_key: str) -> None:
+    """Ask AMI pressed: take the box's text (typed or spoken), queue it and clear the box. Runs before the rerun,
+    so the cleared box is drawn on the same run."""
+    session[SUBMITTED_KEY] = True
+    text = str(session.get(question_key) or "").strip()
+    if text:
+        session[PENDING_KEY] = text
+    session[question_key] = ""
+
+
 ASKED_KEY = "_ami_assistant_asked"  # (question, monotonic time) of the last question actually asked
 DUPLICATE_WINDOW_S = 3.0
 
@@ -295,18 +308,23 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                            privacy_note=VOICE_PRIVACY_NOTE)
     except Exception:
         pass
-    with st.form(f"{prefix}{FORM_KEY}", clear_on_submit=True, border=False):
-        question = st.text_area(
+    # Not an st.form: a form widget doesn't show a value set from code (the spoken transcript) until the form is
+    # submitted (cloud browser QA 2026-12-07). The Ask button's callback takes the text and clears the box.
+    qkey = f"{prefix}{QUESTION_KEY}"
+    with st.container(key=f"{prefix}{FORM_KEY}"):
+        st.text_area(
             "Ask AMI",
-            key=f"{prefix}{QUESTION_KEY}",
+            key=qkey,
             placeholder=placeholder_for(ctx.page),
             max_chars=500,
             height=78,
             label_visibility="collapsed",
         )
-        submitted = st.form_submit_button("Ask AMI", type="primary", width="stretch")
+        st.button("Ask AMI", key=f"{prefix}ami_ask_btn", type="primary", width="stretch",
+                  on_click=_submit_typed, args=(ss, qkey))
+    submitted = bool(ss.pop(SUBMITTED_KEY, False))
     pending = ss.pop(PENDING_KEY, None)
-    q = str(pending or (question if submitted else "") or "").strip()
+    q = str(pending or "").strip()
     if submitted and not q:
         st.warning("Type a question first.")
     elif q and not _is_duplicate(ss, q):

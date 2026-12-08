@@ -40,9 +40,8 @@ def _sidebar_text(at: AppTest) -> str:
 
 def _ask(at: AppTest, question: str, *, prefix: str = "") -> None:
     at.text_area(key=f"{prefix}ami_assistant_question").input(question)
-    # The sidebar and the phone bar each have an "Ask AMI" form; pick this surface's by its form.
-    form = f"FormSubmitter:{prefix}ami_assistant_form-"
-    next(b for b in at.button if b.label == "Ask AMI" and form in str(b.id)).click()
+    # The sidebar and the phone bar each have an "Ask AMI" button; pick this surface's by its key.
+    next(b for b in at.button if b.label == "Ask AMI" and b.key == f"{prefix}ami_ask_btn").click()
     at.run(timeout=60)
 
 
