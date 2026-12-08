@@ -74,6 +74,18 @@ def _entry_value(entry: Mapping[str, Any], keys: tuple[str, ...]) -> str:
     return ""
 
 
+def live_user_team(session: Mapping[str, Any], room: Mapping[str, Any]) -> str:
+    """The signed-in user's team in a live room, resolved as the app does (live_draft_canonical_snapshot): the room's
+    config user_team / your_team, else room_your_team. (A top-level room["user_team"] doesn't exist — cloud QA
+    2026-12-08 found AMI never knew the user's live roster.)"""
+    cfg = room.get("config") if isinstance(room.get("config"), Mapping) else {}
+    for val in (cfg.get("user_team"), cfg.get("your_team"), room.get("user_team"), room.get("your_team"),
+                session.get("room_your_team") if hasattr(session, "get") else None):
+        if str(val or "").strip():
+            return str(val).strip()
+    return ""
+
+
 def live_snapshot(session: Mapping[str, Any], page: str | None = None) -> dict[str, Any] | None:
     """AMI's view of an in-progress Live Draft, built from the live room itself (read-only).
 
@@ -101,7 +113,7 @@ def live_snapshot(session: Mapping[str, Any], page: str | None = None) -> dict[s
             name = _entry_value(e, ("fullName", "Player", "player", "name"))
             if name:
                 picks.append((_entry_value(e, ("team", "Team", "drafting_team", "fantasy_team")), name))
-    me = str(room.get("user_team") or "").strip()
+    me = live_user_team(session, room)
     drafted_keys = {normalized_player_key(p) for _t, p in picks}
     rows: list[dict[str, Any]] = []
     try:

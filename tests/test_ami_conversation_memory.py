@@ -327,7 +327,8 @@ class LiveDraftContext(_Store):
         pool = pd.DataFrame({"fullName": ["Aaron Judge", "Juan Soto", "Mookie Betts", "Francisco Lindor",
                                           "Elly De La Cruz"],
                              "Decision Score": [95, 90, 85, 80, 75], "Primary Position": ["OF", "OF", "OF", "SS", "SS"]})
-        self.s["live_draft_room"] = {"status": status, "user_team": "Me", "teams": ["Me", "Bot 1", "Bot 2"],
+        # As the app stores it: the user's team in the room's config (live_draft_canonical_snapshot).
+        self.s["live_draft_room"] = {"status": status, "config": {"user_team": "Me"}, "teams": ["Me", "Bot 1", "Bot 2"],
                                      "draft_board": [{"team": t, "player": p} for t, p in picks], "pool": pool}
         self.s["active_page"] = "Live Draft Room"
         # A stale simulator snapshot that must be ignored on the Live Draft Room page.
