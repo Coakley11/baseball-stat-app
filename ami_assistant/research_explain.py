@@ -162,8 +162,10 @@ def predraft_addendum(ds: Any, profile: Any, session: Mapping[str, Any], questio
         return ("**Position depth from MLB data (last 3 seasons)** — useful before the draft:\n" + "\n".join(lines)
                 + verdict)
     if profile.has_strategy:
-        from ami_assistant.strategy_review import candidates, queue_names
+        from ami_assistant.settings_context import ami_settings
+        from ami_assistant.strategy_review import candidates, queue_names, use_settings
 
+        use_settings(ami_settings(session))  # the effective projection window, not a fixed 3 seasons
         r = candidates(ds, profile, queue_names(session))
         return "**Before the draft — best fits for your strategy:**\n\n" + r.text
     return ""

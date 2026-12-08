@@ -167,6 +167,12 @@ _RESEARCH_WORDS = re.compile(r"\b(?:research|findings?|priorit\w*|preferences?|c
 _PRONOUN = re.compile(r"\b(?:him|he|his|he's|her|she|she's|them|they|that player|this player|that guy|this guy)\b", re.I)
 _YES = re.compile(r"^\s*(?:yes|yeah|yep|yup|correct|right|that's right|that one|exactly|sure|ok(?:ay)?)\b", re.I)
 _NO = re.compile(r"^\s*(?:no|nope|neither|not that one|wrong)\b", re.I)
+# A whole message that is only a yes / no (a pending "Did you mean …?" is answered by nothing else).
+_YES_ONLY = re.compile(r"^\s*(?:yes|yeah|yep|yup|correct|right|that's right|that one|exactly|sure|ok(?:ay)?)"
+                       r"(?:[\s,.!-]+(?:please|thanks|thank you|that one|go ahead|do it|it is|that's it|that's the one|"
+                       r"yes|correct|exactly))*[\s.!]*$", re.I)
+_NO_ONLY = re.compile(r"^\s*(?:no|nope|neither|not that one|wrong)(?:[\s,.!-]+(?:thanks|thank you|not that one))*"
+                      r"[\s.!]*$", re.I)
 
 
 @dataclass
@@ -212,7 +218,7 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
     if not q or _GLOBAL.search(q):
         return None  # the Global Queue has its own reader and is never changed by AMI
     pending = getattr(conv, "pending_strategy", None) or {}
-    if pending and (_YES.match(q) or _NO.match(q)) and len(q) <= 60:
+    if pending and (_YES_ONLY.match(q) or _NO_ONLY.match(q)):
         return StrategyRequest("confirm_name", None, "pending")
 
     named_cue = bool(_STRATEGY_WORD.search(q))
@@ -325,7 +331,9 @@ def _existing_proposal_ok(session: MutableMapping[str, Any], question: str, data
     p = sp.Proposal.from_dict(trial.get(sp.PROPOSAL_KEY))
     if p is None:
         # Recognised but refused ("Nobody Atall isn't in this strategy"): that plain answer stands.
-        return answer is not None and "couldn't tell which change" not in answer.lower()
+        low = str(answer or "").lower()
+        return answer is not None and not any(s in low for s in (
+            "couldn't tell which change", "don't have a saved strategy", "couldn't find", "which strategy"))
     if p.kind == sp.QUEUE:
         if any(op.get("op") == "add" and not op.get("verified") for op in p.ops):
             return False  # e.g. "Put Lindor first in my strategy" read as adding a player called "Lindor first"
@@ -580,13 +588,42 @@ def _clauses(text: str) -> list[str]:
     return out
 
 
+# Words a clause may contain besides a player: what's left after removing them is an unrecognised name.
+_FILLER = re.compile(
+    r"\b(?:to|at|in|on|my|the|a|an|as|of|for|from|and|then|also|too|please|now|again|it|this|that|one|player|"
+    r"strategy|queue|list|draft|rank(?:ed|ing)?|place|spot|position|top|first|second|third|fourth|fifth|last|"
+    r"bottom|number|no|\d+(?:st|nd|rd|th)?|up|down|higher|lower|above|below|very|right|just|back|there|here|"
+    r"pin(?:ned)?|unpin|notes?|saying|say|says|with|write|add|put|move|make|remove|drop|cut|include|insert)\b",
+    re.I)
+
+
+def unresolved_name(clause: str) -> str:
+    """The words left once fillers, pronouns and the strategy phrase are removed: a name the data doesn't know
+    ("Zqxv Plorkington"), or ''."""
+    rest = _STRATEGY_PHRASE.sub(" ", str(clause or ""))
+    rest = _FILLER.sub(" ", _PRONOUN.sub(" ", rest))
+    rest = re.sub(r"[^\w'’.-]+", " ", rest).strip(" .-'’#")
+    rest = re.sub(r"\s+", " ", rest)
+    return rest if len(rest) >= 3 else ""
+
+
 def _subject_from(clause: str, dataset: Any, entries: list[dict[str, Any]], current: str) -> list[str]:
     names = _mentions(dataset, clause, entries)
     if names:
         return names
-    if _PRONOUN.search(clause) or re.match(rf"^{_EDIT_VERB}\s*(?:it\b|$)", clause, re.I) or current:
+    # The player under discussion only for "him" / "it" / a bare verb — never in place of a name the data doesn't
+    # know (review 2026-12-08: "Add Zqxv Plorkington" proposed the last-discussed player).
+    if _PRONOUN.search(clause) or re.match(rf"^{_EDIT_VERB}\s*(?:it\b|$)", clause, re.I):
         return [current] if current else []
+    if current and not unresolved_name(clause):
+        return [current]
     return []
+
+
+def _who_problem(text: str, default: str) -> str:
+    unknown = unresolved_name(text)
+    return (f"I couldn't find “{clean_text(unknown, 40)}” in the app's player data — check the spelling, or name "
+            "the player another way. Nothing was changed for that part." if unknown else default)
 
 
 def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str,
@@ -605,7 +642,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
         _b, own_text, _a = _split_note(original)
         note_text = own_text or note_text
     if typed_name:
-        body = re.sub(re.escape(typed_name).replace(r"\ ", r"\s+"), " ", body, flags=re.I) if fold(body) else body
+        body = replace_typed(body, typed_name, " ")
     body = _STRATEGY_PHRASE.sub(" ", body)
     current = focus
 
@@ -642,7 +679,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
                 run({"op": verb, "name": name})
                 plan.players.append(name)
             if not who:
-                plan.problems.append("Who should I pin? Name the player.")
+                plan.problems.append(_who_problem(rest, "Who should I pin? Name the player."))
             continue
         if verb in ("remove", "drop", "delete", "cut", "take"):
             who = _subject_from(re.sub(r"\b(?:off|out)\b", " ", rest), dataset, entries(), current)
@@ -662,7 +699,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
             who_text = rest[:rel.start()]
             names = _subject_from(who_text, dataset, entries(), current)
             if not names:
-                plan.problems.append("Which player should I move?")
+                plan.problems.append(_who_problem(who_text, "Which player should I move?"))
                 continue
             name = names[0]
             current = name
@@ -686,7 +723,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
         who_text = re.sub(r"\b(?:to|at|in|on|my|the|as|of|rank(?:ed)?|place|spot|position)\b", " ", who_text, flags=re.I)
         names = _subject_from(who_text, dataset, entries(), current)
         if not names:
-            plan.problems.append("Which player do you mean? Name him, or ask about him first.")
+            plan.problems.append(_who_problem(who_text, "Which player do you mean? Name him, or ask about him first."))
             continue
         for i, name in enumerate(names):
             current = name
@@ -711,8 +748,11 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
             guess = _resolve_player(dataset, re.sub(r"^\s*(?:to|for|on|about)\s+(?:the\s+player\s+)?", "",
                                                     _STRATEGY_PHRASE.sub(" ", note_about), flags=re.I), entries())
             about = [guess] if guess else []
-        who = about[0] if about else (plan.players[-1] if plan.players else current)
-        if not who:
+        unknown_about = "" if about else unresolved_name(re.sub(r"^\s*(?:to|for|on|about)\s+", "", note_about))
+        who = about[0] if about else ("" if unknown_about else (plan.players[-1] if plan.players else current))
+        if unknown_about:
+            plan.problems.append(_who_problem(note_about, ""))
+        elif not who:
             plan.problems.append("Which player is the note about? Name him, or ask about him first.")
         elif not note_text or _NEEDS_REASON.match(note_text):
             remembered = (reasons or {}).get(fold(who), "")
@@ -841,6 +881,8 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
         return None
     req = classify(question, session, conv, page)
     if req is None:
+        if getattr(conv, "pending_strategy", None):
+            conv.pending_strategy = {}  # an unrelated question ends the "Did you mean …?" (review 2026-12-08)
         return None
     selected = _selected_id(session)
     if req.kind == "confirm_name":
@@ -858,8 +900,12 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
                 hit.get("name"), 60), selected
             original = str(pending.get("question") or "")
             if original:
-                again = re.sub(re.escape(str(pending.get("typed") or "")), f"{conv.working_strategy}", original,
-                               flags=re.I) if pending.get("typed") else original
+                again = replace_typed(original, str(pending.get("typed") or ""), conv.working_strategy) \
+                    if pending.get("typed") else original
+                if pending.get("typed") and fold(again) == fold(original):
+                    # Couldn't place the name in the original words: name the strategy explicitly instead of
+                    # asking the same question again.
+                    again = original.rstrip(" ?.!") + f" in my {conv.working_strategy} strategy"
                 return ("", "rerun", again)
             return (f"OK — we're working on **{conv.working_strategy}**.", READ_INTENT, "")
         if req.strategy is not None:
@@ -888,10 +934,10 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
         if req.read == "delegate":
             rewritten = question
             if req.typed:
-                rewritten = re.sub(re.escape(req.typed).replace(r"\ ", r"\s+"), name, fold_safe(question), flags=re.I)
+                rewritten = replace_typed(fold_safe(question), req.typed, name)
             if not re.search(rf"\bmy\s+{re.escape(name)}\s+strategy\b", rewritten, re.I):
                 rewritten = re.sub(rf"\b(?:the|my|this)?\s*{re.escape(name)}\s+(?:draft\s+)?strategy\b",
-                                   f"my {name} strategy", rewritten, flags=re.I)
+                                   lambda _m: f"my {name} strategy", rewritten, flags=re.I)
             if not re.search(rf"\bmy\s+{re.escape(name)}\s+strategy\b", rewritten, re.I):
                 # "What notes do I have about Jose Ramirez?" names no strategy; the existing reader needs one
                 # (cloud QA 2026-12-08: after a reload it answered with his career profile).
@@ -910,16 +956,36 @@ def handle(question: str, session: MutableMapping[str, Any] | None, conv: Any, p
     if len(families) <= 1:
         trial_q = question
         if req.typed and req.how == "fuzzy":
-            trial_q = re.sub(re.escape(req.typed).replace(r"\ ", r"\s+"), name, trial_q, flags=re.I)
+            trial_q = replace_typed(trial_q, req.typed, name)
         from ami_assistant.engine import _GLOBAL as _G, _MY_QUEUE
 
         dry = trial_q
         if _MY_QUEUE.search(dry) and not _G.search(dry):
-            dry = _MY_QUEUE.sub(f"in my {name} strategy", dry, count=1)
-        if _existing_proposal_ok(session, dry, dataset):
-            return ("", "delegate", trial_q)
+            dry = _MY_QUEUE.sub(lambda _m: f"in my {name} strategy", dry, count=1)
+        # The existing handlers use the strategy named in the text, else the selected one: hand them the request only
+        # when that is this strategy, and hand them exactly the text that was checked (review 2026-12-08: "Add Soto
+        # to my queue" went to the selected strategy while the conversation was about another one).
+        names_it = fold(name) in fold(dry)
+        if (sid == selected or names_it) and _existing_proposal_ok(session, dry, dataset):
+            # Same strategy as selected: the original words (the engine adds its "“my queue” as …" explanation).
+            return ("", "delegate", trial_q if sid == selected else dry)
     text = build_edit_proposal(session, req, question, dataset, conv, original=original)
     return (text, EDIT_INTENT, "")
+
+
+def replace_typed(text: str, typed: str, replacement: str) -> str:
+    """Replace the span of ``text`` whose words fold to ``typed`` ("spd-dmns", "Good Balance  Line-up") with
+    ``replacement``; ``text`` unchanged when not found. No regex replacement string (a name with "\\" is safe)."""
+    want = fold(typed).split()
+    if not want:
+        return text
+    toks = [(m.start(), m.end(), fold(m.group(0))) for m in re.finditer(r"[\w'’]+", str(text or ""))]
+    toks = [(a, b, f) for a, b, f in toks if f]
+    n = len(want)
+    for i in range(len(toks) - n + 1):
+        if [t[2] for t in toks[i:i + n]] == want:
+            return text[:toks[i][0]] + replacement + text[toks[i + n - 1][1]:]
+    return text
 
 
 def fold_safe(text: str) -> str:

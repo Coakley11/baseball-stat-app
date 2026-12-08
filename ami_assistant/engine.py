@@ -375,7 +375,12 @@ def ask(
         if session is not None:
             from ami_assistant import strategy_intent as si
 
+            had_pending = bool(getattr(conv, "pending_strategy", None))
             handled = si.handle(q2, session, conv, ctx.page, dataset, original=q)
+            if handled is None and had_pending and not conv.pending_strategy:
+                fresh = load_conversation(session)  # persist only the cleared "Did you mean …?"
+                fresh.pending_strategy = {}
+                save_conversation(session, fresh)
             if handled is not None:
                 text, s_intent, again = handled
                 if s_intent in ("rerun", "delegate") and again:
@@ -517,7 +522,7 @@ def ask(
         from ami_assistant import category_research as cres
         from ami_assistant.strategy_coach import load_coach as _load_coach
 
-        if not names and not (isinstance(session, dict) and _load_coach(session) is not None) and \
+        if not names and not (session is not None and _load_coach(session) is not None) and \
                 cres.is_category_research(q2):
             from ami_assistant.strategy_review import _resolve, queue_names
 

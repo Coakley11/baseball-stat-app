@@ -301,6 +301,63 @@ class ConversationContinuity(_Store):
         self.assertIn("Good balanced lineup", r.answer)
 
 
+
+class ReviewFindings(_Store):
+    """Independent review of the branch (2026-12-08): each finding reproduced, then fixed."""
+
+    def test_unknown_name_never_becomes_the_discussed_player(self) -> None:
+        self.ask("Let's look at Francisco Lindor.")
+        for q in ("Add Zqxv Plorkington to my strategy.", "Put Zqxv Plorkington first in my strategy"):
+            r = self.ask(q)
+            p = sp.pending(self.s)
+            self.assertFalse(p and any(op.get("name") == "Francisco Lindor" for op in p.ops), (q, r.answer))
+        r = self.ask("Pin him.")  # a pronoun still means the player under discussion
+        self.assertIn("Francisco Lindor", r.answer)
+
+    def test_stale_did_you_mean_does_not_take_over_a_later_question(self) -> None:
+        self.stores[v2.ITEM_TYPE].rows["S"] = _strategy("S", "Speed demons", [("Bobby Witt", "SS", "")])
+        r = self.ask("Add Juan Soto to my spd dmns strategy")
+        self.assertIn("Did you mean", r.answer)
+        self.ask("Who led MLB in home runs in 2024?")
+        r = self.ask("OK, how many home runs did Aaron Judge hit in 2024?")
+        self.assertIsNone(sp.pending(self.s), r.answer)
+
+    def test_yes_to_did_you_mean_with_punctuation_continues(self) -> None:
+        self.stores[v2.ITEM_TYPE].rows["S"] = _strategy("S", "Speed demons", [("Bobby Witt", "SS", "")])
+        r = self.ask("Add Juan Soto to my spd-dmns strategy")
+        self.assertIn("Did you mean", r.answer)
+        r = self.ask("yes")
+        self.assertNotIn("Did you mean", r.answer)
+        p = sp.pending(self.s)
+        self.assertTrue(p is not None and p.strategy_id == "S", r.answer)
+
+    def test_replace_typed_keeps_other_text(self) -> None:
+        self.assertEqual(si.replace_typed("Add Soto to my spd-dmns strategy", "spd dmns", "Speed demons"),
+                         "Add Soto to my Speed demons strategy")
+        self.assertEqual(si.replace_typed("Add Soto to my x strategy", "nothing here", "N"), "Add Soto to my x strategy")
+        self.assertEqual(si.replace_typed("my al-nl mix strategy", "al nl mix", r"AL\NL Mix"), r"my AL\NL Mix strategy")
+
+    def test_conversation_strategy_is_the_target_however_worded(self) -> None:
+        self.ask("What players are in my Power bats strategy?")
+        self.ask("Add Juan Soto to my queue")
+        p1 = sp.pending(self.s)
+        self.s.pop(sp.PROPOSAL_KEY, None)
+        self.ask("Put Juan Soto first")
+        p2 = sp.pending(self.s)
+        self.assertTrue(p1 and p2, "both requests should produce a proposal")
+        self.assertEqual((p1.strategy_id, p2.strategy_id), ("P", "P"))
+
+    def test_real_world_news_is_still_external(self) -> None:
+        from ami_assistant.engine import ask as engine_ask
+
+        for q in ("What are the latest injury notes on Aaron Judge?", "Any news on the top picks today?",
+                  "Who are the best picks right now?"):
+            r = engine_ask(q, session_state={}, active_page="Home", dataset=DS)
+            self.assertEqual(r.intent, "external_current", q)
+        r = self.ask("What players are in my queue right now?")
+        self.assertNotEqual(r.intent, "external_current")
+
+
 class SentenceStartWords(unittest.TestCase):
     def test_say_at_sentence_start_is_not_a_player(self) -> None:
         from ami_assistant.players import find_player_mentions

@@ -585,7 +585,8 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
     def done(ok: bool, message: str, **extra: Any) -> dict[str, Any]:
         out = {"ok": ok, "message": message, "proposal_id": proposal_id, **extra}
         session[RESULT_KEY] = out
-        if ok:
+        if ok or extra.get("partial"):
+            # Written (fully, or written but the read-back differed): the Save button must not be offered again.
             session.pop(PROPOSAL_KEY, None)
         return out
 
