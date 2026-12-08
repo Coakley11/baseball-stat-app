@@ -40,6 +40,28 @@ class ConversationState:
     strategy: str = ""
     strategy_focus: str = ""
     turns: list[Turn] = field(default_factory=list)
+    # Research focus (2026-12-07, conversational memory): who the conversation is about, so "he", "the other
+    # player", "those players", "the first three" and "which one" resolve. Names only (app data), newest first.
+    discussed: list[str] = field(default_factory=list)   # players talked about, most recent first
+    pair: list[str] = field(default_factory=list)        # the last two players compared
+    candidates: list[str] = field(default_factory=list)  # the last list AMI showed, in order
+    recommended: str = ""                                # the player AMI last recommended between options
+    strategy_id: str = ""                                # the strategy selected when the focus was built
+    owner: str = ""                                      # owner.owner_key() of the account it belongs to
+
+    def note_players(self, names: list[str], *, listed: bool = False, pair: bool = False) -> None:
+        names = [n for n in dict.fromkeys(str(x) for x in names if x)]
+        if not names:
+            return
+        for n in reversed(names[:3] if listed else names):
+            if n in self.discussed:
+                self.discussed.remove(n)
+            self.discussed.insert(0, n)
+        del self.discussed[8:]
+        if listed and len(names) >= 2:
+            self.candidates = names[:15]
+        if pair and len(names) == 2:
+            self.pair = list(names)
 
     def remember(
         self,
@@ -104,6 +126,12 @@ class ConversationState:
             "strategy": self.strategy,
             "strategy_focus": self.strategy_focus,
             "turns": [t.__dict__.copy() for t in self.turns],
+            "discussed": list(self.discussed),
+            "pair": list(self.pair),
+            "candidates": list(self.candidates),
+            "recommended": self.recommended,
+            "strategy_id": self.strategy_id,
+            "owner": self.owner,
         }
 
     @classmethod
@@ -123,6 +151,12 @@ class ConversationState:
             week=raw.get("week") if isinstance(raw.get("week"), int) else None,
             strategy=str(raw.get("strategy") or "")[:60],
             strategy_focus=str(raw.get("strategy_focus") or "")[:20],
+            discussed=[str(x)[:60] for x in raw.get("discussed") or []][:8],
+            pair=[str(x)[:60] for x in raw.get("pair") or []][:2],
+            candidates=[str(x)[:60] for x in raw.get("candidates") or []][:15],
+            recommended=str(raw.get("recommended") or "")[:60],
+            strategy_id=str(raw.get("strategy_id") or "")[:40],
+            owner=str(raw.get("owner") or "")[:16],
         )
         for t in raw.get("turns") or []:
             if isinstance(t, dict):
@@ -146,6 +180,9 @@ def load_conversation(session: MutableMapping[str, Any] | None) -> ConversationS
 
 def save_conversation(session: MutableMapping[str, Any] | None, state: ConversationState) -> None:
     if session is not None:
+        from ami_assistant.owner import owner_key
+
+        state.owner = owner_key(session)
         session[SESSION_KEY] = state.to_dict()
 
 

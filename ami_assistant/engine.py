@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, MutableMapping
@@ -44,7 +45,7 @@ def _ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 2)
 
 
-def ask(
+def _ask_core(
     question: str,
     *,
     session_state: MutableMapping[str, Any] | None = None,
@@ -287,3 +288,149 @@ def ask(
             timings_ms=timings,
             error=True,
         )
+
+
+# --- conversation layer (2026-12-07): references, active strategy, research focus -------------------------
+
+_BARE_SAVE = re.compile(r"^\s*(?:please\s+)?(?:save|add|record|log|keep|store|remember|note)\s+(?:this|that|it|"
+                        r"the\s+(?:finding|answer|result|research|comparison)|(?:this|that)\s+(?:finding|result|"
+                        r"comparison|research|answer|observation|note))(?:\s+(?:for\s+me|please))?\s*[.!]?\s*$", re.I)
+_MY_QUEUE = re.compile(r"\b(?:in|on|to|from|of|within)\s+(?:my|the)\s+(?:ranked\s+)?(?:queue|list|rankings?)\b", re.I)
+_GLOBAL = re.compile(r"\bglobal\b", re.I)
+_LIST_ITEM = re.compile(r"^\s*\d+\.\s+\*\*(?P<name>[^*]{3,60})\*\*", re.M)
+_BOLD = re.compile(r"\*\*(?P<name>[A-Z][^*]{2,40})\*\*")
+
+
+def _resolved_names(ds: BaseballDataset | None, text: str) -> list[str]:
+    if ds is None:
+        return []
+    from ami_assistant.players import RESOLVED, find_player_mentions
+
+    return [m.resolution.player.name for m in find_player_mentions(ds, text)
+            if m.resolution.status == RESOLVED and m.resolution.player]
+
+
+def _answer_list(ds: BaseballDataset | None, answer: str) -> list[str]:
+    """Players of a numbered list in the answer (“1. **Aaron Judge** — …”), in order."""
+    if ds is None:
+        return []
+    from ami_assistant.players import RESOLVED, resolve_player
+
+    out = []
+    for m in _LIST_ITEM.finditer(answer or ""):
+        res = resolve_player(ds, m.group("name").strip())
+        if res.status == RESOLVED and res.player:
+            out.append(res.player.name)
+    return list(dict.fromkeys(out))
+
+
+def ask(
+    question: str,
+    *,
+    session_state: MutableMapping[str, Any] | None = None,
+    active_page: str = "",
+    yearly_df: pd.DataFrame | None = None,
+    dataset: BaseballDataset | None = None,
+    provider: AnswerProvider | None = None,
+    remember: bool = True,
+    entitlement: Any = None,
+) -> AmiResponse:
+    """One question → one answer, with conversation continuity.
+
+    Before routing: AMI's temporary state is checked against the signed-in account (``owner``); natural
+    references (“he”, “Elly”, “the other player”, “the first three”, “which one”) are rewritten to names from
+    the research focus (``references``); “my queue” / a bare “save that finding” mean the **selected** Draft
+    Strategy. After answering: the research focus (players discussed, last pair, last list) is updated.
+    """
+    from ami_assistant.owner import ensure_owner
+    from ami_assistant.rank_between import RANK_BETWEEN, is_rank_between, rank_between
+    from ami_assistant.references import resolve_references
+    from ami_assistant.strategy_context import strategy_profile
+
+    t_all = time.perf_counter()
+    q = str(question or "").strip()[:MAX_QUESTION_CHARS]
+    session = session_state
+    try:
+        if session is not None:
+            ensure_owner(session)
+        if dataset is None:
+            dataset = dataset_from_yearly(yearly_df) if yearly_df is not None else load_standalone_dataset()
+        ctx = build_ami_context(session or {}, active_page)
+        conv = load_conversation(session)
+        profile = strategy_profile(session)
+        if conv.strategy_id and profile.strategy_id and conv.strategy_id != profile.strategy_id:
+            conv.recommended = ""  # a recommendation was made for another strategy
+        rw = resolve_references(q, conv, dataset, ctx.players, ctx.page)
+        if rw.clarification:
+            return AmiResponse(answer=rw.clarification, intent="clarify", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
+        q2, notes = rw.text, list(rw.notes)
+        if profile.has_strategy:
+            if _BARE_SAVE.match(q2):
+                q2 = q2.rstrip(" .!") + " to my strategy"
+                notes.append(f"“save” as a save to your selected strategy **{profile.name}**")
+            elif _MY_QUEUE.search(q2) and not _GLOBAL.search(q2) and re.search(
+                    r"\b(?:move|bump|raise|lower|drop|put|rank|add|remove|pin|unpin)\b", q2, re.I):
+                q2 = _MY_QUEUE.sub(f"in my {profile.name} strategy", q2, count=1)
+                notes.append(f"“my queue” as the ranked queue of your selected strategy **{profile.name}** "
+                             "(say “Global Queue” for that one)")
+        names = _resolved_names(dataset, q2)
+
+        if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
+                and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I):
+            options = ", ".join(f"**{n}**" for n in conv.discussed[:3])
+            text = ("Which players should I rank against each other?" +
+                    (f" We've discussed {options}." if options else " Name two players."))
+            return AmiResponse(answer=text, intent="clarify", grounding="", grounding_label="",
+                               context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
+                               provider="deterministic")
+
+        if is_rank_between(q2) and len(names) == 2:
+            ranked = rank_between(names, dataset, profile)
+            if ranked is not None:
+                text = ranked.text
+                if notes:
+                    text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, ranked.finding or ranked.text, RANK_BETWEEN, "app_data", ["season_table"]))
+                    conv.note_players(ranked.pair, pair=True)
+                    conv.recommended = ranked.winner
+                    conv.strategy_id = profile.strategy_id
+                    conv.page = ctx.page
+                    # A saved finding about this comparison is filed under the recommended player.
+                    conv.player_names = [ranked.winner]
+                    conv.player_ids = []
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent=RANK_BETWEEN, grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "rank_between", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["conversation", "strategy"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=ranked.followups)
+
+        resp = _ask_core(q2, session_state=session_state, active_page=active_page, dataset=dataset,
+                         provider=provider, remember=remember, entitlement=entitlement)
+        if notes and not resp.error:
+            resp.answer = "_I took " + "; ".join(notes) + "._\n\n" + resp.answer
+            resp.used_context = list(resp.used_context) + ["conversation"]
+        if remember and session is not None and not resp.error and resp.intent != "strategy_save":
+            conv = load_conversation(session)  # the core may have added a turn
+            listed = _answer_list(dataset, resp.answer)
+            if names:
+                if conv.recommended and conv.recommended not in names:
+                    conv.recommended = ""
+                conv.note_players(names, pair=len(names) == 2)
+            if len(listed) >= 2:
+                conv.note_players(listed, listed=True)
+            elif not names and ctx.players and not conv.discussed:
+                conv.note_players([p.split(" (")[0] for p in ctx.players[:1]])
+            conv.strategy_id = profile.strategy_id
+            conv.page = ctx.page
+            save_conversation(session, conv)
+        resp.timings_ms["total_ms"] = _ms(t_all)
+        return resp
+    except Exception:
+        log.exception("AMI conversation layer failed for page %s", active_page)
+        return _ask_core(q, session_state=session_state, active_page=active_page, yearly_df=yearly_df,
+                         dataset=dataset, provider=provider, remember=remember, entitlement=entitlement)
