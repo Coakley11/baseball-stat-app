@@ -26,7 +26,7 @@ from typing import Any, Mapping
 
 import pandas as pd
 
-from ami_assistant.page_contract import RATE_STATS, PageContract, contract_for, current_values
+from ami_assistant.page_contract import CONTRACTS, RATE_STATS, PageContract, contract_for, current_values
 from ami_assistant.strategy_context import StrategyProfile, strategy_profile
 
 PAGE_SETTINGS = "page_settings"
@@ -389,10 +389,26 @@ def _setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile:
                   ["page", "page_settings", "strategy"])
 
 
+NO_FILTER_PAGES = ("Draft Strategy Assistant", "Home", "Saved Draft Library")
+_FILTERS_ASKED = re.compile(r"\b(?:filters?|minimums?|min|thresholds?|settings?)\b", re.I)
+
+
 def advise(question: str, *, session: Mapping[str, Any] | None, page: str, dataset: Any,
            page_players: tuple[str, ...] = ()) -> Advice | None:
     contract = contract_for(page)
-    if contract is None or not is_settings_question(question, page):
+    if contract is None:
+        # "What filters should I use?" on a page without filters (Draft Strategy): say so, and give the research
+        # setup for the selected strategy on the page where those filters are (Trends).
+        if (page in NO_FILTER_PAGES and dataset is not None and _ADVICE.search(str(question or ""))
+                and _FILTERS_ASKED.search(str(question or ""))):
+            trend = CONTRACTS["Trend Value"]
+            adv = _setup_answer(trend, current_values({}, trend), dataset, strategy_profile(session), None)
+            adv.text = (f"**There are no stat filters on {page.replace(' Assistant', '')}** — they're on the research "
+                        "pages. Here's how I'd set up **Trends** for your strategy:\n\n" +
+                        adv.text.replace("**Recommended setup for Trend Value**\n\n", "", 1))
+            return adv
+        return None
+    if not is_settings_question(question, page):
         return None
     now = current_values(session, contract)
     profile = strategy_profile(session)

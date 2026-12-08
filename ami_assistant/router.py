@@ -382,7 +382,10 @@ class Router:
         year_range, window, career = parse_years(q, latest) if self.ds else (None, None, False)
         if self.ds and year_range and year_range[0] > latest:
             return Plan(EXTERNAL, EXTERNAL_CURRENT, year_range=year_range)
-        if _EXTERNAL.search(low) and not _SELF.search(low) and not _PAGE_HELP.search(low):
+        # On Valuation / Trend Value, "Who are the best values right now?" means the page's current list
+        # (owner evaluation 2026-12-07), not live MLB news.
+        on_value_page = ctx.page in ("Valuation", "Trend Value") and bool(_VALUE.search(low) or _TREND.search(low))
+        if _EXTERNAL.search(low) and not _SELF.search(low) and not _PAGE_HELP.search(low) and not on_value_page:
             return Plan(EXTERNAL, EXTERNAL_CURRENT)
 
         # Projections live on ML Predictions, which AMI can't read yet. Never answer a "next season"
@@ -491,7 +494,9 @@ class Router:
         self, q: str, low: str, ctx: AmiPageContext, conv: ConversationState, mentioned: list[PlayerRef], position: str
     ) -> Plan | None:
         on_draft_page = ctx.page in DRAFT_PAGES
-        if re.search(r"\b(?:sleepers?|busts?)\b", low) and not mentioned:
+        on_sleepers = ctx.page == "Fantasy Sleepers & Busts" and bool(
+            re.search(r"\b(?:these|this list|upside|breakouts?|risks?|riskiest)\b", low))
+        if (re.search(r"\b(?:sleepers?|busts?)\b", low) or on_sleepers) and not mentioned:
             return Plan(SLEEPERS, APP_DATA, [ToolCall("get_sleepers_busts", {})])
         draftish = bool(_DRAFT.search(low)) or (on_draft_page and bool(
             re.search(r"\b(?:who should i (?:take|pick|draft)|recommended|this pick|i need an?)\b", low)

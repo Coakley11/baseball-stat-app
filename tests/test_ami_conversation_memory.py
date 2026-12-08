@@ -163,3 +163,72 @@ class References(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EvaluationFindings(_Store):
+    """Defects found by the 61-question evaluation (2026-12-07), each pinned here."""
+
+    def test_page_selection_wins_over_older_conversation(self) -> None:
+        self.ask("Compare Aaron Judge and Mookie Betts")  # focus built on Draft Strategy
+        self.s["valuation_selected_player"] = "Elly De La Cruz"
+        r = self.ask("Is she undervalued?", page="Valuation")
+        self.assertIn("“she” as **Elly De La Cruz**", r.answer)
+
+    def test_these_players_points_at_the_page_not_an_old_pair(self) -> None:
+        self.ask("Compare Aaron Judge and Mookie Betts")
+        r = self.ask("Which of these players has the most upside?", page="Fantasy Sleepers & Busts")
+        self.assertNotIn("Aaron Judge", r.answer)
+        self.assertEqual(r.intent, "sleepers")
+
+    def test_pronoun_after_a_named_player_is_that_player(self) -> None:
+        self.ask("Let's look at Francisco Lindor.")
+        r = self.ask("Add a note to Elly De La Cruz that his strikeouts worry me")
+        self.assertEqual(r.intent, "strategy_save")
+        p = sp.pending(self.s)
+        self.assertEqual((p.kind, p.player, p.strategy_id), (sp.NOTE, "Elly De La Cruz", "G"))
+        self.assertIn("strikeouts worry me", p.text)
+        self.assertNotIn("Lindor", p.text)
+
+    def test_note_that_without_the_word_strategy(self) -> None:
+        r = self.ask("Note that Juan Soto is a great value pick")
+        p = sp.pending(self.s)
+        self.assertEqual((r.intent, p.kind, p.player), ("strategy_save", sp.NOTE, "Juan Soto"))
+
+    def test_strategy_questions_are_answered_from_the_strategy(self) -> None:
+        for q, kind in (("Does Lindor fit my strategy?", "strategy_review"),
+                        ("What weaknesses does my strategy have?", "strategy_review"),
+                        ("Am I focusing too much on power?", "strategy_review"),
+                        ("Who should I add next?", "strategy_review"),
+                        ("Which player would help balance my lineup?", "strategy_review"),
+                        ("Who should I move higher?", "strategy_review")):
+            r = self.ask(q)
+            self.assertEqual(r.intent, kind, q)
+            self.assertIn("Good balanced lineup", r.answer, q)
+
+    def test_candidates_leave_out_queued_players(self) -> None:
+        r = self.ask("Who should I add next?")
+        listed = load_conversation(self.s).candidates
+        self.assertTrue(listed)
+        for queued in ("Elly De La Cruz", "Francisco Lindor", "Juan Soto"):
+            self.assertNotIn(queued, listed)
+
+    def test_available_without_a_draft_says_so(self) -> None:
+        r = self.ask("Which available players fit my strategy?", page="Draft Assistant Simulator")
+        self.assertIn("can't tell who is still available", r.answer)
+
+    def test_filters_on_a_page_without_filters(self) -> None:
+        r = self.ask("What filters should I use?")
+        self.assertEqual(r.intent, "page_settings")
+        self.assertIn("no stat filters on Draft Strategy", r.answer)
+
+    def test_best_values_right_now_on_valuation_is_the_page_list(self) -> None:
+        r = self.ask("Who are the best values right now?", page="Valuation")
+        self.assertNotEqual(r.intent, "external_current")
+
+    def test_strategy_review_never_writes(self) -> None:
+        for b in self.stores["A"].values():
+            b.writes.clear()
+        for q in ("Does Lindor fit my strategy?", "Who should I move higher?", "Who should I add next?"):
+            self.ask(q)
+        self.assertEqual([w for b in self.stores["A"].values() for w in b.writes], [])
+        self.assertIsNone(sp.pending(self.s))

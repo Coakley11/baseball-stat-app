@@ -1,0 +1,367 @@
+"""Questions about the selected Draft Strategy, answered from the strategy itself (owner testing 2026-12-07).
+
+With "Good balanced lineup" selected, these used to get a strategy summary or the generic fallback:
+
+    Does Lindor fit my strategy?              → fit: the player's percentiles in the strategy's categories
+    What weaknesses does my strategy have?    → the queue's category profile: weakest / over-concentrated
+    Am I focusing too much on power?          → same profile, answering the concentration question directly
+    Who should I add / investigate next?      → players not in the queue who best fill the queue's weak categories
+    Show me more candidates / Which player would help balance my lineup?   (same; "more" pages on)
+    Who should I move higher?                 → queue rank vs fit rank: the biggest under-ranked players
+
+Everything is read-only and computed from the app's season table: per-season averages over the last three seasons,
+compared with everyday hitters (≥ 80 games a season). Categories are the strategy's own priorities (else its goal's,
+else standard 5×5). Queue changes are only suggested — "Move X higher" goes through the confirmed A4 proposal.
+Availability in a draft is not known here: answers say so.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Mapping
+
+import pandas as pd
+
+from ami_assistant.strategy_context import StrategyProfile, selected_strategy
+
+STRATEGY_REVIEW = "strategy_review"
+SEASONS = 3
+REGULAR_G = 80
+_CAT_STAT = {"AVG": "BA", "BA": "BA", "OBP": "OBP", "R": "R", "HR": "HR", "RBI": "RBI", "SB": "SB", "SLG": "SLG",
+             "OPS": "OPS"}
+_DEFAULT = ("R", "HR", "RBI", "SB", "BA")
+_RATE = ("BA", "OBP", "SLG", "OPS")
+_LABEL = {"BA": "AVG"}
+_POWER = ("HR", "RBI", "SLG")
+_WORD_CAT = {"power": _POWER, "home runs": ("HR",), "speed": ("SB",), "steals": ("SB",), "stolen bases": ("SB",),
+             "average": ("BA",), "batting average": ("BA",), "avg": ("BA",), "on base": ("OBP",), "obp": ("OBP",),
+             "runs": ("R",), "rbi": ("RBI",)}
+
+FIT = re.compile(r"\b(?:does|do|would|will|is|are)\s+(?P<who>.+?)\s+(?:fit|suit|match|belong in|work (?:for|in|with))\s+"
+                 r"(?:my|this|the)\s+(?:strategy|plan|build|lineup)\b|\bhow (?:well )?does\s+(?P<who2>.+?)\s+fit\b|"
+                 r"\bis\s+(?P<who3>.+?)\s+a\s+(?:good|bad|great|poor)\s+fit\b", re.I)
+WEAK = re.compile(r"\b(?:weakness(?:es)?|weak spots?|holes?|what am i missing|lacking|short on|gaps?)\b.*\b(?:strategy|plan|"
+                  r"queue|lineup|build|team)\b|\b(?:strategy|plan|queue|lineup|build)\b.*\b(?:weakness(?:es)?|holes?|gaps?)\b",
+                  re.I)
+TOO_MUCH = re.compile(r"\b(?:too much|too many|too heavy|over[- ]?concentrat\w*|concentrat\w*|lopsided|balanced enough|"
+                      r"focusing too much|relying too much)\b", re.I)
+NEXT = re.compile(r"\bwho\s+(?:should|could|would)\s+i\s+(?:add|target|consider|investigate|research|look at|go after)"
+                  r"(?:\s+next)?\b|\b(?:show|give|find)\s+(?:me\s+)?(?:some\s+|more\s+)?(?:candidates|targets|options|players)\b|"
+                  r"\bmore candidates\b|\bwhich\s+players?\s+(?:would|could|should|might)\s+(?:help|improve|balance|fill)\b|"
+                  r"\bwho\s+(?:would|could|might)\s+help\s+(?:balance|my|the)\b|\bwhich\s+players\s+should\s+i\s+prioriti[sz]e\b|"
+                  r"\bwho\s+else\b|\bwho\s+should\s+i\s+investigate\b", re.I)
+MOVE = re.compile(r"\bwho\s+should\s+i\s+(?:move|bump|push)\s+(?:higher|up)\b|\bwho(?:'s| is)\s+ranked\s+too\s+low\b|"
+                  r"\bshould\s+i\s+re-?order\b|\bwho\s+(?:deserves|should be)\s+(?:higher|ranked higher)\b", re.I)
+
+
+@dataclass
+class Review:
+    text: str
+    kind: str
+    players: list[str] = field(default_factory=list)
+    listed: list[str] = field(default_factory=list)
+    followups: list[str] = field(default_factory=list)
+
+
+def _categories(profile: StrategyProfile) -> tuple[list[str], str]:
+    from ami_assistant.rank_between import _categories as cats
+
+    return cats(profile)
+
+
+def season_table(ds: Any, seasons: int = SEASONS) -> pd.DataFrame:
+    """Per-season averages over the last ``seasons`` seasons; rates from totals. Index: playerID."""
+    y = ds.yearly
+    lo = int(ds.latest_season) - seasons + 1
+    sub = y[y["yearID"] >= lo]
+    cols = [c for c in ("G", "AB", "H", "HR", "RBI", "R", "SB", "BB", "HBP", "SF", "2B", "3B") if c in sub.columns]
+    tot = sub.groupby("playerID")[cols].sum(numeric_only=True)
+    n = sub.groupby("playerID")["yearID"].nunique()
+    tot = tot[tot["AB"] > 0]
+    out = pd.DataFrame(index=tot.index)
+    for c in ("G", "R", "HR", "RBI", "SB"):
+        out[c] = tot[c] / n
+    h, ab = tot["H"], tot["AB"]
+    bb, hbp, sf = (tot.get(c, 0) for c in ("BB", "HBP", "SF"))
+    out["BA"] = h / ab
+    out["OBP"] = (h + bb + hbp) / (ab + bb + hbp + sf).clip(lower=1)
+    tb = h + tot.get("2B", 0) + 2 * tot.get("3B", 0) + 3 * tot["HR"]
+    out["SLG"] = tb / ab
+    out["OPS"] = out["OBP"] + out["SLG"]
+    out["seasons"] = n
+    out["name"] = [ds.player_name(pid) for pid in out.index]
+    out.attrs["window"] = (lo, int(ds.latest_season))
+    return out
+
+
+def _regulars(tab: pd.DataFrame) -> pd.DataFrame:
+    return tab[tab["G"] >= REGULAR_G]
+
+
+DRAFTABLE = 150
+
+
+def _draftable(tab: pd.DataFrame) -> pd.DataFrame:
+    """The hitters a fantasy draft actually chooses among: the top ``DRAFTABLE`` everyday hitters by the sum of
+    their category percentiles. A queue of stars compared with *all* regulars reads 95th percentile everywhere;
+    against this pool its real gaps show."""
+    reg = _regulars(tab)
+    score = sum(reg[c].rank(pct=True) for c in _DEFAULT)
+    return reg.loc[score.sort_values(ascending=False).index[:DRAFTABLE]]
+
+
+def _ord(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _pct(reg: pd.DataFrame, cat: str, value: float) -> int:
+    col = reg[cat].dropna()
+    return int(round(100.0 * float((col < value).mean()))) if len(col) else 50
+
+
+def _fmt(cat: str, v: float) -> str:
+    return f"{v:.3f}".lstrip("0") if cat in _RATE else f"{v:.0f}"
+
+
+def _resolve(ds: Any, name: str) -> str | None:
+    from ami_assistant.players import RESOLVED, resolve_player
+
+    res = resolve_player(ds, name)
+    return res.player.player_id if res.status == RESOLVED and res.player else None
+
+
+def queue_names(session: Mapping[str, Any]) -> list[str]:
+    """The selected strategy's ranked queue (editor state: what the user sees, saved or not)."""
+    sel = selected_strategy(session)
+    if not sel:
+        return []
+    try:
+        import draft_strategy_work as work
+
+        rec = (session.get(work.WORK_KEY) or {}).get(sel["id"]) or {}
+    except Exception:
+        rec = (session.get("_draft_strategy_work") or {}).get(sel["id"]) or {}
+    strategy = rec.get("strategy") if isinstance(rec, dict) else None
+    queue = (strategy or {}).get("queue") or (strategy or {}).get("players") or []
+    return [str(e.get("name") or "").strip() for e in queue if isinstance(e, dict) and e.get("name")]
+
+
+def _fit_score(row: pd.Series, reg: pd.DataFrame, cats: list[str], weights: dict[str, float]) -> float:
+    total = sum(weights.values()) or 1.0
+    return sum(weights[c] * _pct(reg, c, float(row[c])) for c in cats) / total
+
+
+def _weights(cats: list[str], profile: StrategyProfile) -> dict[str, float]:
+    protect = profile.wants("balanced") or "BA" in profile.floors
+    return {c: (2.0 if c == "BA" and protect else 1.0) for c in cats}
+
+
+def _footer(tab: pd.DataFrame, source: str, extra: str = "") -> str:
+    lo, hi = tab.attrs.get("window", (0, 0))
+    return (f"_Weighted by {source}. Per-season averages {lo}–{hi}; percentiles among hitters with ≥ {REGULAR_G} games a "
+            f"season. General MLB data — not your draft's availability.{(' ' + extra) if extra else ''}_")
+
+
+# ------------------------------------------------------------------------------------------- answers
+
+def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review | None:
+    pid = _resolve(ds, who)
+    if pid is None:
+        return None
+    tab = season_table(ds)
+    if pid not in tab.index:
+        return Review(f"I don't have {who}'s recent seasons in the app's data, so I can't judge the fit.", "fit")
+    reg = _regulars(tab)
+    cats, source = _categories(profile)
+    w = _weights(cats, profile)
+    row = tab.loc[pid]
+    name = str(row["name"])
+    pcts = {c: _pct(reg, c, float(row[c])) for c in cats}
+    score = _fit_score(row, reg, cats, w)
+    verdict = "a strong fit" if score >= 70 else "a reasonable fit" if score >= 50 else "a weak fit"
+    strengths = [(_LABEL.get(c, c)) for c in cats if pcts[c] >= 70]
+    gaps = [(_LABEL.get(c, c)) for c in cats if pcts[c] < 40]
+    rows = ["| Category | Per season | Percentile |", "|---|---|---|"] + [
+        f"| {_LABEL.get(c, c)}{' ×2' if w[c] > 1 else ''} | {_fmt(c, float(row[c]))} | {pcts[c]} |" for c in cats]
+    rank = next((i for i, n in enumerate(queue, 1) if n.lower() == name.lower()), 0)
+    where = (f"He's **#{rank} of {len(queue)}** in your queue." if rank else
+             "He isn't in your queue — say “add him to my queue” to propose it.") if queue else ""
+    lead = f"**{name} is {verdict} for {profile.name or 'your strategy'}** — fit score {score:.0f}/100."
+    parts = [lead, "\n".join(rows)]
+    why = []
+    if strengths:
+        why.append(f"- Helps most in {', '.join(strengths)}.")
+    if gaps:
+        why.append(f"- Costs you in {', '.join(gaps)}" + (" — the category your strategy protects." if "AVG" in gaps and
+                                                         w.get("BA", 1) > 1 else "."))
+    if float(row["G"]) < 120:
+        why.append(f"- Played {row['G']:.0f} games a season: availability is part of the risk.")
+    if why:
+        parts += ["**Why**", "\n".join(why)]
+    if where:
+        parts.append(where)
+    parts.append(_footer(tab, source))
+    return Review("\n\n".join(parts), "fit", players=[name],
+                  followups=[f"Compare {name} with similar players", "What weaknesses does my strategy have?",
+                             "Who should I add next?"])
+
+
+def _queue_profile(ds: Any, queue: list[str], tab: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    rows, missing = [], []
+    for n in queue:
+        pid = _resolve(ds, n)
+        if pid is not None and pid in tab.index:
+            rows.append(pid)
+        else:
+            missing.append(n)
+    return tab.loc[rows], missing
+
+
+def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: str) -> Review:
+    tab = season_table(ds)
+    reg = _draftable(tab)
+    cats, source = _categories(profile)
+    every = list(dict.fromkeys(cats + [c for c in _DEFAULT if c not in cats]))
+    mine, missing = _queue_profile(ds, queue, tab)
+    if mine.empty:
+        return Review("Your strategy's queue has no players I can find in the app's data yet — add a few players and "
+                      "ask again.", "weak")
+    avg = {c: float(mine[c].mean()) for c in every}
+    pct = {c: _pct(reg, c, avg[c]) for c in every}
+    asked = [c for word, cs in _WORD_CAT.items() if re.search(rf"\b{re.escape(word)}\b", question, re.I) for c in cs]
+    asked = [c for c in dict.fromkeys(asked) if c in every]
+    weakest = sorted(every, key=lambda c: pct[c])[:2]
+    strongest = sorted(every, key=lambda c: -pct[c])[:2]
+    rows = ["| Category | Your queue (avg per player) | Percentile |", "|---|---|---|"] + [
+        f"| {_LABEL.get(c, c)}{' ✱' if c in cats else ''} | {_fmt(c, avg[c])} | {pct[c]} |" for c in every]
+    spread = max(pct.values()) - min(pct.values())
+    if TOO_MUCH.search(question) and asked:
+        level = max(pct[c] for c in asked)
+        too_much = level - min(pct.values()) >= 35
+        what = ", ".join(_LABEL.get(c, c) for c in asked)
+        lead = (f"**Yes — you're leaning heavily on {what}**: your queue is at the {_ord(level)} percentile there but "
+                f"only the {_ord(min(pct.values()))} in {_LABEL.get(weakest[0], weakest[0])}."
+                if too_much else
+                f"**No — {what} is not over-weighted**: your queue is fairly even across categories "
+                f"({_ord(min(pct.values()))}–{_ord(max(pct.values()))} percentile).")
+    else:
+        lead = (f"**Biggest gap: {_LABEL.get(weakest[0], weakest[0])}** ({_ord(pct[weakest[0]])} percentile), then "
+                f"{_LABEL.get(weakest[1], weakest[1])} ({_ord(pct[weakest[1]])}). Strongest: "
+                f"{', '.join(_LABEL.get(c, c) for c in strongest)}.")
+    parts = [lead, "\n".join(rows), "**What to do**",
+             f"- Target players strong in {_LABEL.get(weakest[0], weakest[0])}"
+             + (f" and {_LABEL.get(weakest[1], weakest[1])}" if pct[weakest[1]] < 45 else "")
+             + " — ask “Who should I add next?”.",
+             f"- {'Balanced overall' if spread < 30 else 'Uneven'}: the spread between your best and worst category is "
+             f"{spread} percentile points."]
+    if missing:
+        parts.append(f"Not counted (not found in the app's data): {', '.join(missing[:5])}.")
+    parts.append(_footer(tab, source, f"✱ = your strategy's categories. {len(mine)} queued players, compared with the "
+                                      f"top {DRAFTABLE} draftable hitters."))
+    return Review("\n\n".join(parts), "weak", followups=["Who should I add next?", "Who should I move higher?",
+                                                        "Which player would help balance my lineup?"])
+
+
+def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0) -> Review:
+    tab = season_table(ds)
+    reg = _regulars(tab)
+    cats, source = _categories(profile)
+    w = _weights(cats, profile)
+    mine, _missing = _queue_profile(ds, queue, tab)
+    need = {}
+    if not mine.empty:
+        dpool = _draftable(tab)
+        for c in cats:
+            need[c] = 1.0 + max(0.0, (50 - _pct(dpool, c, float(mine[c].mean()))) / 50.0)  # weaker → heavier
+    weights = {c: w[c] * need.get(c, 1.0) for c in cats}
+    taken = {pid for pid in (_resolve(ds, n) for n in queue) if pid}  # by identity: "Bobby Witt Jr." = Bobby Witt
+    pool = reg[~reg.index.isin(taken) & (reg["seasons"] >= 2)].copy()
+    pcts = {c: pool[c].rank(pct=True) * 100 for c in cats}
+    pool["fit"] = sum(weights[c] * pcts[c] for c in cats) / (sum(weights.values()) or 1.0)
+    floor = profile.floors.get("BA") if profile.floors else None
+    if floor:
+        pool = pool[pool["BA"] >= floor]
+    top = pool.sort_values("fit", ascending=False).iloc[offset:offset + 6]
+    if top.empty:
+        return Review("I've shown every candidate that fits your filters.", "next")
+    gaps = [c for c in sorted(cats, key=lambda c: -need.get(c, 1.0)) if need.get(c, 1.0) > 1.05][:2]
+    lines = []
+    for i, (_pid, r) in enumerate(top.iterrows(), start=offset + 1):
+        best = sorted(cats, key=lambda c: -float(pcts[c].get(_pid, 0)))[:2]
+        lines.append(f"{i}. **{r['name']}** — fit {r['fit']:.0f}: " +
+                     ", ".join(f"{_fmt(c, float(r[c]))} {_LABEL.get(c, c)}" for c in best))
+    doubled = [_LABEL.get(c, c) for c in cats if w[c] > 1]
+    lead = (f"**Next targets for {profile.name or 'your strategy'}** — ranked on its categories"
+            + (f" ({', '.join(doubled)} counts double)" if doubled else "")
+            + (f", with extra weight on {' and '.join(_LABEL.get(c, c) for c in gaps)}, where your queue is weakest."
+               if gaps else "."))
+    parts = [lead, "\n".join(lines)]
+    if floor:
+        parts.append(f"Only hitters with BA ≥ {_fmt('BA', floor)} (your coaching condition).")
+    parts.append(_footer(tab, source, "Players already in your queue are left out."))
+    names = [str(r["name"]) for _p, r in top.iterrows()]
+    return Review("\n\n".join(parts), "next", listed=names,
+                  followups=["Show me more candidates", f"Does {names[0]} fit my strategy?", "Compare the first two"])
+
+
+def move_higher(ds: Any, profile: StrategyProfile, queue: list[str]) -> Review:
+    tab = season_table(ds)
+    reg = _regulars(tab)
+    cats, source = _categories(profile)
+    w = _weights(cats, profile)
+    scored = []
+    for i, n in enumerate(queue, 1):
+        pid = _resolve(ds, n)
+        if pid is not None and pid in tab.index:
+            scored.append((n, i, _fit_score(tab.loc[pid], reg, cats, w)))
+    if len(scored) < 2:
+        return Review("I need at least two players in your queue that I can find in the app's data.", "move")
+    by_fit = sorted(scored, key=lambda t: -t[2])
+    fit_rank = {n: k for k, (n, _i, _s) in enumerate(by_fit, 1)}
+    gaps = sorted(((n, i, fit_rank[n], s) for n, i, s in scored), key=lambda t: t[2] - t[1])
+    up = [g for g in gaps if g[1] - g[2] >= 2][:2]
+    rows = ["| Player | Queue rank | Fit rank | Fit |", "|---|---|---|---|"] + [
+        f"| {n} | {i} | {fit_rank[n]} | {s:.0f} |" for n, i, s in scored]
+    if up:
+        lead = (f"**Move {up[0][0]} higher** — #{up[0][1]} in your queue but #{up[0][2]} for fit."
+                + (f" Also consider {up[1][0]} (#{up[1][1]} → fit #{up[1][2]})." if len(up) > 1 else ""))
+    else:
+        lead = "**Your queue already follows the fit order closely** — no player is more than one place too low."
+    parts = [lead, "\n".join(rows), _footer(tab, source, "Queue changes are only proposed: you confirm them.")]
+    follow = [f"Move {up[0][0]} higher in my queue"] if up else []
+    return Review("\n\n".join(parts), "move", players=[up[0][0]] if up else [],
+                  followups=follow + ["What weaknesses does my strategy have?", "Who should I add next?"])
+
+
+def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset: Any, profile: StrategyProfile,
+                           page: str = "") -> Review | None:
+    """Answer a question about the selected strategy, or None (not such a question / no strategy selected)."""
+    if not profile.has_strategy or dataset is None:
+        return None
+    q = str(question or "").strip()
+    queue = queue_names(session)
+    m = FIT.search(q)
+    if m:
+        who = (m.group("who") or m.group("who2") or m.group("who3") or "").strip(" ?.")
+        if who and who.lower() not in ("it", "this", "that", "they", "them"):
+            return fit(dataset, profile, who, queue)
+    if MOVE.search(q):
+        return move_higher(dataset, profile, queue)
+    if WEAK.search(q) or (TOO_MUCH.search(q) and re.search(r"\b(?:i|my|me)\b", q, re.I)):
+        return weaknesses(dataset, profile, queue, q)
+    if NEXT.search(q) and not re.search(r"\bavailable\b", q, re.I):
+        offset = 6 if re.search(r"\bmore\b", q, re.I) else 0
+        return candidates(dataset, profile, queue, offset=offset)
+    # "Which available players fit my strategy?" with no draft open: availability is unknown — say so, then
+    # give the best fits overall. (During a draft the draft coach answers from the live board instead.)
+    if AVAILABLE_FIT.search(q) and not session.get("_ami_draft_snapshot"):
+        r = candidates(dataset, profile, queue)
+        r.text = ("**No draft is open in this session, so I can't tell who is still available.** These are the best "
+                  "fits for your strategy among all hitters — open your draft and ask again for available-only "
+                  "picks.\n\n" + r.text)
+        return r
+    return None
+
+
+AVAILABLE_FIT = re.compile(r"\bavailable\b.*\b(?:fit|suit|match|help)\w*\b|\bwhich\s+available\b", re.I)

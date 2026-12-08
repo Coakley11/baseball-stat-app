@@ -297,6 +297,8 @@ _BARE_SAVE = re.compile(r"^\s*(?:please\s+)?(?:save|add|record|log|keep|store|re
                         r"comparison|research|answer|observation|note))(?:\s+(?:for\s+me|please))?\s*[.!]?\s*$", re.I)
 _MY_QUEUE = re.compile(r"\b(?:in|on|to|from|of|within)\s+(?:my|the)\s+(?:ranked\s+)?(?:queue|list|rankings?)\b", re.I)
 _GLOBAL = re.compile(r"\bglobal\b", re.I)
+# "Which player would help balance my lineup?" is a next-target question about the strategy, not "which one".
+_STRATEGY_NEXT = re.compile(r"\bwhich\s+players?\s+(?:would|could|should|might)\s+(?:help|improve|balance|fill)\b", re.I)
 _LIST_ITEM = re.compile(r"^\s*\d+\.\s+\*\*(?P<name>[^*]{3,60})\*\*", re.M)
 _BOLD = re.compile(r"\*\*(?P<name>[A-Z][^*]{2,40})\*\*")
 
@@ -378,7 +380,8 @@ def ask(
         names = _resolved_names(dataset, q2)
 
         if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
-                and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I):
+                and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I) \
+                and not (profile.has_strategy and _STRATEGY_NEXT.search(q2)):
             options = ", ".join(f"**{n}**" for n in conv.discussed[:3])
             text = ("Which players should I rank against each other?" +
                     (f" We've discussed {options}." if options else " Name two players."))
@@ -395,6 +398,7 @@ def ask(
                 if remember and session is not None:
                     conv.add_turn(Turn(q, ranked.finding or ranked.text, RANK_BETWEEN, "app_data", ["season_table"]))
                     conv.note_players(ranked.pair, pair=True)
+                    conv.focus_page = ctx.page
                     conv.recommended = ranked.winner
                     conv.strategy_id = profile.strategy_id
                     conv.page = ctx.page
@@ -409,6 +413,43 @@ def ask(
                                    timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
                                    followups=ranked.followups)
 
+        # Questions about the selected strategy itself (fit, weaknesses, concentration, next targets, who to move
+        # higher) — answered from the strategy's queue and categories. An active coaching goal keeps its own
+        # candidate list ("show me more" there pages the coach's list).
+        from ami_assistant.strategy_coach import load_coach
+        from ami_assistant.strategy_review import NEXT, STRATEGY_REVIEW, handle_strategy_review
+
+        coaching = isinstance(session, dict) and load_coach(session) is not None
+        if not (coaching and NEXT.search(q2)) and not re.search(r"\b(?:global queue|draft (?:next|now))\b", q2, re.I):
+            last_next = conv.strategy_focus.startswith("next:") and conv.turns and conv.turns[-1].intent == STRATEGY_REVIEW
+            review = handle_strategy_review(session or {}, q2, dataset=dataset, profile=profile, page=ctx.page)
+            if review is not None and review.kind == "next" and re.search(r"\bmore\b", q2, re.I) and last_next:
+                from ami_assistant.strategy_review import candidates, queue_names
+
+                review = candidates(dataset, profile, queue_names(session or {}),
+                                    offset=int(conv.strategy_focus.split(":")[1]) + 6)
+            if review is not None:
+                text = review.text if not notes else "_I took " + "; ".join(notes) + "._\n\n" + review.text
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, review.text, STRATEGY_REVIEW, "app_data", ["season_table", "strategy"]))
+                    if review.listed:
+                        conv.note_players(review.listed, listed=True)
+                        shown = re.search(r"^\s*(\d+)\.", review.text, re.M)
+                        conv.strategy_focus = f"next:{int(shown.group(1)) - 1 if shown else 0}"
+                    elif review.players:
+                        conv.note_players(review.players)
+                        conv.player_names = list(review.players[:1])
+                        conv.player_ids = []
+                    conv.focus_page, conv.page, conv.strategy_id = ctx.page, ctx.page, profile.strategy_id
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent=STRATEGY_REVIEW, grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": f"strategy_review:{review.kind}", "ok": True, "ms": _ms(t_all),
+                                           "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["strategy", "conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=review.followups[:3])
+
         resp = _ask_core(q2, session_state=session_state, active_page=active_page, dataset=dataset,
                          provider=provider, remember=remember, entitlement=entitlement)
         if notes and not resp.error:
@@ -421,8 +462,10 @@ def ask(
                 if conv.recommended and conv.recommended not in names:
                     conv.recommended = ""
                 conv.note_players(names, pair=len(names) == 2)
+                conv.focus_page = ctx.page
             if len(listed) >= 2:
                 conv.note_players(listed, listed=True)
+                conv.focus_page = ctx.page
             elif not names and ctx.players and not conv.discussed:
                 conv.note_players([p.split(" (")[0] for p in ctx.players[:1]])
             conv.strategy_id = profile.strategy_id

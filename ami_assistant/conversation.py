@@ -48,6 +48,7 @@ class ConversationState:
     recommended: str = ""                                # the player AMI last recommended between options
     strategy_id: str = ""                                # the strategy selected when the focus was built
     owner: str = ""                                      # owner.owner_key() of the account it belongs to
+    focus_page: str = ""                                 # the page the current focus (players/pair) was built on
 
     def note_players(self, names: list[str], *, listed: bool = False, pair: bool = False) -> None:
         names = [n for n in dict.fromkeys(str(x) for x in names if x)]
@@ -132,6 +133,7 @@ class ConversationState:
             "recommended": self.recommended,
             "strategy_id": self.strategy_id,
             "owner": self.owner,
+            "focus_page": self.focus_page,
         }
 
     @classmethod
@@ -157,6 +159,7 @@ class ConversationState:
             recommended=str(raw.get("recommended") or "")[:60],
             strategy_id=str(raw.get("strategy_id") or "")[:40],
             owner=str(raw.get("owner") or "")[:16],
+            focus_page=str(raw.get("focus_page") or "")[:60],
         )
         for t in raw.get("turns") or []:
             if isinstance(t, dict):

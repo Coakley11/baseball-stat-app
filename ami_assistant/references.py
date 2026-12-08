@@ -36,7 +36,7 @@ _PLURAL = re.compile(r"\b(?:those|these)\s+(?:players|guys|two|three|candidates|
                      r"\bthe two\b|\bboth\b|\bthem\b", re.I)
 _OTHER = re.compile(r"\bthe other (?:player|one|guy|hitter)\b", re.I)
 _WHICH_ONE = re.compile(r"\b(?:which|what)\s+(?:one|of (?:them|the two|those|these)|player|of the two)\b", re.I)
-_SINGULAR = re.compile(r"\b(?:that|this) (?:player|guy|hitter)\b|\b(?:he|him|his|he's|hes)\b", re.I)
+_SINGULAR = re.compile(r"\b(?:that|this) (?:player|guy|hitter)\b|\b(?:he|him|his|he's|hes|she|her|hers|she's)\b", re.I)
 _NAMEY = re.compile(r"\b([A-Z][a-zA-Z.'’-]{1,20})\b")
 # Ordinary words that are also first names of recent players; never read as a name unless already in focus.
 _COMMON = frozenset("will may mark max chase grant hunter chance june april august art bill bob buck pat rich "
@@ -103,15 +103,30 @@ def _first_name_match(ds: Any, token: str, known: list[str]) -> tuple[str, list[
     return "", []
 
 
+def _focus_here(conv: ConversationState, page: str) -> bool:
+    """Was the conversation's current focus (players, pair) built on this page? (Unknown → yes.)"""
+    where = conv.focus_page or conv.page
+    return not page or not where or where == page
+
+
 def _subject(conv: ConversationState, page_players: tuple[str, ...], page: str = "") -> str:
-    """The player “he” means: the page's selected player right after the user moved to that page (they
-    navigated *to research him*), otherwise the most recent player discussed."""
+    """The player “he” means. On a page with a selected player, that player — unless the conversation has
+    already been about someone else *on this page*. Otherwise the most recent player discussed."""
     page_player = page_players[0].split(" (")[0] if page_players else ""
-    if page_player and page and conv.page and page != conv.page:
+    if page_player and not (_focus_here(conv, page) and conv.discussed):
         return page_player
     if conv.discussed:
         return conv.discussed[0]
     return page_player
+
+
+def _pair(conv: ConversationState, page_players: tuple[str, ...], page: str) -> list[str]:
+    """“Which one / the other / this comparison”: the page's two selected players unless the conversation's
+    comparison was made on this page."""
+    page_pair = [p.split(" (")[0] for p in page_players[:2]]
+    if len(page_pair) == 2 and not (_focus_here(conv, page) and len(conv.pair) == 2):
+        return page_pair
+    return list(conv.pair)
 
 
 def resolve_references(question: str, conv: ConversationState, ds: Any = None,
@@ -178,48 +193,57 @@ def resolve_references(question: str, conv: ConversationState, ds: Any = None,
         names = conv.discussed[:5]
         out = out[:m.start()] + _join(names) + out[m.end():]
         notes.append(f"“{m.group(0).strip()}” as {_join([f'**{x}**' for x in names])}")
+    here = _focus_here(conv, page)
+    pair = _pair(conv, page_players, page)
     m = _PREV_COMPARISON.search(out)
-    if m and len(conv.pair) == 2:
-        out = out[:m.start()] + f"the comparison of {conv.pair[0]} and {conv.pair[1]}" + out[m.end():]
-        notes.append(f"“{m.group(0).strip()}” as **{conv.pair[0]}** vs **{conv.pair[1]}**")
+    if m and len(pair) == 2:
+        out = out[:m.start()] + f"the comparison of {pair[0]} and {pair[1]}" + out[m.end():]
+        notes.append(f"“{m.group(0).strip()}” as **{pair[0]}** vs **{pair[1]}**")
     m = _OTHER.search(out)
-    if m and len(conv.pair) == 2:
-        subj = conv.recommended or _subject(conv, page_players, page)
-        other = conv.pair[1] if subj == conv.pair[0] else conv.pair[0]
+    if m and len(pair) == 2:
+        subj = (conv.recommended if here else "") or _subject(conv, page_players, page)
+        other = pair[1] if subj == pair[0] else pair[0]
         out = out[:m.start()] + other + out[m.end():]
         notes.append(f"“{m.group(0)}” as **{other}**")
     if not named or len(named) < 2:
         m = _PLURAL.search(out)
-        if m and not re.search(r"\b(?:both|them)\b\s+(?:categories|ways)\b", out, re.I):
-            names = conv.pair if len(conv.pair) == 2 and conv.pair[0] in conv.discussed[:3] else (
-                conv.candidates[:5] or conv.pair)
+        # "these players" points at what the page shows: only the conversation's own list/pair *on this page*.
+        deictic = bool(m) and m.group(0).lower().startswith("these")
+        if m and not re.search(r"\b(?:both|them)\b\s+(?:categories|ways)\b", out, re.I) and (here or not deictic):
+            names = pair if len(pair) == 2 and (pair[0] in conv.discussed[:3] or not here) else (
+                (conv.candidates[:5] if here else []) or pair)
             if len(names) >= 2:
                 out = out[:m.start()] + _join(names) + out[m.end():]
                 notes.append(f"“{m.group(0)}” as {_join([f'**{x}**' for x in names])}")
-    if _WHICH_ONE.search(out) and len(conv.pair) == 2 and not named:
-        out = out.rstrip(" ?.!") + f", {conv.pair[0]} or {conv.pair[1]}?"
+    w1 = _WHICH_ONE.search(out)
+    if w1 and len(pair) == 2 and not named and (here or "these" not in w1.group(0).lower()):
+        out = out.rstrip(" ?.!") + f", {pair[0]} or {pair[1]}?"
         notes.append(f"“{_WHICH_ONE.search(q).group(0) if _WHICH_ONE.search(q) else 'which one'}” as "
-                     f"**{conv.pair[0]}** or **{conv.pair[1]}**")
+                     f"**{pair[0]}** or **{pair[1]}**")
 
-    # 3. Singular references. With nobody named, “he” is the subject (or the player just recommended); when
-    # the question names someone else (“How does he compare with Elly?”), “he” is still the subject.
+    # 3. Singular references. With nobody named, “he/she” is the subject (or the player just recommended); when
+    # the question names someone else first (“How does he compare with Elly?”), “he” is still the subject — but
+    # a pronoun *after* a named player refers to that player (“a note to Elly that his strikeouts…”).
     m = _SINGULAR.search(out)
     subject = _subject(conv, page_players, page)
+    first_named = min((out.lower().find(n.lower()) for n in named if n.lower() in out.lower()), default=-1)
+    if m and named and first_named >= 0 and m.start() > first_named:
+        m = None
     if m and (not named or (subject and subject not in named)):
         referent = ""
         if named:
             referent = subject
-        elif conv.recommended:
+        elif conv.recommended and here:
             referent = conv.recommended
-        elif len(conv.pair) == 2 and conv.pair[0] in conv.discussed[:2] and conv.pair[1] in conv.discussed[:2] \
-                and not (page_players and page and conv.page and page != conv.page):
+        elif len(conv.pair) == 2 and here and conv.pair[0] in conv.discussed[:2] and conv.pair[1] in conv.discussed[:2] \
+                and not page_players:
             return Rewrite(q, clarification=f"Do you mean **{conv.pair[0]}** or **{conv.pair[1]}**?")
         else:
             referent = subject
         if referent:
             def repl(mm: re.Match[str]) -> str:
                 word = mm.group(0).lower()
-                return referent + "'s" if word == "his" else referent
+                return referent + "'s" if word in ("his", "hers") else referent
 
             out = _SINGULAR.sub(repl, out, count=0)
             notes.append(f"“{m.group(0)}” as **{referent}**")

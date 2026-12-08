@@ -104,6 +104,15 @@ _SAVE_REQUEST = re.compile(
     r"|\btarget\b.*\bin\s+(?:round|rd\.?)\s*\d+|\bround\s*\d+\s+target\b",
     re.I)
 _NOTE_THAT = re.compile(r"\b(?:note|remember)\s+that\s+(?P<text>.+)$", re.I)
+# "Add a note to Elly De La Cruz that his strikeouts worry me" / "Save a note on Soto: elite plate discipline".
+_NOTE_TO = re.compile(r"^\s*(?:please\s+)?(?:add|save|put|write|leave|make)\s+(?:a\s+)?note\s+(?:to|for|on|about)\s+"
+                      r"(?P<who>[A-Za-z][\w.'’ -]{1,60}?)\s*(?:that|saying|:|—|-)\s+(?P<text>.+)$", re.I)
+# With a Draft Strategy selected, these name what to save without saying "strategy" (owner testing 2026-12-07):
+# the selected strategy is the target, shown in the confirmation box before anything is written.
+_SELECTED_SAVE = re.compile(
+    rf"^\s*(?:please\s+)?(?:{_SAVE_VERBS})\s+(?:this|that|it|the\s+(?:finding|answer|result|research|comparison|note)s?|"
+    rf"(?:this|that)\s+(?:finding|result|comparison|research|answer|observation|note))\b"
+    r"|^\s*(?:please\s+)?(?:note|remember)\s+that\b", re.I)
 _ROUND = re.compile(r"\b(?:round|rd\.?)\s*(?P<n>\d{1,2})\b|\b(?P<n2>\d{1,2})(?:st|nd|rd|th)[- ]round\b", re.I)
 _EARLY_LATE = re.compile(r"\b(early|late|middle|mid)\b", re.I)
 _NAMED_KIND = (
@@ -116,11 +125,15 @@ _APPROACH_WORDS = (("best available", "best_available"), ("best player available
                    ("roster", "roster_aware"), ("balanced", "balanced"))
 
 
-def is_save_request(question: str) -> bool:
-    """Does this question ask AMI to save something to a Draft Strategy (not just ask about it)?"""
+def is_save_request(question: str, *, strategy_selected: bool = False) -> bool:
+    """Does this question ask AMI to save something to a Draft Strategy (not just ask about it)?
+    ``strategy_selected``: a strategy is open in the editor, so "save that finding", "note that …" and
+    "add a note to <player> that …" target it without naming it."""
     q = str(question or "").strip()
     if not q or q.endswith("?") and not re.search(rf"^\s*(?:can|could|would|will)\s+you\s+{_SAVE_VERBS}\b", q, re.I):
         return False
+    if strategy_selected and (_NOTE_TO.search(q) or _SELECTED_SAVE.search(q)):
+        return True
     return bool(_SAVE_REQUEST.search(q))
 
 
@@ -341,6 +354,11 @@ def _request_text(question: str, kind: str, answer: str, players: list[str]) -> 
     from ami_assistant.router import parse_position
 
     q = question.strip()
+    mt = _NOTE_TO.search(q)
+    if mt:
+        own = re.sub(r"\s+(?:to|in|into|for)\s+(?:my|the|this)\s+[\w&+.' -]{0,60}(?:strategy|plan)\b.*$", "",
+                     mt.group("text"), flags=re.I).strip(" .")
+        return own[:1].upper() + own[1:TEXT_MAX], mt.group("who").strip()
     m = _NOTE_THAT.search(q)
     if m:
         own = re.sub(r"\s+(?:to|in|into|for)\s+(?:my|the|this)\s+[\w&+.' -]{0,60}(?:strategy|plan)\b.*$", "",
@@ -409,7 +427,10 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
 
     if is_coach_add_request(session, question):
         return None
-    if is_ranking_request(question) and not is_save_request(question):
+    from ami_assistant.strategy_context import selected_strategy
+
+    selected = bool(selected_strategy(session))
+    if is_ranking_request(question) and not is_save_request(question, strategy_selected=selected):
         proposal, why = build_ranking_proposal(session, question, dataset)
         if proposal is None:
             session.pop(PROPOSAL_KEY, None)
@@ -417,7 +438,7 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
         session[PROPOSAL_KEY] = proposal.to_dict()
         session.pop(RESULT_KEY, None)
         return describe(proposal)
-    if not is_save_request(question):
+    if not is_save_request(question, strategy_selected=selected):
         return None
     kind = _kind_for(question)
     answer, _q, players = _last_answer(session)
@@ -440,6 +461,11 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
                      if m.resolution.status == RESOLVED and m.resolution.player is not None]
             if len(named) == 1:
                 player = named[0]
+            elif player and _NOTE_TO.search(question):
+                from ami_assistant.players import resolve_player
+
+                res = resolve_player(dataset, player)  # "Add a note to Elly De La Cruz that …"
+                player = res.player.name if res.status == RESOLVED and res.player else player
         proposal, why = build_proposal(session, kind=kind, hint=hint, text=text, player=player)
     if proposal is None:
         session.pop(PROPOSAL_KEY, None)
