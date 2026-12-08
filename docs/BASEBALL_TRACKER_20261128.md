@@ -226,3 +226,26 @@ Dev is still `b6c47ed`; Main is still `147ed95`. All branches are pushed and non
 - Integration: reconcile `qa/integration-20261130` `f62e5fc` with Dev.
 
 Details: `C:\tmp\bb-qa-evidence\baseball-20261207\CHECKPOINT_20261207.md`.
+
+## 2026-12-08 — AMI final acceptance (nothing merged)
+
+**AMI** — `feature/ami-conversational-context` at `4c1eb40`
+- Signed-in Live Draft browser test (Scenario E) found that AMI read the Draft Room Simulator's board in the Live
+  Draft Room. This was pre-existing from A6 and is now fixed: AMI reads the live room itself.
+- Combined cloud run `ef1c49d` (AMI + Part 9): **41/41**, desktop and phone, fresh draft.
+- No automatic picks, proven from the stored QA draft: only the computer team picked while AMI was asked questions.
+- Ranked queue and Global Queue unchanged.
+- AMI suite: 497 passed; the same 13 failures as Dev.
+
+**Part 9** — `feature/draft-strategy-selection-simplify` at `e539a87`
+- Browser-verified in the Live Draft Room and the Draft Room Simulator, desktop and phone.
+- 155-file regression: identical failure set to Dev.
+
+**Cloud**
+- Capacity benchmark recorded; keep 2 heavy jobs at once.
+- Toolkit `f9d0760`.
+- About $0.82 of credit used in total; the VM is stopped.
+
+**Multiplayer:** unchanged; plan in `NEXT_MULTIPLAYER_SESSION_PLAN.md`.
+
+Details: `C:\tmp\bb-qa-evidence\baseball-20261207\CHECKPOINT_20261208.md`.
