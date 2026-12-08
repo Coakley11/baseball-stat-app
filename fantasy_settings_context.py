@@ -137,6 +137,9 @@ def _context_values(ctx: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+LIVE_DRAFT_PAGES = frozenset({"Live Draft Room"})
+
+
 def _official_context(session: Mapping[str, Any]) -> dict[str, Any] | None:
     try:
         from fantasy_context_source import get_effective_fantasy_context
@@ -175,6 +178,12 @@ def effective_fantasy_settings(session: Mapping[str, Any]) -> FantasySettings:
         ctx = get_effective_fantasy_context(session) if kind != "generic" else None  # type: ignore[arg-type]
     except Exception:
         ctx, SOURCE_ACTIVE_DRAFT, SOURCE_LIVE_DRAFT, SOURCE_SIMULATOR_BOARD = None, "active_draft", "live_draft", "simulator_board"
+
+    # A Live Draft in progress sets the settings on the Live Draft page itself; everywhere else the Active League
+    # chosen in Saved Draft Library does (cloud QA 2026-12-08: an unfinished Solo draft left running for days
+    # overrode the Active League on Draft Strategy, the research pages and AMI).
+    if kind == SOURCE_LIVE_DRAFT and official is not None and str(session.get("active_page") or "") not in LIVE_DRAFT_PAGES:
+        kind, ctx = SOURCE_ACTIVE_DRAFT, official
 
     if kind == SOURCE_ACTIVE_DRAFT and isinstance(ctx, dict):
         out.source, origin = SOURCE_OFFICIAL, SOURCE_OFFICIAL

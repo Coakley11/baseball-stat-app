@@ -114,6 +114,26 @@ class Changing(unittest.TestCase):
         self.assertNotIn(los.OFFICIAL_KEY, get_league_context(s, "ctx-robbins"))
 
 
+class LiveDraftDoesNotOverrideTheLeagueElsewhere(unittest.TestCase):
+    def test_active_league_wins_outside_the_live_draft_page(self) -> None:
+        from fantasy_settings_context import effective_fantasy_settings
+
+        s = _session(projection_window=4)
+        league = get_league_context(s, "ctx-robbins")
+        live = {"league_context_id": "live", "league_name": "My Fantasy League", "fantasy_format": "5x5 Roto",
+                "scoring_settings": {"projection_window": 3}}
+        with mock.patch("fantasy_context_source.resolve_fantasy_context_source",
+                        return_value=mock.Mock(kind="live_draft")), \
+                mock.patch("fantasy_context_source.get_effective_fantasy_context",
+                           side_effect=lambda _s, respect_source_priority=True: live if respect_source_priority else league):
+            s["active_page"] = "Draft Strategy Assistant"
+            eff = effective_fantasy_settings(s)
+            self.assertEqual((eff.source, eff.league_name, eff.projection_window), ("official", "Robbins League", 4))
+            s["active_page"] = "Live Draft Room"
+            eff = effective_fantasy_settings(s)
+            self.assertEqual((eff.source, eff.projection_window), ("live", 3))
+
+
 class SharedFailure(unittest.TestCase):
     def test_failed_share_changes_nothing(self) -> None:
         s = _session(projection_window=3)
