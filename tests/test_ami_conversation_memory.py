@@ -371,3 +371,9 @@ class LiveDraftContext(_Store):
                     ("Bot 2", "Juan Soto"), ("Bot 1", "Francisco Lindor"), ("Me", "Hitter Number3")])
         r = self.ask("Am I becoming too concentrated in one statistical category?", page="Live Draft Room")
         self.assertIn("drafted team", r.answer)
+
+    def test_available_fit_in_a_live_draft_is_not_told_no_draft(self) -> None:
+        self._live([("Me", "Aaron Judge"), ("Bot 1", "Juan Soto")])
+        self.s.pop("_ami_draft_snapshot", None)  # only the live room
+        r = self.ask("Which available players fit my strategy?", page="Live Draft Room")
+        self.assertNotIn("No draft is open", r.answer)

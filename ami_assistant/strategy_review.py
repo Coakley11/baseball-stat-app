@@ -375,7 +375,13 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
         return candidates(dataset, profile, queue, offset=offset)
     # "Which available players fit my strategy?" with no draft open: availability is unknown — say so, then
     # give the best fits overall. (During a draft the draft coach answers from the live board instead.)
-    if AVAILABLE_FIT.search(q) and not session.get("_ami_draft_snapshot"):
+    try:  # the live room counts as an open draft on the Live Draft Room page (cloud QA 2026-12-08)
+        from ami_assistant.tools.draft import _snapshot
+
+        draft_open = bool(_snapshot(session)[0])
+    except Exception:
+        draft_open = bool(session.get("_ami_draft_snapshot"))
+    if AVAILABLE_FIT.search(q) and not draft_open:
         r = candidates(dataset, profile, queue)
         r.text = ("**No draft is open in this session, so I can't tell who is still available.** These are the best "
                   "fits for your strategy among all hitters — open your draft and ask again for available-only "
