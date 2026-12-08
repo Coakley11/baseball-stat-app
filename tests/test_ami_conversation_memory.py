@@ -232,3 +232,40 @@ class EvaluationFindings(_Store):
             self.ask(q)
         self.assertEqual([w for b in self.stores["A"].values() for w in b.writes], [])
         self.assertIsNone(sp.pending(self.s))
+
+
+class EvaluationFindings2(_Store):
+    def test_recent_comparison_uses_recent_seasons(self) -> None:
+        self.s.update({"compare_players": ["Francisco Lindor", "Elly De La Cruz"]})
+        r = self.ask("Compare their recent power production", page="Comparison Tool")
+        self.assertEqual(r.intent, "compare")
+        self.assertNotIn("full career", r.answer)
+
+    def test_compare_page_years_are_used(self) -> None:
+        self.s.update({"compare_players": ["Francisco Lindor", "Elly De La Cruz"], "compare_year_range": [2023, 2025]})
+        r = self.ask("Compare Francisco Lindor and Elly De La Cruz", page="Comparison Tool")
+        self.assertIn("2023", r.answer)
+        self.assertNotIn("full career", r.answer)
+
+    def test_plain_numbered_lists_are_the_last_list(self) -> None:
+        # Leaderboard / value-board answers number players without bold ("1. Juan Soto — 40 SB"). (The
+        # leaderboard tool itself needs the full season table, so the list text is checked directly here; the
+        # real-data evaluation covers "Who led in stolen bases?" → "Compare the first two".)
+        from ami_assistant.engine import _answer_list
+
+        text = "\n".join(["**Top hitters by SB**", "1. Juan Soto — 40 SB", "2. Mookie Betts — 35 SB",
+                          "3. **Aaron Judge** — 20 SB"])
+        self.assertEqual(_answer_list(DS, text), ["Juan Soto", "Mookie Betts", "Aaron Judge"])
+
+    def test_this_player_with_nobody_selected_asks(self) -> None:
+        self.ask("Compare Aaron Judge and Mookie Betts")
+        r = self.ask("Why did this player's numbers decline?", page="Historical Explorer")
+        self.assertEqual(r.intent, "clarify")
+        self.assertIn("Which player", r.answer)
+
+    def test_a_saved_list_is_a_general_finding(self) -> None:
+        self.ask("Let's look at Francisco Lindor.")
+        self.ask("Who should I add next?")
+        self.ask("Save that finding.")
+        p = sp.pending(self.s)
+        self.assertEqual((p.kind, p.player), (sp.FINDING, ""))

@@ -614,6 +614,15 @@ class Router:
         if not year_range and not career and re.search(r"\b(?:this|that|the same) (?:range|window|period)\b", low) and ctx.year_range:
             year_range = ctx.year_range
             used.append("page range")
+        # A comparison of "recent" production, or one asked on Compare Players with its seasons chosen, uses those
+        # seasons, not full careers (evaluation 2026-12-07: Lindor's 11 seasons vs De La Cruz's 3).
+        if not year_range and not career and intent == COMPARE and self.ds is not None:
+            if re.search(r"\b(?:recent(?:ly)?|lately|these days|last few (?:seasons|years))\b", low):
+                year_range = (self.ds.latest_season - 2, self.ds.latest_season)
+                used.append("recent seasons")
+            elif ctx.page == "Comparison Tool" and ctx.year_range:
+                year_range = ctx.year_range
+                used.append("page range")
         if not stats and not focus and followup and conv.stats and intent in (COMPARE, LEADERBOARD):
             stats = list(conv.stats)
         if not position and followup and conv.position and intent == LEADERBOARD:

@@ -114,7 +114,7 @@ CONTRACTS: dict[str, PageContract] = {
                     meaning="“Min AB” is set automatically to a qualified minimum for rate stats"),
         ),
         stat_min_prefix="career", stat_min_scope="totals over the selected years",
-        purpose="totals and rates over a span of seasons",
+        purpose="shows totals and rates over a span of seasons",
     ),
     "Historical Explorer": PageContract(
         "Historical Explorer",
@@ -126,7 +126,7 @@ CONTRACTS: dict[str, PageContract] = {
                     meaning="“Min AB” is set automatically to a qualified single-season minimum for rate stats"),
         ),
         stat_min_prefix="hist", stat_min_scope="single-season values",
-        purpose="individual seasons, for spotting when and why a player's numbers changed",
+        purpose="shows individual seasons, for spotting when and why a player's numbers changed",
     ),
     "Comparison Tool": PageContract(
         "Comparison Tool",

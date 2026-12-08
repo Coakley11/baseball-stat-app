@@ -229,6 +229,10 @@ def resolve_references(question: str, conv: ConversationState, ds: Any = None,
     first_named = min((out.lower().find(n.lower()) for n in named if n.lower() in out.lower()), default=-1)
     if m and named and first_named >= 0 and m.start() > first_named:
         m = None
+    if m and not named and m.group(0).lower().startswith("this") and not page_players and not here:
+        # "Why did this player's numbers decline?" on a page with nobody selected: which player is on screen is
+        # unknown, and the conversation's player was from another page — ask (evaluation 2026-12-07).
+        return Rewrite(q, clarification="Which player do you mean? Select one on this page, or name him.")
     if m and (not named or (subject and subject not in named)):
         referent = ""
         if named:

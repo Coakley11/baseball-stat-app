@@ -299,7 +299,8 @@ _MY_QUEUE = re.compile(r"\b(?:in|on|to|from|of|within)\s+(?:my|the)\s+(?:ranked\
 _GLOBAL = re.compile(r"\bglobal\b", re.I)
 # "Which player would help balance my lineup?" is a next-target question about the strategy, not "which one".
 _STRATEGY_NEXT = re.compile(r"\bwhich\s+players?\s+(?:would|could|should|might)\s+(?:help|improve|balance|fill)\b", re.I)
-_LIST_ITEM = re.compile(r"^\s*\d+\.\s+\*\*(?P<name>[^*]{3,60})\*\*", re.M)
+# "1. **Aaron Judge** — …" (coach, strategy) and "1. Elly De La Cruz — 139 SB" (leaderboards, value boards).
+_LIST_ITEM = re.compile(r"^\s*\d+\.\s+(?:\*\*)?(?P<name>[A-Z][^*—–\n]{2,40}?)(?:\*\*)?\s+(?:—|–|-)\s", re.M)
 _BOLD = re.compile(r"\*\*(?P<name>[A-Z][^*]{2,40})\*\*")
 
 
@@ -434,6 +435,7 @@ def ask(
                     conv.add_turn(Turn(q, review.text, STRATEGY_REVIEW, "app_data", ["season_table", "strategy"]))
                     if review.listed:
                         conv.note_players(review.listed, listed=True)
+                        conv.player_names, conv.player_ids, conv.subject_player = [], [], ""  # a saved list: general finding
                         shown = re.search(r"^\s*(\d+)\.", review.text, re.M)
                         conv.strategy_focus = f"next:{int(shown.group(1)) - 1 if shown else 0}"
                     elif review.players:
