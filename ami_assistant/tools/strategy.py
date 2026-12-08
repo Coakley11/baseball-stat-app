@@ -49,8 +49,11 @@ def player_key(name: Any) -> str:
 def find_entry(subject: str, entries: list[dict[str, Any]], question: str = "") -> dict[str, Any] | None:
     """The entry the user named: the full name, then a unique last or partial name; else an entry whose
     full name appears in the question. Never a guess between several players."""
-    want = player_key(subject)
-    keyed = [(e, player_key(e.get("name"))) for e in entries]
+    # Accent-insensitive (2026-12-08): "Jose Ramirez" typed or spoken finds the queued "José Ramírez".
+    from ami_assistant.strategy_intent import fold
+
+    want = fold(subject)
+    keyed = [(e, fold(e.get("name"))) for e in entries]
     if want:
         exact = [e for e, k in keyed if k == want]
         if exact:
@@ -60,7 +63,7 @@ def find_entry(subject: str, entries: list[dict[str, Any]], question: str = "") 
             return partial[0]
         if len(partial) > 1:
             return None
-    q = f" {player_key(question)} "
+    q = f" {fold(question)} "
     named = [e for e, k in keyed if k and f" {k} " in q]
     return named[0] if len(named) == 1 else None
 

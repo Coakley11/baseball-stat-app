@@ -157,7 +157,10 @@ class AnswerTests(_Base):
         a = self.ask("What players are in my Power-Hitting Strategy?").answer
         self.assertIn("**Power-Hitting**", a)
         self.assertIn("5 players", a)
-        self.assertIn("1. **Aaron Judge** · OF · 📌 pinned · has a note", a)
+        # Owner testing 2026-12-08: "1. José Ramírez — 3B — Cleveland Guardians", with pins and notes shown.
+        self.assertIn("1. **Aaron Judge** — OF", a)
+        self.assertIn("📌 pinned", a)
+        self.assertIn("_Note:_", a)
 
     def test_rank_membership_and_a_player_who_is_not_there(self) -> None:
         self.assertIn("You ranked **Aaron Judge** #1 of 5 in **Power-Hitting** (selected, saved). It's pinned.",

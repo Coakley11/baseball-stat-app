@@ -369,6 +369,54 @@ def ask(
                                context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
                                provider="deterministic")
         q2, notes = rw.text, list(rw.notes)
+        # Saved Draft Strategy requests are recognised by object and operation first (owner testing 2026-12-08:
+        # "draft", "right now" and "add" used to win over "my … strategy"). Reads answer from the saved
+        # strategy; changes become one proposal the user confirms.
+        if session is not None:
+            from ami_assistant import strategy_intent as si
+
+            handled = si.handle(q2, session, conv, ctx.page, dataset, original=q)
+            if handled is not None:
+                text, s_intent, again = handled
+                if s_intent in ("rerun", "delegate") and again:
+                    save_conversation(session, conv)
+                    if s_intent == "rerun":
+                        return ask(again, session_state=session_state, active_page=active_page, dataset=dataset,
+                                   provider=provider, remember=remember, entitlement=entitlement)
+                    q2 = again
+                else:
+                    if s_intent == si.EDIT_INTENT:
+                        # Only the readings that name a player this change is about ("him" inside the note's own
+                        # words is the user's text, not a reference to resolve).
+                        from ami_assistant.strategy_proposals import pending as _pending_edit
+
+                        _pe = _pending_edit(session)
+                        involved = [op.get("name") for op in (_pe.ops if _pe else []) if op.get("name")]
+                        notes = [n for n in notes if any(f"**{x}**" in n for x in involved)]
+                    if notes and s_intent != si.CLARIFY_INTENT:
+                        text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                    if remember:
+                        conv.add_turn(Turn(q, text, s_intent, "app_data", ["saved_strategy"]))
+                        conv.intent = si.READ_INTENT if s_intent != si.CLARIFY_INTENT else conv.intent
+                        conv.strategy_id = profile.strategy_id
+                        conv.strategy = conv.working_strategy or profile.name
+                        from ami_assistant.strategy_proposals import pending as _pending
+
+                        p = _pending(session) if s_intent == si.EDIT_INTENT else None
+                        touched = [op.get("name") for op in (p.ops if p else []) if op.get("name")]
+                        if p and p.player:
+                            touched = [p.player]
+                        if touched:
+                            conv.note_players(list(dict.fromkeys(touched))[:3])
+                            conv.player_names, conv.player_ids = [touched[0]], []
+                            conv.focus_page = ctx.page
+                    save_conversation(session, conv)
+                    return AmiResponse(answer=text, intent=s_intent, grounding="app_data",
+                                       grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                       tools=[{"tool": "saved_strategy", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                       context_summary=ctx.summary(), used_context=["strategy", "conversation"],
+                                       timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                       followups=si.followups(s_intent, session, conv))
         if profile.has_strategy:
             if _BARE_SAVE.match(q2):
                 q2 = q2.rstrip(" .!") + " to my strategy"

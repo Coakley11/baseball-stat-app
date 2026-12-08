@@ -171,6 +171,28 @@ BASE_STOPWORDS = frozenset(
 )
 
 
+# Ordinary words that are also MLB surnames. Capitalised only because they start a sentence ("Say that I added
+# him…", "Will he hit?", "Put him first") they are not a player (owner testing 2026-12-08: "Say" → Lou Say).
+SENTENCE_WORDS = frozenset(
+    """
+    say says said tell write ask call check keep put move pin note add drop sit start bench will may can should
+    could would make set rank place bump raise push shift take cut remove give let show list read remind wait hold
+    trade sell buy price rich young long short little story case page post rose bell hill king lane wells gray
+    brown black white green gold cash hand ford field wood rivers hunter walker turner baker cook carpenter mason
+    """.split()
+)
+
+
+def _sentence_start(text: str, raw: str, tokens: list, i: int) -> bool:
+    if i == 0:
+        return True
+    pos = 0
+    for k in range(i):  # find where token i starts
+        pos = text.find(tokens[k][0], pos) + len(tokens[k][0])
+    start = text.find(raw, pos)
+    return text[:start].rstrip().endswith((".", "?", "!", ":", ";")) if start >= 0 else False
+
+
 @dataclass(frozen=True)
 class Mention:
     text: str
@@ -189,7 +211,12 @@ def find_player_mentions(
     stop = BASE_STOPWORDS | {normalize_player_name_for_merge(w) for w in extra_stopwords}
     full_names = set(ds.players["norm_full"])
     surnames = set(ds.players["norm_last"])
-    tokens = [(m.group(0), _POSSESSIVE.sub("", m.group(0))) for m in _TOKEN.finditer(str(text or ""))]
+    # Accents off first (2026-12-08): the tokenizer is ASCII, so "José Ramírez" was split into "Jos" / "Ram" /
+    # "rez" and never found. Case is kept (a lone surname still needs its capital).
+    import unicodedata
+
+    text = "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c))
+    tokens = [(m.group(0), _POSSESSIVE.sub("", m.group(0))) for m in _TOKEN.finditer(text)]
     found: list[Mention] = []
     seen: set[str] = set()
     i = 0
@@ -217,6 +244,9 @@ def find_player_mentions(
             continue
         raw, clean = tokens[i]
         norm = normalize_player_name_for_merge(clean)
+        if norm in SENTENCE_WORDS and _sentence_start(str(text or ""), raw, tokens, i):
+            i += 1
+            continue
         if clean[:1].isupper() and norm and norm not in stop and norm in surnames:
             res = resolve_player(ds, clean, prefer_ids=prefer_ids)
             key = res.player.player_id if res.player else norm

@@ -184,7 +184,9 @@ def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review
     gaps = [(_LABEL.get(c, c)) for c in cats if pcts[c] < 40]
     rows = ["| Category | Per season | Percentile |", "|---|---|---|"] + [
         f"| {_LABEL.get(c, c)}{' ×2' if w[c] > 1 else ''} | {_fmt(c, float(row[c]))} | {pcts[c]} |" for c in cats]
-    rank = next((i for i, n in enumerate(queue, 1) if n.lower() == name.lower()), 0)
+    from ami_assistant.strategy_intent import fold
+
+    rank = next((i for i, n in enumerate(queue, 1) if fold(n) == fold(name)), 0)
     where = (f"He's **#{rank} of {len(queue)}** in your queue." if rank else
              "He isn't in your queue — say “add him to my queue” to propose it.") if queue else ""
     lead = f"**{name} is {verdict} for {profile.name or 'your strategy'}** — fit score {score:.0f}/100."

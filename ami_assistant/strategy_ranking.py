@@ -185,8 +185,8 @@ def apply_ops(strategy: dict[str, Any], ops: Iterable[dict[str, Any]], *, actor:
     for op in ops:
         kind = op.get("op")
         if kind == "add":
-            s = v2.insert(s, {"name": op["name"], "source": "ami_confirmed"}, op.get("index"), source="ami_confirmed",
-                          actor=actor)
+            s = v2.insert(s, {"name": op["name"], "position": str(op.get("position") or ""), "source": "ami_confirmed"},
+                          op.get("index"), source="ami_confirmed", actor=actor)
         elif kind == "remove":
             s = v2.remove(s, op["name"], actor=actor)
         elif kind == "move":
@@ -195,6 +195,10 @@ def apply_ops(strategy: dict[str, Any], ops: Iterable[dict[str, Any]], *, actor:
             s = v2.pin(s, op["name"], actor=actor)
         elif kind == "unpin":
             s = v2.unpin(s, op["name"], actor=actor)
+        elif kind == "note":
+            # A player note in the user's own words (2026-12-08): saved with the ranking changes in the same edit.
+            s = v2.set_note(s, op["name"], str(op.get("text") or "")[: v2.NOTE_MAX], source="ami_confirmed",
+                            actor=actor)
     return s
 
 
@@ -210,7 +214,7 @@ def preview(strategy: dict[str, Any], ops: list[dict[str, Any]], *, top: int = 1
     after = [e["name"] for e in after_s.get("queue") or [] if isinstance(e, dict)]
     pins = {str(p) for p in after_s.get("pins") or []}
     old_rank = {name: i + 1 for i, name in enumerate(before)}
-    touched = {op["name"] for op in ops}
+    touched = {op["name"] for op in ops if op.get("op") != "note"}
     lines = []
     for i, name in enumerate(after):
         if i >= top and name not in touched:

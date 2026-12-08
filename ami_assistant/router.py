@@ -156,7 +156,12 @@ _EXTERNAL = re.compile(
     r"|injur(?:y|ed|ies)|news|rumou?rs?|trade deadline|on the il|box score|(?:al|nl|mlb) standings"
     r"|standings in (?:the )?(?:al|nl|mlb))\b"
 )
-_SELF = re.compile(r"\b(?:my|our) (?:team|roster|lineup|league|bench|standings)\b")
+_SELF = re.compile(
+    r"\b(?:my|our) (?:team|roster|lineup|league|bench|standings)\b"
+    # The user's own app state ("What's in my queue right now?", "Who do I currently have?") is read from the
+    # app, never treated as real-world MLB news (owner testing 2026-12-08).
+    r"|\b(?:my|our|the|this)\s+(?:[\w'-]+\s+){0,5}(?:strateg(?:y|ies)|queue|rankings?|notes?|draft board|picks?|watch ?list)\b"
+    r"|\b(?:do|did|have)\s+i\s+(?:currently\s+|now\s+)?(?:have|got|queued|ranked|saved)\b|\bi\s+currently\s+have\b")
 _PRONOUN = re.compile(r"\b(?:he|him|his|she|her|they|them|their|both|this player|that player|these players|this guy|the two)\b")
 _PLURAL_PRONOUN = re.compile(r"\b(?:they|them|their|both|these players|the two|of them|between them)\b")
 _FOLLOWUP = re.compile(r"^(?:what about|how about|and\b|ok(?:ay)?\b|now\b|same\b|just\b|only\b|instead\b)|\b(?:instead|just the|only the)\b")

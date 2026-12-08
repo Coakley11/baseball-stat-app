@@ -381,6 +381,18 @@ def _intake_answer(objs: list[Objective], st: CoachState, cands: list[dict[str, 
     return "\n\n".join(parts)
 
 
+_FLOOR_LABEL = {"AVG": "batting average", "BA": "batting average", "OBP": "on-base percentage", "SLG": "slugging",
+                "OPS": "OPS"}
+
+
+def _fmt_floor(stat: str, value: Any) -> str:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"{v:.3f}".lstrip("0") if v < 1 else f"{v:g}"
+
+
 def _strategy_note(session: MutableMapping[str, Any], st: CoachState) -> str:
     from ami_assistant.tools import strategy as ts
 
@@ -399,7 +411,18 @@ def _strategy_note(session: MutableMapping[str, Any], st: CoachState) -> str:
     if st.strategy_name:
         hits, _ = ts.match_strategy(st.strategy_name, rows or [])
         if hits:
-            return f"I'll build into your **{hits[0].get('name')}** strategy (nothing is saved until you confirm)."
+            # Owner testing 2026-12-08: "I'll build into your … strategy (nothing is saved until you confirm)" was
+            # unclear. Say what is only remembered for this conversation and what a confirmed save would change.
+            name = hits[0].get("name")
+            floors = getattr(st, "floors", None) or {}
+            floor_txt = ", ".join(f"{_FLOOR_LABEL.get(k, k)} of at least {_fmt_floor(k, v)}" for k, v in floors.items())
+            temp = ("**For this research (temporary — not saved):** I'm using this goal" +
+                    (f" and your {floor_txt} requirement" if floor_txt else "") + " while we keep researching.")
+            save = (f"**To save to {name}:** say “add the top five to my queue” and I'll show the exact change to "
+                    f"**{name}**'s ranked queue for you to confirm, or “save these category priorities to {name}”.")
+            limit = (f" A minimum like {floor_txt} can't be stored as a strategy setting yet — it stays part of this "
+                     "conversation only." if floor_txt else "")
+            return temp + "\n\n" + save + limit
         return (f"You don't have a strategy called “{st.strategy_name}” yet — say “create it” and I'll propose it "
                 "with these category priorities.")
     return ("Want a strategy for this? Say “create a strategy called Power Hitters” (any name) and I'll propose it "

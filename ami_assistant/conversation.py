@@ -49,6 +49,13 @@ class ConversationState:
     strategy_id: str = ""                                # the strategy selected when the focus was built
     owner: str = ""                                      # owner.owner_key() of the account it belongs to
     focus_page: str = ""                                 # the page the current focus (players/pair) was built on
+    # Strategy continuity (owner testing 2026-12-08): the saved strategy this conversation is working on once the
+    # user names (or confirms) it, valid only while the editor's selection is the one it was set under.
+    working_strategy_id: str = ""
+    working_strategy: str = ""
+    working_for: str = ""                                # the selected strategy id when working_strategy was set
+    pending_strategy: dict = field(default_factory=dict)  # "Did you mean …?" awaiting yes/no
+    reasons: dict = field(default_factory=dict)          # player (folded) -> the reason the user stated for him
 
     def note_players(self, names: list[str], *, listed: bool = False, pair: bool = False) -> None:
         names = [n for n in dict.fromkeys(str(x) for x in names if x)]
@@ -134,6 +141,11 @@ class ConversationState:
             "strategy_id": self.strategy_id,
             "owner": self.owner,
             "focus_page": self.focus_page,
+            "working_strategy_id": self.working_strategy_id,
+            "working_strategy": self.working_strategy,
+            "working_for": self.working_for,
+            "pending_strategy": dict(self.pending_strategy),
+            "reasons": dict(self.reasons),
         }
 
     @classmethod
@@ -160,6 +172,13 @@ class ConversationState:
             strategy_id=str(raw.get("strategy_id") or "")[:40],
             owner=str(raw.get("owner") or "")[:16],
             focus_page=str(raw.get("focus_page") or "")[:60],
+            working_strategy_id=str(raw.get("working_strategy_id") or "")[:40],
+            working_strategy=str(raw.get("working_strategy") or "")[:60],
+            working_for=str(raw.get("working_for") or "")[:40],
+            pending_strategy={str(k)[:20]: str(v)[:500] for k, v in (raw.get("pending_strategy") or {}).items()}
+            if isinstance(raw.get("pending_strategy"), dict) else {},
+            reasons={str(k)[:60]: str(v)[:500] for k, v in list((raw.get("reasons") or {}).items())[-10:]}
+            if isinstance(raw.get("reasons"), dict) else {},
         )
         for t in raw.get("turns") or []:
             if isinstance(t, dict):

@@ -123,12 +123,16 @@ def render_voice_input(container: Any, ss: Any, *, question_key: str, surface: s
     n = ss.get(notice_key(surface))
     if not (isinstance(n, dict) and n.get("question_key") == question_key and ss.get(question_key) == n.get("after")):
         if privacy_note:
-            holder.caption(privacy_note)
+            # Compact (owner testing 2026-12-08): the speech-service disclosure stays one tap away instead of a
+            # paragraph under the microphone every time the panel opens.
+            try:
+                holder.expander("ⓘ About voice input", expanded=False).caption(privacy_note)
+            except Exception:
+                holder.caption(privacy_note)
         return
     # The four stages the owner asked to be clear (2026-12-08): listening and stopping are shown by the mic button
     # itself (red dot, "Finish speaking", "Processing speech…"); this line covers transcription → edit → submit.
-    holder.caption("✏️ **Your spoken question is in the box below.** Check it, fix any words, then press **Ask AMI** "
-                   "— nothing is sent until you do.")
+    holder.caption("✏️ Check the words below, fix any, then press **Ask AMI** — nothing is sent until you do.")
     if n.get("changes"):
         holder.caption("Tidied: " + ", ".join(f"“{a}” → “{b}”" for a, b in n["changes"][:4]))
     holder.button("↩️ Undo voice text", key=f"suite_voice_undo_{surface}_{page_suffix}", on_click=_undo,
