@@ -365,7 +365,24 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with tab_trades:
         _render_trades(st, session, access)
     with tab_rules:
+        _render_official_settings(st, session, access)
         _render_rules(st, session, access)
+
+
+def _render_official_settings(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    """The league's official settings (scoring, projections, lineup), shared with Saved Draft Library — read-only for
+    managers, changeable by the commissioner (owner 2026-12-08). Absent until that module is merged."""
+    try:
+        from fantasy_league_context import get_league_context
+        from league_settings_ui import render_league_settings
+    except ImportError:
+        return
+    ctx_id = next((c[2] for c in league_choices(session) if c[0] == access.league_id), "")
+    ctx = get_league_context(session, ctx_id) if ctx_id else None
+    if not isinstance(ctx, dict):
+        return
+    with st.expander("⚙️ Official league settings — scoring, projections, lineup", expanded=False):
+        render_league_settings(st, session, context=ctx, key_prefix="lgd_lgs")
 
 
 def presence_names(access: ld.RoomAccess, online: set[str]) -> list[str]:
