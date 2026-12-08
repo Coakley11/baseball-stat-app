@@ -208,6 +208,20 @@ class NotesRankingsPins(_Store):
         self.assertEqual(self.queue()[0], "Francisco Lindor")
         self.assertIn("francisco lindor", self.stored()["pins"])
 
+    def test_pronoun_after_an_accented_name_is_that_player(self) -> None:
+        # Cloud QA 2026-12-08 (ami-intent-3): with Lindor under discussion, "Move José Ramírez to the top, pin him and
+        # write a note …" pinned Lindor and put the note on him.
+        self.ask("Add Francisco Lindor to my strategy.")
+        self.confirm()
+        r = self.ask("Move José Ramírez to the top, pin him and write a note explaining that I chose him because "
+                     "he's a well-balanced player.")
+        self.assertIn("Pin **José Ramírez**", r.answer)
+        self.assertNotIn("Pin **Francisco Lindor**", r.answer)
+        self.confirm()
+        self.assertEqual(self.queue()[0], "José Ramírez")
+        self.assertEqual(self.stored()["pins"], ["josé ramírez"])
+        self.assertIsNone(v2.note_for(self.stored(), "Francisco Lindor"))
+
     def test_notes_question_without_the_strategy_name_after_reload(self) -> None:
         # Cloud QA 2026-12-08: after a reload (fresh conversation) this answered with a career profile.
         self.ask("Add a note to José Ramírez saying I chose him because he's balanced.")
