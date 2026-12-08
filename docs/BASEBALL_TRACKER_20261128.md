@@ -249,3 +249,29 @@ Details: `C:\tmp\bb-qa-evidence\baseball-20261207\CHECKPOINT_20261207.md`.
 **Multiplayer:** unchanged; plan in `NEXT_MULTIPLAYER_SESSION_PLAN.md`.
 
 Details: `C:\tmp\bb-qa-evidence\baseball-20261207\CHECKPOINT_20261208.md`.
+
+## 2026-12-08 — MERGED TO DEV `1e0a064` (owner-approved): AMI + Draft Strategy selection
+
+| Merge commit | Candidate | Commit |
+|---|---|---|
+| `0eb9c96` | `feature/ami-conversational-context` | `4c1eb40` |
+| `1e0a064` | `feature/draft-strategy-selection-simplify` | `e539a87` |
+
+**Before the merge**
+- Dev was still `b6c47ed`, so there were no concurrent changes.
+- The two candidates touch no common files.
+- The merged tree is **identical to the browser-tested `qa/ami-strat-20261208` `ef1c49d`** (cloud 41/41), so no
+  further browser run was needed.
+
+**Checks**
+- 91 protection files (security / auth / isolation / billing / entitlement / Live Draft): 876 passed, 18 failed.
+  These are the same 18 failures Dev has; the +3 passes are Part 9's new tests.
+- AMI suite: 478 passed, 13 failed, the same as Dev.
+- `URL_AUTH_RESTORE_ENABLED = False`.
+
+Main is unchanged at `147ed95`.
+
+**Next**
+- The owner's hosted phone test.
+- Multiplayer stabilization on its own branch.
+- Reconcile the four non-AMI fixes (`f62e5fc`) with the new Dev.
