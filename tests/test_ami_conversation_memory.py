@@ -315,3 +315,59 @@ class ThinAnswers(_Store):
 
         self.assertFalse(is_decline_question("Why did Judge count in week 1 even though I dropped him later?"))
         self.assertTrue(is_decline_question("Why did his power drop?"))
+
+
+class LiveDraftContext(_Store):
+    """Cloud QA 2026-12-08 (signed-in Live Draft): AMI read the Draft Room Simulator's cached board on the Live Draft
+    Room page — "already drafted" players from another draft, and "no draft in progress" mid-draft."""
+
+    def _live(self, picks, status="in_progress"):
+        import pandas as pd
+
+        pool = pd.DataFrame({"fullName": ["Aaron Judge", "Juan Soto", "Mookie Betts", "Francisco Lindor",
+                                          "Elly De La Cruz"],
+                             "Decision Score": [95, 90, 85, 80, 75], "Primary Position": ["OF", "OF", "OF", "SS", "SS"]})
+        self.s["live_draft_room"] = {"status": status, "user_team": "Me", "teams": ["Me", "Bot 1", "Bot 2"],
+                                     "draft_board": [{"team": t, "player": p} for t, p in picks], "pool": pool}
+        self.s["active_page"] = "Live Draft Room"
+        # A stale simulator snapshot that must be ignored on the Live Draft Room page.
+        self.s["_ami_draft_snapshot"] = {"page": "Draft Assistant Simulator", "current_pick": 40,
+                                         "drafted_players": ["Francisco Lindor", "Elly De La Cruz", "Juan Soto"]}
+
+    def test_live_room_wins_over_the_simulator_cache(self) -> None:
+        from ami_assistant.tools.draft import _snapshot
+
+        self._live([("Me", "Aaron Judge"), ("Bot 1", "Juan Soto")])
+        snap, _ = _snapshot(self.s)
+        self.assertTrue(snap["live_source"])
+        self.assertEqual(snap["current_pick"], 3)
+        self.assertEqual(snap["user_roster"], ["Aaron Judge"])
+        avail = [r["player"] for r in snap["available_players"]]
+        self.assertIn("Francisco Lindor", avail, "only on the simulator board — available in the live draft")
+        self.assertNotIn("Juan Soto", avail)
+        self.assertEqual(snap["my_next_pick"], 6)  # snake: Me picks 1 and 6 in a 3-team draft
+
+    def test_context_line_shows_the_live_pick(self) -> None:
+        self._live([("Me", "Aaron Judge")])
+        r = self.ask("Who should I draft next?", page="Live Draft Room")
+        self.assertIn("draft pick 2", r.context_summary)
+        self.assertNotIn("no draft in progress", r.answer.lower())
+
+    def test_other_pages_keep_their_own_snapshot(self) -> None:
+        from ami_assistant.tools.draft import _snapshot
+
+        self._live([("Me", "Aaron Judge")])
+        self.s["active_page"] = "Draft Assistant Simulator"
+        snap, _ = _snapshot(self.s)
+        self.assertEqual(snap.get("current_pick"), 40)
+
+    def test_alternatives_without_a_name_use_the_top_recommendation(self) -> None:
+        self._live([("Me", "Aaron Judge")])
+        r = self.ask("Who are my best alternatives?", page="Live Draft Room")
+        self.assertIn("alternatives to your top recommendation **Juan Soto**", r.answer)
+
+    def test_concentration_during_a_draft_is_about_the_drafted_team(self) -> None:
+        self._live([("Me", "Aaron Judge"), ("Bot 1", "Elly De La Cruz"), ("Bot 2", "Mookie Betts"),
+                    ("Bot 2", "Juan Soto"), ("Bot 1", "Francisco Lindor"), ("Me", "Hitter Number3")])
+        r = self.ask("Am I becoming too concentrated in one statistical category?", page="Live Draft Room")
+        self.assertIn("drafted team", r.answer)

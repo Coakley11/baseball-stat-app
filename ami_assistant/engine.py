@@ -390,6 +390,18 @@ def ask(
                                context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
                                provider="deterministic")
         names = _resolved_names(dataset, q2)
+        # "Who are my best alternatives?" during a draft names nobody: alternatives to the current top recommendation
+        # (cloud QA 2026-12-08: it fell through to an all-time OPS leaderboard).
+        if not names and re.search(r"\balternatives?\b|\bbackups?\b|\bplan b\b", q2, re.I) and ctx.draft:
+            from ami_assistant.tools.draft import _snapshot
+
+            dsnap, _dproj = _snapshot(session or {})
+            recs = [r for r in dsnap.get("recommended_players") or [] if isinstance(r, dict) and r.get("player")]
+            if recs:
+                top = str(recs[0]["player"])
+                q2 = f"Who are some alternatives to {top}?"
+                notes.append(f"“alternatives” as alternatives to your top recommendation **{top}**")
+                names = [top]
 
         if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
                 and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I) \

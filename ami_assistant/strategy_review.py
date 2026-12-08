@@ -218,14 +218,16 @@ def _queue_profile(ds: Any, queue: list[str], tab: pd.DataFrame) -> tuple[pd.Dat
     return tab.loc[rows], missing
 
 
-def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: str) -> Review:
+def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: str, *,
+               label: str = "queue") -> Review:
+    """``label``: "queue" (the strategy's ranked queue) or "drafted team" (in a live draft: the players picked)."""
     tab = season_table(ds)
     reg = _draftable(tab)
     cats, source = _categories(profile)
     every = list(dict.fromkeys(cats + [c for c in _DEFAULT if c not in cats]))
     mine, missing = _queue_profile(ds, queue, tab)
     if mine.empty:
-        return Review("Your strategy's queue has no players I can find in the app's data yet — add a few players and "
+        return Review(f"Your {label} has no players I can find in the app's data yet — add a few players and "
                       "ask again.", "weak")
     avg = {c: float(mine[c].mean()) for c in every}
     pct = {c: _pct(reg, c, avg[c]) for c in every}
@@ -233,18 +235,26 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
     asked = [c for c in dict.fromkeys(asked) if c in every]
     weakest = sorted(every, key=lambda c: pct[c])[:2]
     strongest = sorted(every, key=lambda c: -pct[c])[:2]
-    rows = ["| Category | Your queue (avg per player) | Percentile |", "|---|---|---|"] + [
+    rows = [f"| Category | Your {label} (avg per player) | Percentile |", "|---|---|---|"] + [
         f"| {_LABEL.get(c, c)}{' ✱' if c in cats else ''} | {_fmt(c, avg[c])} | {pct[c]} |" for c in every]
     spread = max(pct.values()) - min(pct.values())
     if TOO_MUCH.search(question) and asked:
         level = max(pct[c] for c in asked)
         too_much = level - min(pct.values()) >= 35
         what = ", ".join(_LABEL.get(c, c) for c in asked)
-        lead = (f"**Yes — you're leaning heavily on {what}**: your queue is at the {_ord(level)} percentile there but "
+        lead = (f"**Yes — you're leaning heavily on {what}**: your {label} is at the {_ord(level)} percentile there but "
                 f"only the {_ord(min(pct.values()))} in {_LABEL.get(weakest[0], weakest[0])}."
                 if too_much else
-                f"**No — {what} is not over-weighted**: your queue is fairly even across categories "
+                f"**No — {what} is not over-weighted**: your {label} is fairly even across categories "
                 f"({_ord(min(pct.values()))}–{_ord(max(pct.values()))} percentile).")
+    elif TOO_MUCH.search(question):
+        top, low_c = strongest[0], weakest[0]
+        spread_ = pct[top] - pct[low_c]
+        lead = (f"**Yes — your {label} is concentrated in {_LABEL.get(top, top)}** ({_ord(pct[top])} percentile) and thin "
+                f"in {_LABEL.get(low_c, low_c)} ({_ord(pct[low_c])})." if spread_ >= 35 else
+                f"**No — your {label} is balanced**: every category sits between the {_ord(min(pct.values()))} and "
+                f"{_ord(max(pct.values()))} percentile; the most is {_LABEL.get(top, top)}, the least "
+                f"{_LABEL.get(low_c, low_c)}.")
     else:
         lead = (f"**Biggest gap: {_LABEL.get(weakest[0], weakest[0])}** ({_ord(pct[weakest[0]])} percentile), then "
                 f"{_LABEL.get(weakest[1], weakest[1])} ({_ord(pct[weakest[1]])}). Strongest: "
@@ -257,7 +267,7 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
              f"{spread} percentile points."]
     if missing:
         parts.append(f"Not counted (not found in the app's data): {', '.join(missing[:5])}.")
-    parts.append(_footer(tab, source, f"✱ = your strategy's categories. {len(mine)} queued players, compared with the "
+    parts.append(_footer(tab, source, f"✱ = your strategy's categories. {len(mine)} {'queued' if label == 'queue' else 'drafted'} players, compared with the "
                                       f"top {DRAFTABLE} draftable hitters."))
     return Review("\n\n".join(parts), "weak", followups=["Who should I add next?", "Who should I move higher?",
                                                         "Which player would help balance my lineup?"])
@@ -349,6 +359,16 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
     if MOVE.search(q):
         return move_higher(dataset, profile, queue)
     if WEAK.search(q) or (TOO_MUCH.search(q) and re.search(r"\b(?:i|my|me)\b", q, re.I)):
+        # During a draft, "Am I becoming too concentrated…?" is about the team drafted so far (cloud QA 2026-12-08).
+        try:
+            from ami_assistant.tools.draft import _snapshot
+
+            snap, _proj = _snapshot(session)
+        except Exception:
+            snap = {}
+        roster = [str(p) for p in (snap.get("user_roster") or []) if p]
+        if roster and (snap.get("live_source") or re.search(r"\b(?:becoming|so far|drafted|my team|my roster)\b", q, re.I)):
+            return weaknesses(dataset, profile, roster, q, label="drafted team")
         return weaknesses(dataset, profile, queue, q)
     if NEXT.search(q) and not re.search(r"\bavailable\b", q, re.I):
         offset = 6 if re.search(r"\bmore\b", q, re.I) else 0
