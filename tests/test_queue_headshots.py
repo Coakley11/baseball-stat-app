@@ -58,7 +58,8 @@ class QueueHeadshotTests(unittest.TestCase):
             b = pp.queue_photo_info(s, "Nobody Known")
         self.assertEqual(api.call_count, 1)
         self.assertFalse(a["has_photo"] or b["has_photo"])
-        self.assertIn("⚾", pp.render_queue_headshot_inline_html(b))
+        # Not found: the player's initials badge, not the same ⚾ for everyone (owner 2026-12-08).
+        self.assertIn(">NK<", __import__("urllib.parse").parse.unquote(pp.render_queue_headshot_inline_html(b)))
 
     def test_inline_headshot_renders_an_image(self) -> None:
         html = pp.render_queue_headshot_inline_html({"headshot_url": "https://img/x.png", "full_name": "A"})

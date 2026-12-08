@@ -502,12 +502,16 @@ def get_player_photo_info(
     if url and mlb_photos_withheld():
         # MLB serves one generic image for everyone: a badge that tells players apart instead (2026 lockout).
         url, kind, fallback_reason = initials_badge_url(full_name, position), "initials", "mlb_photos_withheld"
+    elif not url and str(full_name or "").strip():
+        # No MLB id found: the player's initials rather than the same ⚾ for everyone (owner 2026-12-08).
+        url, kind = initials_badge_url(full_name, position), "initials"
     return {
         "player_id": str(player_id or "").strip() or None,
         "full_name": str(full_name or "").strip() or None,
         "mlbam_id": resolved,
         "headshot_url": url,
-        "has_photo": bool(url),
+        # "Has a photo source" = an MLB id was resolved (callers retry the id lookup when False).
+        "has_photo": bool(mlb_url),
         "photo_kind": kind,
         "mlb_headshot_url": mlb_url,
         "resolve_source": resolve_source,
