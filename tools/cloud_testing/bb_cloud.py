@@ -460,11 +460,16 @@ def wait_and_fetch(job_id: str, max_minutes: int, qa_dir: str | None = None):
 def fetch(job_id: str, qa_dir: str | None = None):
     local = JOBS_DIR / job_id
     local.mkdir(parents=True, exist_ok=True)
-    # A job stopped by its time limit never wrote result.tgz: pack what it has.
-    ssh(f"test -f /srv/bb/jobs/{job_id}/result.tgz || sudo tar -C /srv/bb/jobs/{job_id} -czf "
-        f"/srv/bb/jobs/{job_id}/result.tgz out", check=False, timeout=300)
+    # A finished job has result.tgz (written by the job itself). A running or time-limited job doesn't: pack what it
+    # has into partial.tgz instead, never result.tgz — a root-owned result.tgz made mid-run stopped the job writing
+    # its own final archive (2026-12-07, ami-conv-4).
+    p = ssh(f"if [ -f /srv/bb/jobs/{job_id}/result.tgz ]; then echo FINAL; else sudo tar -C /srv/bb/jobs/{job_id} "
+            f"-czf /srv/bb/jobs/{job_id}/partial.tgz out; echo PARTIAL; fi", check=False, timeout=300)
+    name = "result.tgz" if "FINAL" in (p.stdout or "") else "partial.tgz"
+    if name == "partial.tgz":
+        print("  (job not finished: downloading its results so far)")
     tgz = local / "result.tgz"
-    scp_down(f"/srv/bb/jobs/{job_id}/result.tgz", tgz)
+    scp_down(f"/srv/bb/jobs/{job_id}/{name}", tgz)
     with tarfile.open(tgz) as t:
         t.extractall(local, filter="data")
     tgz.unlink(missing_ok=True)
