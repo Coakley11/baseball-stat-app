@@ -197,3 +197,32 @@ same; `b6c47ed` itself still needs the owner's hosted check.
    only).
 
 Details: `C:\tmp\bb-qa-evidence\baseball-20261130\NEXT_SESSION_PRIORITIES_20261201.md` and `CHECKPOINT_20261130.md`.
+
+## 2026-12-07/08 — AMI conversational intelligence + Google Cloud testing (nothing merged)
+
+Dev is still `b6c47ed`; Main is still `147ed95`. All branches are pushed and none is merged.
+
+| Workstream | Branch | Commit | Status |
+|---|---|---|---|
+| AMI conversation, context, strategy awareness, panel, voice | `feature/ami-conversational-context` | `beb3c8f` | unit + cloud-browser tested (32/32 at `f40b767`); 61-question evaluation: 46 useful, 2 clarifications, 8 thin, 5 data-unavailable, 0 wrong |
+| Draft-room strategy selection (Part 9) | `feature/draft-strategy-selection-simplify` | `e539a87` | unit-tested; cloud regression and browser check pending |
+| Cloud testing toolkit | `infra/bb-cloud-testing` | `aa45605` | VM `bb-browser-1` live (owner-approved; QA secrets per job) |
+| Multiplayer P1: leagues after reload + sign-in | room `574968e` → candidate `9b63066` | — | fixed in code; browser re-test pending |
+
+**Verification levels**
+- **Cloud browser-tested:** Scenarios A, B, D and H and part of G; mocked microphone only.
+- **Not yet tested:**
+  - real speech on devices;
+  - Scenario E (Live Draft coaching);
+  - personal verification on hosted Dev.
+
+**Remaining:**
+- AMI:
+  - control contracts for the Sleepers, Draft Assistant, Lineup, Waiver and Trade pages;
+  - concrete Historical Explorer and Leaderboards settings advice;
+  - research focus that survives a full reload;
+  - the language-model proposal awaits the owner's decision.
+- Multiplayer: priorities 2–12, to run as multi-server cloud jobs.
+- Integration: reconcile `qa/integration-20261130` `f62e5fc` with Dev.
+
+Details: `C:\tmp\bb-qa-evidence\baseball-20261207\CHECKPOINT_20261207.md`.
