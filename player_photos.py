@@ -28,7 +28,10 @@ PHOTO_MODE_ENV = "BASEBALL_PLAYER_PHOTOS"
 _PROBE_IDS = (592450, 660271)  # Aaron Judge, Shohei Ohtani: two players whose real photos always differ
 _PROBE_TTL_SEC = 6 * 3600
 _PROBE_FILE = "player_photo_source.json"  # last result, so a restart starts from the known state
-_probe_state: dict[str, Any] = {"t": 0.0, "generic": False, "loaded": False, "running": False}
+# Until the first check answers, assume photos are withheld: a badge is harmless if MLB is serving photos again
+# (the check switches them on within seconds), while MLB's one generic image for everyone is not (cloud QA
+# photos-dev-cand: the first page after a server start showed it).
+_probe_state: dict[str, Any] = {"t": 0.0, "generic": True, "loaded": False, "running": False}
 _probe_lock = __import__("threading").Lock()
 
 
