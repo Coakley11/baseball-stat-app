@@ -224,7 +224,8 @@ def photo_html_for_player(
 
         photo_info = get_player_photo_info(full_name=player_name, row=row, use_api=use_api, image_size=120)
         url = str(photo_info.get("headshot_url") or "").strip()
-        if url:
+        # No MLB id: this card's own initials fallback (the shared badge is for pages without one).
+        if url and photo_info.get("has_photo", True):
             return (
                 f'<img class="fl-player-photo" src="{html_lib.escape(url)}" '
                 f'alt="{safe_name}" width="{size}" height="{size}" loading="lazy"/>',
