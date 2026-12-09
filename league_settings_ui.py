@@ -124,7 +124,8 @@ def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[st
             if lock and any(f in changed for f in los.SCORING_FIELDS):
                 st.error(lock)
         c1, c2 = st.columns(2)
-        actor = str(session.get("_suite_auth_email") or session.get("_suite_auth_display_name") or "")
+        # Who changed it, as other managers see names in the league (the part before @, never the full e-mail).
+        actor = str(session.get("_suite_auth_user_email") or "").split("@")[0]
         with c1:
             st.button("Confirm and save", key=f"{key_prefix}_confirm", type="primary", use_container_width=True,
                       disabled=bool(errs) or not changed, on_click=_confirm, args=(session, pending["token"], actor))
