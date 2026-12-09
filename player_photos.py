@@ -27,12 +27,14 @@ _CACHE_FILENAME = "player_mlbam_cache.json"
 PHOTO_MODE_ENV = "BASEBALL_PLAYER_PHOTOS"
 _PROBE_IDS = (592450, 660271)  # Aaron Judge, Shohei Ohtani: two players whose real photos always differ
 _PROBE_TTL_SEC = 6 * 3600
-_probe_state: dict[str, Any] = {"t": 0.0, "generic": False}
+_PROBE_FILE = "player_photo_source.json"  # last result, so a restart starts from the known state
+_probe_state: dict[str, Any] = {"t": 0.0, "generic": False, "loaded": False, "running": False}
+_probe_lock = __import__("threading").Lock()
 
 
-def _probe_mlb_generic() -> bool:
-    """True when MLB serves byte-identical images for two different players (photos withheld). Network errors →
-    False (keep MLB URLs; the browser fetches them itself)."""
+def _probe_mlb_generic() -> bool | None:
+    """True when MLB serves byte-identical images for two different players (photos withheld), False when they
+    differ, None when MLB couldn't be reached (the last known answer stays)."""
     import hashlib
     import urllib.request
 
@@ -44,12 +46,56 @@ def _probe_mlb_generic() -> bool:
             with urllib.request.urlopen(req, timeout=3) as resp:  # noqa: S310 - fixed https MLB host
                 digests.append(hashlib.md5(resp.read()).hexdigest())  # noqa: S324 - equality check only
         except Exception:
-            return False
+            return None
     return len(digests) == 2 and digests[0] == digests[1]
 
 
+def _probe_path() -> Path:
+    return app_base_dir() / "data" / _PROBE_FILE
+
+
+def _load_probe_file() -> None:
+    try:
+        raw = json.loads(_probe_path().read_text(encoding="utf-8"))
+        _probe_state["t"] = float(raw.get("t") or 0.0)
+        _probe_state["generic"] = bool(raw.get("generic"))
+    except Exception:
+        pass
+
+
+def _refresh_probe_in_background() -> None:
+    """At most one check at a time, off the page's thread: a page never waits for MLB (owner 2026-12-08)."""
+    import threading
+    import time
+
+    with _probe_lock:
+        if _probe_state["running"]:
+            return
+        _probe_state["running"] = True
+
+    def run() -> None:
+        result = None
+        try:
+            result = _probe_mlb_generic()
+        finally:
+            with _probe_lock:
+                if result is not None:
+                    _probe_state["generic"] = bool(result)
+                _probe_state["t"] = time.time()
+                _probe_state["running"] = False
+            try:
+                _probe_path().parent.mkdir(parents=True, exist_ok=True)
+                _probe_path().write_text(json.dumps({"t": _probe_state["t"], "generic": _probe_state["generic"]}),
+                                         encoding="utf-8")
+            except Exception:
+                pass
+
+    threading.Thread(target=run, name="mlb-photo-check", daemon=True).start()
+
+
 def mlb_photos_withheld() -> bool:
-    """Whether to show initials badges instead of MLB URLs (env override, else a cached check every 6 hours)."""
+    """Whether to show initials badges instead of MLB URLs: an env override, else the last check's answer. A check
+    older than 6 hours is refreshed in the background (two small images); this call never waits for the network."""
     import os
     import sys
     import time
@@ -61,10 +107,11 @@ def mlb_photos_withheld() -> bool:
         return True
     if "pytest" in sys.modules and os.environ.get("BASEBALL_PHOTO_PROBE") != "1":
         return False  # tests never touch the network; they set the mode explicitly
-    now = time.time()
-    if now - float(_probe_state["t"]) > _PROBE_TTL_SEC:
-        _probe_state["generic"] = _probe_mlb_generic()
-        _probe_state["t"] = now
+    if not _probe_state["loaded"]:
+        _probe_state["loaded"] = True
+        _load_probe_file()
+    if time.time() - float(_probe_state["t"]) > _PROBE_TTL_SEC:
+        _refresh_probe_in_background()
     return bool(_probe_state["generic"])
 
 

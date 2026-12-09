@@ -30,17 +30,35 @@ class PhotoBadges(unittest.TestCase):
         self.assertEqual(info["photo_kind"], "mlb")
         self.assertIn("img.mlbstatic.com", info["headshot_url"])
 
-    def test_auto_mode_follows_the_check(self) -> None:
-        with mock.patch.dict(os.environ, {pp.PHOTO_MODE_ENV: "auto", "BASEBALL_PHOTO_PROBE": "1"}), \
-                mock.patch.object(pp, "_probe_state", {"t": 0.0, "generic": False}), \
-                mock.patch.object(pp, "_probe_mlb_generic", return_value=True) as probe:
-            self.assertTrue(pp.mlb_photos_withheld())
-            self.assertTrue(pp.mlb_photos_withheld())
-            self.assertEqual(probe.call_count, 1)  # cached, not one request per player
+    def _state(self, **kw):
+        return {"t": 0.0, "generic": False, "loaded": True, "running": False, **kw}
 
-    def test_network_error_keeps_mlb_urls(self) -> None:
+    def test_auto_mode_never_waits_and_checks_once_in_the_background(self) -> None:
+        import tempfile
+        import time
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, {pp.PHOTO_MODE_ENV: "auto", "BASEBALL_PHOTO_PROBE": "1"}), \
+                mock.patch.object(pp, "_probe_state", self._state()), \
+                mock.patch.object(pp, "_probe_path", return_value=Path(d) / "probe.json"), \
+                mock.patch.object(pp, "_probe_mlb_generic", side_effect=lambda: time.sleep(1.5) or True) as probe:
+            t0 = time.time()
+            first = pp.mlb_photos_withheld()
+            self.assertLess(time.time() - t0, 0.5)  # the page never waits for MLB (the check takes 1.5 s)
+            self.assertFalse(first)                  # last known answer until the check finishes
+            pp.mlb_photos_withheld()                 # a second call doesn't start another check
+            for _ in range(120):
+                if not pp._probe_state["running"]:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(pp.mlb_photos_withheld())
+            self.assertEqual(probe.call_count, 1)
+            self.assertTrue((Path(d) / "probe.json").is_file())  # a restart starts from this answer
+
+    def test_unreachable_mlb_keeps_the_last_answer(self) -> None:
         with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
-            self.assertFalse(pp._probe_mlb_generic())
+            self.assertIsNone(pp._probe_mlb_generic())
 
     def test_initials(self) -> None:
         self.assertEqual(pp.initials_from_name("Bobby Witt Jr."), "BW")
