@@ -151,10 +151,13 @@ def _official_context(session: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def effective_fantasy_settings(session: Mapping[str, Any]) -> FantasySettings:
-    """The settings that apply now, each with its origin. Read-only."""
+    """The settings that apply now, each with its origin. Read-only: the helpers it calls may create missing stores
+    (e.g. an empty league-context store), so they work on a shallow copy — reading settings never writes the session
+    (AMI's read-only guarantee; per-file QA 2026-12-09)."""
     from shared_draft_context import read_canonical_draft_settings
 
-    app = read_canonical_draft_settings(dict(session) if not isinstance(session, dict) else session)
+    session = dict(session)
+    app = read_canonical_draft_settings(session)
     out = FantasySettings(projection_window=int(app.get("lookback_window") or 3),
                           projection_style=str(app.get("projection_style") or "Balanced"),
                           scoring_format=str(app.get("fantasy_format") or "5x5 Roto"))
