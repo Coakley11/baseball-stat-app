@@ -261,7 +261,7 @@ def _min_filters_answer(contract: PageContract, now: dict[str, Any], ds: Any, pr
 
 
 def _window_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile: StrategyProfile,
-                   subject: tuple[str, str] | None, question: str) -> Advice:
+                   subject: tuple[str, str] | None, question: str, settings: Any = None) -> Advice:
     ctl = contract.control("window")
     options = list(ctl.options) if ctl else [3, 4, 5]
     asked = [n for w, n in _NUMWORD.items() if re.search(rf"\b{w}\b", question, re.I)]
@@ -269,6 +269,9 @@ def _window_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile
     current = int(now.get("window") or (ctl.default if ctl else 3))
     emerging = profile.wants("young_value")
     rec = min(asked) if emerging else (4 if 4 in asked else max(a for a in asked if a <= 4) if any(a <= 4 for a in asked) else min(asked))
+    league_w = _effective(settings, contract) if settings is not None else 0
+    if league_w and league_w in asked:
+        rec = league_w  # the projection window the user's league / draft settings use is the baseline
     rows = ["| Window | Seasons | Hitters with ≥ 80 G a season | Played every season |", "|---|---|---|---|"]
     for w in asked:
         pool, (lo, hi) = window_pool(ds, w)
@@ -276,6 +279,9 @@ def _window_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile
         every = int((regular["seasons"] >= w).sum())
         rows.append(f"| {w} seasons{' (now)' if w == current else ''} | {lo}–{hi} | {len(regular):,} | {every:,} |")
     why = []
+    if league_w:
+        why.append(f"- {settings.basis()}" + (" — I use that as the baseline." if league_w == rec else
+                   f"; you asked about {', '.join(map(str, asked))} seasons, so here is how those compare."))
     if emerging:
         why.append("- **Shorter windows catch risers sooner**: a young player's breakout dominates a 3-season slope "
                    "instead of being averaged against years when he barely played.")
@@ -355,11 +361,19 @@ def _general_answer(contract: PageContract, now: dict[str, Any], profile: Strate
     return Advice("\n\n".join(parts), ["general"], ["What min filters should I use?"], ["page", "page_settings"])
 
 
+def _effective(settings: Any, contract: PageContract) -> int:
+    """The effective projection window, fitted to this page's window options."""
+    ctl = contract.control("window")
+    options = list(ctl.options) if ctl and ctl.options else [3, 4, 5]
+    w = int(getattr(settings, "window", 0) or 3)
+    return w if w in options else min(options, key=lambda o: abs(o - w))
+
+
 def _setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile: StrategyProfile,
-                  subject: tuple[str, str] | None) -> Advice:
+                  subject: tuple[str, str] | None, settings: Any = None) -> Advice:
     """“What settings would you recommend?” on Trend Value / Valuation: every setting at once, concretely."""
     emerging = profile.wants("young_value")
-    window = 3 if emerging else 4
+    window = _effective(settings, contract) if settings is not None else (3 if emerging else 4)
     pool, (lo, hi) = window_pool(ds, window)
     th = suggest_thresholds(pool, window, profile)
     lead = next((o for o in profile.objectives if o in _SORT_FOR), "")
@@ -377,7 +391,10 @@ def _setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile:
     if contract.control("weights") is not None:
         w = _weights_answer(contract, now, profile).text.split("**")[1].replace("Recommendation: ", "")
         rows.append(f"| Valuation blend weights · PRO | {now['weights'][0]:g} : {now['weights'][1]:g} | {w} |")
-    why = [f"- {window} seasons: {'reacts quickly to breakouts' if emerging else 'a steadier trend, less swayed by one season'}.",
+    basis = (f"- {window} seasons: {settings.basis()} — I use that as the baseline." if settings is not None else
+             f"- {window} seasons: {'reacts quickly to breakouts' if emerging else 'a steadier trend, less swayed by one season'}.")
+    why = [basis + (" Comparing the most recent two seasons separately can also help spot improving players."
+                    if settings is not None and emerging and window > 2 else ""),
            f"- {th.min_games} games / {th.min_ab:,} AB over {lo}–{hi} keeps **{_count(pool, th.min_games, th.min_ab):,}** "
            f"{'regular or emerging' if emerging else 'everyday'} hitters (window totals, not per season)."]
     if th.ba_floor:
@@ -390,19 +407,79 @@ def _setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile:
 
 
 NO_FILTER_PAGES = ("Draft Strategy Assistant", "Home", "Saved Draft Library")
+# "What projection window should I use?" / "How many seasons should I use?" / "What lookback window …?"
+# (owner 2026-12-08 follow-up: on Draft Strategy these fell to the projections notice or "Which player?").
+_WINDOW_ASKED = re.compile(
+    r"\b(?:(?:projection|look\s?back|lookback|research|trend|data)\s+window|window\s+(?:size|length)|"
+    r"how\s+many\s+(?:seasons?|years?)|how\s+far\s+back|(?:2|3|4|5|two|three|four|five)\s+or\s+"
+    r"(?:2|3|4|5|two|three|four|five)\s+(?:seasons?|years?))\b", re.I)
+
+
+def _draft_window_answer(ds: Any, profile: StrategyProfile, settings: Any, question: str) -> Advice:
+    """The projection window for draft research, from the effective settings (pages without a window selector)."""
+    from ami_assistant.settings_context import DEFAULT_WINDOW
+
+    current = int(getattr(settings, "window", 0) or DEFAULT_WINDOW)
+    emerging = profile.wants("young_value")
+    asked = sorted({n for w, n in _NUMWORD.items() if re.search(rf"\b{w}\b", question, re.I)} |
+                   {n for w, n in (("2", 2), ("two", 2)) if re.search(rf"\b{w}\b", question, re.I)})
+    options = asked or sorted({2, 3, 4, 5} | {current})
+    known = settings is not None and getattr(settings, "source", "default") != "default"
+    rec = current if known else (3 if emerging else 4)
+    if asked and rec not in asked:
+        rec = min(asked) if emerging else (4 if 4 in asked else max(asked))
+    rows = ["| Window | Seasons | Hitters with ≥ 80 G a season | Played every season |", "|---|---|---|---|"]
+    for w in options:
+        pool, (lo, hi) = window_pool(ds, w)
+        regular = pool[(pool["G"] >= 80 * w)]
+        every = int((regular["seasons"] >= w).sum())
+        rows.append(f"| {w} seasons{' (yours)' if known and w == current else ''} | {lo}–{hi} | {len(regular):,} | "
+                    f"{every:,} |")
+    lo, hi = window_pool(ds, rec)[1]
+    why = []
+    if known:
+        why.append(f"- {settings.basis()} — research, recommendations and AMI's answers use **{lo}–{hi}**, the "
+                   f"latest {rec} seasons in the app's data." + ("" if rec == current else ""))
+    else:
+        why.append(f"- No projection window is set in your draft settings, so this is the general recommendation "
+                   f"({lo}–{hi}, the latest {rec} seasons in the app's data).")
+    if emerging:
+        why.append("- **Shorter windows catch risers sooner**: a young player's breakout isn't averaged against years "
+                   "when he barely played.")
+    else:
+        why.append("- **Three or four seasons** balances current roles against one-season noise; four is steadier "
+                   "when you're protecting a floor such as batting average.")
+    why.append("- Five or more seasons includes a different version of many players (age, role, park) — useful for "
+               "veterans, misleading for younger hitters.")
+    where = ("_Where: **Projection window** in your draft settings (Draft Strategy → Settings, or the Simulator "
+             "setup). I haven't changed it._")
+    head = (f"**Your projection window: {current} seasons ({window_pool(ds, current)[1][0]}–{hi}).**" if known
+            and rec == current else f"**Recommendation: {rec} seasons ({lo}–{hi}).**")
+    parts = [head, "\n".join(rows), "**Why**", "\n".join(why), f"_{_strategy_line(profile)}_", where]
+    return Advice("\n\n".join(parts), ["window"], ["Who else should I add?", "What min filters should I use?"],
+                  ["page_settings", "strategy"])
 _FILTERS_ASKED = re.compile(r"\b(?:filters?|minimums?|min|thresholds?|settings?)\b", re.I)
 
 
 def advise(question: str, *, session: Mapping[str, Any] | None, page: str, dataset: Any,
            page_players: tuple[str, ...] = ()) -> Advice | None:
     contract = contract_for(page)
+    if contract is None and dataset is not None and _WINDOW_ASKED.search(str(question or "")) \
+            and _ADVICE.search(str(question or "")):
+        from ami_assistant.settings_context import ami_settings
+
+        return _draft_window_answer(dataset, strategy_profile(session), ami_settings(session), str(question))
     if contract is None:
         # "What filters should I use?" on a page without filters (Draft Strategy): say so, and give the research
         # setup for the selected strategy on the page where those filters are (Trends).
         if (page in NO_FILTER_PAGES and dataset is not None and _ADVICE.search(str(question or ""))
                 and _FILTERS_ASKED.search(str(question or ""))):
             trend = CONTRACTS["Trend Value"]
-            adv = _setup_answer(trend, current_values({}, trend), dataset, strategy_profile(session), None)
+            from ami_assistant.settings_context import ami_settings
+
+            eff = ami_settings(session)
+            adv = _setup_answer(trend, current_values({}, trend), dataset, strategy_profile(session), None,
+                                eff if eff.source != "default" else None)
             adv.text = (f"**There are no stat filters on {page.replace(' Assistant', '')}** — they're on the research "
                         "pages. Here's how I'd set up **Trends** for your strategy:\n\n" +
                         adv.text.replace("**Recommended setup for Trend Value**\n\n", "", 1))
@@ -412,6 +489,11 @@ def advise(question: str, *, session: Mapping[str, Any] | None, page: str, datas
         return None
     now = current_values(session, contract)
     profile = strategy_profile(session)
+    from ami_assistant.settings_context import ami_settings
+
+    settings = ami_settings(session)
+    if settings.source == "default":
+        settings = None  # no league / draft window chosen: the goal-based advice stands
     subject = _subject(dataset, session or {}, page_players) if dataset is not None else None
     topics = detect_topics(question)
     has_window = contract.control("window") is not None
@@ -419,26 +501,30 @@ def advise(question: str, *, session: Mapping[str, Any] | None, page: str, datas
         return _weights_answer(contract, now, profile)
     if "window" in topics and has_window and dataset is not None and (
             "min_games" not in topics or re.search(r"\b(?:three|four|five|3|4|5)\s+or\b", question, re.I)):
-        return _window_answer(contract, now, dataset, profile, subject, question)
+        return _window_answer(contract, now, dataset, profile, subject, question, settings)
     if "min_games" in topics and contract.control("min_games") is not None and dataset is not None:
         return _min_filters_answer(contract, now, dataset, profile, subject, question)
     if (not topics and has_window and contract.control("min_games") is not None and dataset is not None
             and _ADVICE.search(question)):
-        return _setup_answer(contract, now, dataset, profile, subject)
+        return _setup_answer(contract, now, dataset, profile, subject, settings)
     if contract.control("year_range") is not None and dataset is not None and _ADVICE.search(question):
-        return _ranking_setup_answer(contract, now, dataset, profile)
+        return _ranking_setup_answer(contract, now, dataset, profile, settings)
     return _general_answer(contract, now, profile)
 
+
+_NUM_WORD = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
 
 _LEAD_STAT = {"power": "HR", "speed": "SB", "balanced": "OPS", "young_value": "OPS", "scarcity": "OPS",
               "league_categories": "OPS"}
 
 
-def _ranking_setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile: StrategyProfile) -> Advice:
+def _ranking_setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, profile: StrategyProfile,
+                          settings: Any = None) -> Advice:
     """Leaderboards / Career Totals / Historical Explorer: concrete settings for draft research (evaluation
     2026-12-07: these answered with the control list only)."""
     latest = int(ds.latest_season)
-    lo = latest - 2
+    n = int(getattr(settings, "window", 0) or 3)
+    lo = latest - n + 1
     lead = next((_LEAD_STAT[o] for o in profile.objectives if o in _LEAD_STAT), "OPS")
     yr = now.get("year_range")
     sort_now = now.get("sort") or "page default"
@@ -451,8 +537,9 @@ def _ranking_setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, 
         rows.append(f"| {contract.control('top_n').label} | {now.get('top_n')} | **50** |")
     rows.append("| Stat minimum filters → Min AB | automatic for rate stats | **keep automatic** |")
     single = contract.page == "Historical Explorer"
-    why = [f"- The last three seasons ({lo}–{latest}) reflect current roles and skills; older seasons describe a "
-           "different version of many players.",
+    why = [(f"- {lo}–{latest}: {settings.basis()} (the latest {n} seasons in the app's data)." if settings is not None
+            else f"- The last three seasons ({lo}–{latest}) reflect current roles and skills; older seasons describe a "
+                 "different version of many players."),
            f"- {lead} is the clearest single measure for {profile.label() or 'a general draft'}.",
            "- Ranking by BA/OBP/SLG/OPS sets Min AB to a qualified minimum automatically, so part-time hitters with a "
            "few great weeks don't top the list" + (" (one full season's worth on this page, since rows are single "
@@ -461,6 +548,6 @@ def _ranking_setup_answer(contract: PageContract, now: dict[str, Any], ds: Any, 
         why.append("- 50 rows shows the depth of the position or category, not just the stars.")
     parts = [f"**Recommended setup for {contract.page}**", "\n".join(rows), "**Why**", "\n".join(why),
              f"_{_strategy_line(profile)}_", "_I haven't changed anything — these are the page's own controls._"]
-    return Advice("\n\n".join(parts), ["setup"], ["Who led in OPS over the last three seasons?",
+    return Advice("\n\n".join(parts), ["setup"], [f"Who led in OPS over the last {_NUM_WORD.get(n, n)} seasons?",
                                                   "Show me the best fits for my strategy"],
                   ["page", "page_settings", "strategy"])

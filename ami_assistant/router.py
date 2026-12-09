@@ -156,7 +156,17 @@ _EXTERNAL = re.compile(
     r"|injur(?:y|ed|ies)|news|rumou?rs?|trade deadline|on the il|box score|(?:al|nl|mlb) standings"
     r"|standings in (?:the )?(?:al|nl|mlb))\b"
 )
-_SELF = re.compile(r"\b(?:my|our) (?:team|roster|lineup|league|bench|standings)\b")
+_SELF = re.compile(
+    r"\b(?:my|our) (?:team|roster|lineup|league|bench|standings)\b"
+    # The user's own app state ("What's in my queue right now?", "Who do I currently have?") is read from the
+    # app, never treated as real-world MLB news (owner testing 2026-12-08).
+    r"|\b(?:my|our|the|this)\s+(?:[\w'-]+\s+){0,5}(?:strateg(?:y|ies)|queue|rankings?|draft board|watch ?list)\b"
+    # "notes" / "picks" only when they're the user's own ("the latest injury notes", "the best picks right now" are
+    # real-world questions — review 2026-12-08).
+    r"|\b(?:my|our)\s+(?:[\w'-]+\s+){0,3}(?:notes?|picks?)\b"
+    r"|\b(?:do|did|have)\s+i\s+(?:currently\s+|now\s+)?(?:have|got|queued|ranked|saved)\b|\bi\s+currently\s+have\b")
+# Always real-world, whatever else the question mentions.
+_NEWS = re.compile(r"\b(?:injur(?:y|ed|ies)|news|rumou?rs?|on the il|trade deadline|box score|live score)\b")
 _PRONOUN = re.compile(r"\b(?:he|him|his|she|her|they|them|their|both|this player|that player|these players|this guy|the two)\b")
 _PLURAL_PRONOUN = re.compile(r"\b(?:they|them|their|both|these players|the two|of them|between them)\b")
 _FOLLOWUP = re.compile(r"^(?:what about|how about|and\b|ok(?:ay)?\b|now\b|same\b|just\b|only\b|instead\b)|\b(?:instead|just the|only the)\b")
@@ -385,7 +395,8 @@ class Router:
         # On Valuation / Trend Value, "Who are the best values right now?" means the page's current list
         # (owner evaluation 2026-12-07), not live MLB news.
         on_value_page = ctx.page in ("Valuation", "Trend Value") and bool(_VALUE.search(low) or _TREND.search(low))
-        if _EXTERNAL.search(low) and not _SELF.search(low) and not _PAGE_HELP.search(low) and not on_value_page:
+        if _EXTERNAL.search(low) and (not _SELF.search(low) or _NEWS.search(low)) and not _PAGE_HELP.search(low) \
+                and not on_value_page:
             return Plan(EXTERNAL, EXTERNAL_CURRENT)
 
         # Projections live on ML Predictions, which AMI can't read yet. Never answer a "next season"

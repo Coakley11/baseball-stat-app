@@ -369,6 +369,59 @@ def ask(
                                context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
                                provider="deterministic")
         q2, notes = rw.text, list(rw.notes)
+        # Saved Draft Strategy requests are recognised by object and operation first (owner testing 2026-12-08:
+        # "draft", "right now" and "add" used to win over "my … strategy"). Reads answer from the saved
+        # strategy; changes become one proposal the user confirms.
+        if session is not None:
+            from ami_assistant import strategy_intent as si
+
+            had_pending = bool(getattr(conv, "pending_strategy", None))
+            handled = si.handle(q2, session, conv, ctx.page, dataset, original=q)
+            if handled is None and had_pending and not conv.pending_strategy:
+                fresh = load_conversation(session)  # persist only the cleared "Did you mean …?"
+                fresh.pending_strategy = {}
+                save_conversation(session, fresh)
+            if handled is not None:
+                text, s_intent, again = handled
+                if s_intent in ("rerun", "delegate") and again:
+                    save_conversation(session, conv)
+                    if s_intent == "rerun":
+                        return ask(again, session_state=session_state, active_page=active_page, dataset=dataset,
+                                   provider=provider, remember=remember, entitlement=entitlement)
+                    q2 = again
+                else:
+                    if s_intent == si.EDIT_INTENT:
+                        # Only the readings that name a player this change is about ("him" inside the note's own
+                        # words is the user's text, not a reference to resolve).
+                        from ami_assistant.strategy_proposals import pending as _pending_edit
+
+                        _pe = _pending_edit(session)
+                        involved = [op.get("name") for op in (_pe.ops if _pe else []) if op.get("name")]
+                        notes = [n for n in notes if any(f"**{x}**" in n for x in involved)]
+                    if notes and s_intent != si.CLARIFY_INTENT:
+                        text = "_I took " + "; ".join(notes) + "._\n\n" + text
+                    if remember:
+                        conv.add_turn(Turn(q, text, s_intent, "app_data", ["saved_strategy"]))
+                        conv.intent = si.READ_INTENT if s_intent != si.CLARIFY_INTENT else conv.intent
+                        conv.strategy_id = profile.strategy_id
+                        conv.strategy = conv.working_strategy or profile.name
+                        from ami_assistant.strategy_proposals import pending as _pending
+
+                        p = _pending(session) if s_intent == si.EDIT_INTENT else None
+                        touched = [op.get("name") for op in (p.ops if p else []) if op.get("name")]
+                        if p and p.player:
+                            touched = [p.player]
+                        if touched:
+                            conv.note_players(list(dict.fromkeys(touched))[:3])
+                            conv.player_names, conv.player_ids = [touched[0]], []
+                            conv.focus_page = ctx.page
+                    save_conversation(session, conv)
+                    return AmiResponse(answer=text, intent=s_intent, grounding="app_data",
+                                       grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                       tools=[{"tool": "saved_strategy", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                       context_summary=ctx.summary(), used_context=["strategy", "conversation"],
+                                       timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                       followups=si.followups(s_intent, session, conv))
         if profile.has_strategy:
             if _BARE_SAVE.match(q2):
                 q2 = q2.rstrip(" .!") + " to my strategy"
@@ -464,6 +517,35 @@ def ask(
                                    timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
                                    followups=ranked.followups)
 
+        # "Find strong RBI producers with a minimum .260 batting average" (Scenario E, cloud QA 2026-12-08: these fell
+        # to the generic reply). Named categories + floors, ranked over the effective window. Also while coaching: an
+        # explicit "find players with HR, RBI and SB" is a direct question (it needs a finder verb and named
+        # categories, so coaching follow-ups like "show me more candidates" never land here) — cloud QA ami-only-2.
+        from ami_assistant import category_research as cres
+
+        if not names and cres.is_category_research(q2):
+            from ami_assistant.strategy_review import _resolve, queue_names
+
+            queued = tuple(pid for pid in (_resolve(dataset, n) for n in queue_names(session or {})) if pid)
+            found = cres.answer(q2, dataset=dataset, session=session, exclude_ids=queued)
+            if found is not None:
+                text = found.text if not notes else "_I took " + "; ".join(notes) + "._\n\n" + found.text
+                if queued:
+                    text += "\n\n_Players already in your selected strategy are left out._"
+                if remember and session is not None:
+                    conv.add_turn(Turn(q, text, "category_research", "app_data", ["season_table"]))
+                    if found.listed:
+                        conv.note_players(found.listed, listed=True)
+                        conv.player_names, conv.player_ids = [], []
+                    conv.focus_page, conv.page = ctx.page, ctx.page
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent="category_research", grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": "candidate_ranking", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["settings", "conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=found.followups[:3])
+
         # Questions about the selected strategy itself (fit, weaknesses, concentration, next targets, who to move
         # higher) — answered from the strategy's queue and categories. An active coaching goal keeps its own
         # candidate list ("show me more" there pages the coach's list).
@@ -514,6 +596,20 @@ def ask(
         if notes and not resp.error:
             resp.answer = "_I took " + "; ".join(notes) + "._\n\n" + resp.answer
             resp.used_context = list(resp.used_context) + ["conversation"]
+        if remember and session is not None and not resp.error and resp.intent == "strategy_save":
+            # A proposal built by the existing handlers ("Add Francisco Lindor to my strategy"): its player is now
+            # the one under discussion, so "put him first" means him (cloud QA 2026-12-08: it meant the previous one).
+            from ami_assistant.strategy_proposals import pending as _pending_after
+
+            _pa = _pending_after(session)
+            touched = [n for n in ([_pa.player] if _pa and _pa.player else
+                                   [op.get("name") for op in (_pa.ops if _pa else [])]) if n]
+            if touched:
+                conv = load_conversation(session)
+                conv.note_players(list(dict.fromkeys(touched))[:3])
+                conv.player_names, conv.player_ids = [touched[0]], []
+                conv.focus_page = ctx.page
+                save_conversation(session, conv)
         if remember and session is not None and not resp.error and resp.intent != "strategy_save":
             conv = load_conversation(session)  # the core may have added a turn
             listed = _answer_list(dataset, resp.answer)

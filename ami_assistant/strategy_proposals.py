@@ -583,14 +583,19 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
     import draft_strategy_work as work
 
     def done(ok: bool, message: str, **extra: Any) -> dict[str, Any]:
-        out = {"ok": ok, "message": message, **extra}
+        out = {"ok": ok, "message": message, "proposal_id": proposal_id, **extra}
         session[RESULT_KEY] = out
-        if ok:
+        if ok or extra.get("partial"):
+            # Written (fully, or written but the read-back differed): the Save button must not be offered again.
             session.pop(PROPOSAL_KEY, None)
         return out
 
     p = pending(session)
     if p is None or p.id != proposal_id:
+        prior = session.get(RESULT_KEY) if isinstance(session.get(RESULT_KEY), dict) else {}
+        if prior.get("ok") and prior.get("proposal_id") == proposal_id and not prior.get("dismissed"):
+            # A second press of the same Save button: already applied once — never applied twice.
+            return {**prior, "message": "Already saved — not applied a second time. " + str(prior.get("message") or "")}
         return done(False, "That suggestion is no longer current. Nothing was saved.")
     try:
         store._require_access(session)
@@ -645,7 +650,11 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
             from ami_assistant.strategy_ranking import apply_ops
 
             work.edit(session, p.strategy_id, apply_ops, list(p.ops), actor=SOURCE)
-            what = f"ranking change ({len(p.ops)} step{'s' if len(p.ops) != 1 else ''})"
+            kinds = {op.get("op") for op in p.ops}
+            if kinds == {"note"}:
+                what = f"note for {p.ops[0].get('name')}"
+            else:
+                what = f"{'ranking change' if 'note' not in kinds else 'changes'} ({len(p.ops)} step{'s' if len(p.ops) != 1 else ''})"
         else:
             work.edit(session, p.strategy_id, v2.set_approach, p.approach, actor=SOURCE)
             what = f"ranking approach ({p.approach})"
@@ -662,6 +671,62 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
             # Keep the editor as it was: a copy AMI loaded only to save is not left open.
             if session.get(work.OPEN_KEY) != p.strategy_id:
                 records.pop(p.strategy_id, None)
+        if p.kind == QUEUE:
+            # Read the saved strategy back and report what is actually stored (2026-12-08: never report every
+            # change as saved unless it is).
+            missing = verify_ops(session, p.strategy_id, list(p.ops))
+            if missing:
+                return done(False, f"Saved to {p.strategy_name}, but reading it back these don't match: "
+                                   + "; ".join(missing) + ". Check the strategy in Draft Strategy.", partial=True)
+            return done(True, f"Saved to {p.strategy_name} and checked: " + "; ".join(_verified_lines(p.ops)) + ".")
         return done(True, f"Saved to {p.strategy_name}: {what}.")
     except store.StrategyError as exc:
         return done(False, f"{exc} Nothing was saved.")
+
+
+def _verified_lines(ops: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for op in ops:
+        kind, name = op.get("op"), op.get("name")
+        out.append({"add": f"{name} added", "move": f"{name} at #{int(op.get('to') or 0) + 1}", "pin": f"{name} pinned",
+                    "unpin": f"{name} unpinned", "remove": f"{name} removed", "note": f"note on {name}"}.get(kind, str(kind)))
+    return out
+
+
+def verify_ops(session: MutableMapping[str, Any], strategy_id: str, ops: list[dict[str, Any]]) -> list[str]:
+    """Changes that are NOT in the stored strategy after a save (empty = all verified)."""
+    import draft_strategy_v2 as v2
+
+    try:
+        stored = v2.get_strategy_v2(session, strategy_id)
+    except Exception as exc:  # pragma: no cover - storage read failure
+        return [f"couldn't read the strategy back ({exc})"]
+    if not isinstance(stored, dict):
+        return ["the strategy couldn't be read back"]
+    names = [v2.player_key(e.get("name")) for e in stored.get("queue") or [] if isinstance(e, dict)]
+    pins = {str(x) for x in stored.get("pins") or []}
+    # The last queue-changing op fixes its player's rank (earlier ones may be shifted by later ones).
+    final_rank: dict[str, int] = {}
+    order_ops = [op for op in ops if op.get("op") in ("add", "move", "remove")]
+    last = order_ops[-1] if order_ops else None
+    if last and (last.get("op") == "move" or (last.get("op") == "add" and last.get("index") is not None)):
+        final_rank[v2.player_key(last["name"])] = int(last.get("to") if last.get("op") == "move" else last["index"])
+    problems = []
+    for op in ops:
+        key, kind = v2.player_key(op.get("name")), op.get("op")
+        if kind == "add" and key not in names:
+            problems.append(f"{op['name']} isn't in the queue")
+        elif kind == "remove" and key in names:
+            problems.append(f"{op['name']} is still in the queue")
+        elif kind == "pin" and key not in pins:
+            problems.append(f"{op['name']} isn't pinned")
+        elif kind == "unpin" and key in pins:
+            problems.append(f"{op['name']} is still pinned")
+        elif kind == "note" and ((v2.note_for(stored, op["name"], None) or {}).get("text") or "") != str(op.get("text") or "")[: v2.NOTE_MAX]:
+            problems.append(f"the note on {op['name']} differs")
+    if len(names) != len(set(names)):
+        problems.append("a player appears twice")
+    for key, idx in final_rank.items():
+        if key in names and names.index(key) != min(idx, len(names) - 1):
+            problems.append(f"{key.title()} is #{names.index(key) + 1}, not #{idx + 1}")
+    return list(dict.fromkeys(problems))

@@ -226,7 +226,10 @@ def resolve_references(question: str, conv: ConversationState, ds: Any = None,
     # a pronoun *after* a named player refers to that player (“a note to Elly that his strikeouts…”).
     m = _SINGULAR.search(out)
     subject = _subject(conv, page_players, page)
-    first_named = min((out.lower().find(n.lower()) for n in named if n.lower() in out.lower()), default=-1)
+    # Accent-insensitive (cloud QA 2026-12-08): "José Ramírez" typed vs "Jose Ramirez" in the data; otherwise "pin him"
+    # after his name was rewritten to the previous player. (NFKD keeps the string length for these accents.)
+    _out_plain = _plain(out)
+    first_named = min((_out_plain.find(_plain(n)) for n in named if _plain(n) in _out_plain), default=-1)
     if m and named and first_named >= 0 and m.start() > first_named:
         m = None
     if m and not named and m.group(0).lower().startswith("this") and not page_players and not here:
@@ -252,3 +255,10 @@ def resolve_references(question: str, conv: ConversationState, ds: Any = None,
             out = _SINGULAR.sub(repl, out, count=0)
             notes.append(f"“{m.group(0)}” as **{referent}**")
     return Rewrite(out, notes)
+
+
+def _plain(text: str) -> str:
+    """Lower case without accents, one character per character (positions stay comparable)."""
+    import unicodedata
+
+    return "".join(unicodedata.normalize("NFKD", ch)[:1] for ch in str(text or "")).lower()

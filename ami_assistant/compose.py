@@ -263,8 +263,8 @@ class Composer:
 
     def _action_request(self, plan, results) -> str:
         what = ACTION_WORDS.get(plan.action, "make that change")
-        text = (f"I can't {what} for you — AMI is read-only and never changes drafts, rosters, trades or lineups. "
-                "You can do it yourself in the app:")
+        text = (f"I can't {what} for you — AMI never makes draft picks, roster moves, waiver claims, trades or "
+                "lineup changes. You can do it yourself in the app:")
         res = _first(results, "find_feature") or _first(results, "explain_app_page")
         if res is not None and res.ok:
             if res.tool == "find_feature":

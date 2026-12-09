@@ -115,10 +115,13 @@ def strategy_membership(*, session: Mapping[str, Any], players: list[str] | None
         return ToolResult("strategy_membership", True, {"strategy": None, "players": [], **info})
     # Exact full names only: the answer's players are resolved names, so a shared last name
     # ("Geovany Soto" vs "Juan Soto") must never count as membership.
-    by_key = {player_key(e["name"]): e for e in view["entries"]}
+    # Accent-insensitive (2026-12-08): the app's data says "Jose Ramirez", a queue may say "José Ramírez".
+    from ami_assistant.strategy_intent import fold
+
+    by_key = {fold(e["name"]): e for e in view["entries"]}
     rows = []
     for name in names:
-        hit = by_key.get(player_key(name))
+        hit = by_key.get(fold(name))
         rows.append({"name": name, "in_strategy": hit is not None,
                      "rank": hit["rank"] if hit else None, "pinned": bool(hit and hit["pinned"]),
                      "has_note": bool(hit and hit["note"])})
