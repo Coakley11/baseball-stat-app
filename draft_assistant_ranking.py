@@ -301,6 +301,26 @@ def _scarcity(frame: pd.DataFrame) -> pd.Series:
     return pd.Series(0.0, index=frame.index)
 
 
+_RATE_WEIGHT_COLS_HIT = ("proj_PA", "PA", "proj_AB", "AB")
+_RATE_WEIGHT_COLS_PITCH = ("proj_IP", "IP")
+
+
+def _roster_rate(roster: pd.DataFrame, col: str, label: str, fallback: float) -> float:
+    """Team rate for a rate category: weighted by playing time (PA/AB for hitters, IP for pitchers), so a
+    part-timer's .350 does not count like a regular's. A plain mean only when no weights exist."""
+    vals = pd.to_numeric(roster[col], errors="coerce")
+    if not vals.notna().any():
+        return fallback
+    weight_cols = _RATE_WEIGHT_COLS_PITCH if category_is_lower_better(label) else _RATE_WEIGHT_COLS_HIT
+    for wcol in weight_cols:
+        if wcol in roster.columns:
+            w = pd.to_numeric(roster[wcol], errors="coerce")
+            ok = vals.notna() & w.notna() & (w > 0)
+            if ok.any() and float(w[ok].sum()) > 0:
+                return float((vals[ok] * w[ok]).sum() / w[ok].sum())
+    return float(vals.mean())
+
+
 def auto_category_priorities(
     roster_df: pd.DataFrame | None,
     pool_df: pd.DataFrame | None,
@@ -331,7 +351,7 @@ def auto_category_priorities(
             out[label] = "Low"
             continue
         if category_is_lower_better(label):
-            roster_rate = float(roster_vals.mean()) if roster_vals.notna().any() else pool_med
+            roster_rate = _roster_rate(roster, col, label, pool_med)
             blended = (roster_rate * filled + pool_med * unfilled) / (filled + unfilled)
             baseline = pool_med if pool_med else blended or 1.0
             ratio = blended / baseline if baseline else 1.0
@@ -343,7 +363,7 @@ def auto_category_priorities(
                 out[label] = "Low"
             continue
         if _looks_like_rate(label, pool_med):
-            roster_rate = float(roster_vals.mean()) if roster_vals.notna().any() else pool_med
+            roster_rate = _roster_rate(roster, col, label, pool_med)
             blended = (roster_rate * filled + pool_med * unfilled) / (filled + unfilled)
             baseline = pool_med if pool_med else 1.0
             ratio = blended / baseline if baseline else 1.0
