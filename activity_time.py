@@ -155,11 +155,25 @@ def _zone(name: str) -> ZoneInfo | None:
         return None
 
 
+def _current_session() -> Any:
+    """The running Streamlit session's state (so display sites needn't pass it), else {} outside a page run."""
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        if get_script_run_ctx(suppress_warning=True) is None:
+            return {}
+        import streamlit as st
+
+        return st.session_state
+    except Exception:
+        return {}
+
+
 def display_timezone(session: Any = None) -> ZoneInfo:
     """The viewer's display zone: their saved ``user_timezone`` preference when set and valid, else the browser's
     zone (captured each run), else America/New_York."""
     try:
-        s = session if session is not None else {}
+        s = session if session is not None else _current_session()
         for key in (USER_TIMEZONE_KEY, BROWSER_TIMEZONE_KEY):
             name = str((s.get(key) if hasattr(s, "get") else "") or "").strip()
             if name:

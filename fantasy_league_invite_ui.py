@@ -482,7 +482,7 @@ def _render_pending_invites_for_commissioner(
     for row in pending:
         iid = str(row.get("invite_id") or "")
         who = str(row.get("invitee_external_id") or row.get("invitee_workspace_id") or "—")
-        sent = str(row.get("created_at") or "")[:10]
+        sent = __import__("activity_time").format_display_date(row.get("created_at"), fallback="")
         no_account = "" if str(row.get("invitee_user_id") or "").strip() else " · no account recorded"
         st.caption(f"Invite to **{who}** · sent {sent}{no_account} · id `{iid}`")
         if session.get(REVOKE_CONFIRM_KEY) == iid:

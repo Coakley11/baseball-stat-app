@@ -7,6 +7,12 @@ saved with the Simulator's normal persist path (``persist_fn``).
 
 from __future__ import annotations
 
+
+def _display_time(value: object) -> str:
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(value, fallback="—")
+
 from typing import Any, Callable
 
 import pandas as pd
@@ -226,7 +232,7 @@ def render_restore_previous(st: Any, session: dict[str, Any], persist_fn: Persis
         teams = ", ".join(entry.get("teams") or [])
         st.markdown(
             f"**{int(entry.get('pick_count') or 0)} picks** of {int(entry.get('slot_count') or 0)} · "
-            f"teams: {teams or '—'} · kept {str(entry.get('saved_at') or '')[:16].replace('T', ' ')} UTC"
+            f"teams: {teams or '—'} · kept {_display_time(entry.get('saved_at'))}"
         )
         st.caption(
             "Restoring makes this board your current Simulator working board. Your current board is "

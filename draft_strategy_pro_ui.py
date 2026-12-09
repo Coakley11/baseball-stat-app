@@ -158,7 +158,7 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
     st.markdown(f"### ♟️ {s['name']}")
     st.caption(f"{APPROACH_LABELS.get(s['approach'], 'Balanced')} · {_plural(len(s['queue']))} · "
                f"{_plural(len(s['pins']), 'pin')} · {_plural(len(s['notes']), 'note')} · "
-               f"saved {str(rec.get('base_updated_at') or s.get('updated_at') or '')[:16].replace('T', ' ')}")
+               f"saved {__import__('activity_time').format_display_datetime(rec.get('base_updated_at') or s.get('updated_at'), fallback='—')}")
     save_col, discard_col = st.columns(2)
     if rec.get("dirty"):
         st.warning("Unsaved changes in this strategy. Save to keep them; other strategies and your Global "
@@ -268,7 +268,7 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
     log = _try(st, v2.research_log, session, sid) or []
     for entry in reversed(log[-10:]):
         who = f" · {entry['player_key'].title()}" if entry.get("player_key") else ""
-        st.markdown(f"- {entry['text']}  \n  _{str(entry.get('at') or '')[:10]}{who}_")
+        st.markdown(f"- {entry['text']}  \n  _{__import__('activity_time').format_display_date(entry.get('at'), fallback='')}{who}_")
     if not log:
         st.caption("No findings yet. Record what you learn on the research pages here.")
     finding = st.text_area("New finding", key=f"dsp_{sid}_finding", max_chars=v2.RESEARCH_TEXT_MAX)
@@ -447,7 +447,7 @@ def _render_manage_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) ->
                 st, key=f"dsp_{sid}_restore_original", label="Restore Original Version", icon=_icons.UNDO,
                 use_container_width=True, target=sid, confirm_label="Restore original",
                 warning=(f"Bring back {s['name']} as it was before it was first edited here "
-                         f"({str(backup.get('backed_up_at') or '')[:10]})? The current version is kept under "
+                         f"({__import__('activity_time').format_display_date(backup.get('backed_up_at'), fallback='—')})? The current version is kept under "
                          "Recently deleted for 30 days.")):
             restored = _try(st, v2.restore_original_version, session, sid, confirmed=True,
                             base_revision=rec["base_revision"], base_updated_at=rec["base_updated_at"],
@@ -490,7 +490,7 @@ def _render_trash(st: Any, session: dict[str, Any]) -> None:
             why = " · kept before Restore Original" if row.get("reason") == "before_restore_original" else ""
             players = len((row.get("strategy") or {}).get("players") or [])
             st.markdown(f"**{row.get('name') or 'Strategy'}** · {_plural(players)} · deleted "
-                        f"{str(row.get('deleted_at') or '')[:10]} · {_plural(row['days_left'], 'day')} left{why}")
+                        f"{__import__('activity_time').format_display_date(row.get('deleted_at'), fallback='—')} · {_plural(row['days_left'], 'day')} left{why}")
             res_col, del_col = st.columns(2)
             with res_col:
                 if st.button("Restore", key=f"dsp_trash_{tid}_restore", icon=_icons.RESTORE, use_container_width=True):

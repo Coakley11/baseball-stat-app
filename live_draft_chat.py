@@ -263,19 +263,13 @@ def private_reply_label(message: dict[str, Any]) -> str:
 
 
 def format_chat_timestamp(ts: str) -> str:
-    """Display timestamps in Eastern Time."""
+    """Chat time in the viewer's zone: '8:06 AM' today, 'Yesterday · 8:06 AM', 'Dec 9 · 8:06 AM' (activity_time)."""
     raw = str(ts or "").strip()
     if not raw:
         return ""
-    try:
-        text = raw.replace("Z", "+00:00")
-        dt = datetime.fromisoformat(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        eastern = dt.astimezone(_EASTERN)
-        return eastern.strftime("%I:%M %p").lstrip("0") + " ET"
-    except ValueError:
-        return raw[:19]
+    from activity_time import format_display_compact
+
+    return format_display_compact(raw, fallback=raw[:19])
 
 
 def sanitize_chat_text(text: str) -> str:

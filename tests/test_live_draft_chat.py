@@ -97,8 +97,9 @@ class LiveDraftChatTests(unittest.TestCase):
         self.assertIn("Duplicate", err2)
 
     def test_eastern_timestamp_suffix(self) -> None:
-        label = format_chat_timestamp("2026-07-17T18:30:00Z")
-        self.assertTrue(label.endswith("ET"))
+        # Compact chat stamps in the default America/New_York zone, following daylight time (never a fixed offset).
+        self.assertTrue(format_chat_timestamp("2026-07-17T18:30:00Z").endswith("2:30 PM"))
+        self.assertTrue(format_chat_timestamp("2026-01-17T18:30:00Z").endswith("1:30 PM"))
 
     def test_mention_highlight_for_viewer_team(self) -> None:
         msg = {"text": "Hey @Team X are you ready?", "message_type": "user"}

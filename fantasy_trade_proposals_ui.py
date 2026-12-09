@@ -132,11 +132,9 @@ def _format_time(raw: str) -> str:
     text = str(raw or "").strip()
     if not text:
         return "—"
-    try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return dt.strftime("%b %d, %Y %H:%M UTC")
-    except ValueError:
-        return text[:16]
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(text, fallback=text[:16])  # stored UTC → the viewer's zone
 
 
 def _format_deadline(raw: str) -> str:

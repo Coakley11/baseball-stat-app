@@ -236,7 +236,10 @@ def _research(session: Mapping[str, Any], strategy_id: str) -> tuple[list[dict[s
         entries = v2.research_log(session, strategy_id)  # type: ignore[arg-type]
     except Exception:
         return [], False
-    out = [{"at": clean_text(e.get("at"), 40)[:10], "kind": clean_text(e.get("kind"), 20),
+    from activity_time import format_display_date
+
+    out = [{"at": format_display_date(e.get("at"), fallback=clean_text(e.get("at"), 40)[:10]),
+            "kind": clean_text(e.get("kind"), 20),
             "text": clean_text(e.get("text"), 1000), "player_key": clean_text(e.get("player_key"), NAME_LIMIT),
             "source": clean_text(e.get("source"), 20)} for e in entries if isinstance(e, dict)]
     return [e for e in out if e["text"]][-RESEARCH_LIMIT:], True

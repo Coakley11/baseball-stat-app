@@ -188,7 +188,8 @@ def library_answer(archives: Sequence[Mapping[str, Any]], *, active: Mapping[str
     n = len(archives)
     recent = archives[0] if archives else None
     recent_name = str((recent or {}).get("draft_name") or "Saved draft").strip()
-    recent_when = str((recent or {}).get("updated_at") or (recent or {}).get("created_at") or "")[:10]
+    recent_when = __import__("activity_time").format_display_date(
+        (recent or {}).get("updated_at") or (recent or {}).get("created_at"), fallback="")
     active_id = str((active or {}).get("draft_id") or "")
     if active:
         title = str(active.get("draft_name") or "Saved draft").strip()
