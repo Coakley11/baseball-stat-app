@@ -201,6 +201,12 @@ def _render_consolidated_body(
         # Local/shared profile: say plainly that this is not an authenticated account.
         st.caption("Local workspace — sign-in isn't available on this deploy.")
     st.caption(f"Workspace: **{_workspace_label(ctx)}**")
+    try:
+        from display_timezone_pref import render_timezone_preference
+
+        render_timezone_preference(st, session_state)
+    except ImportError:
+        pass
 
     try:
         from baseball_monetization_ui import render_account_subscription

@@ -100,6 +100,13 @@ _FANTASY_NAV_KEY_PREFIXES: tuple[str, ...] = (
 )
 
 
+
+def _fmt_time(value) -> str:
+    """Stored UTC → the viewer's display zone; '—' when absent, the raw text when unparseable."""
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(value, fallback=str(value or "—")) if value else "—"
+
 def _fantasy_nav_button_widget_key(key_prefix: str, safe_key: str) -> str:
     """Streamlit button widget key — never write this key into session_state directly."""
     return f"{key_prefix}_nav_btn_{safe_key}"
@@ -659,7 +666,7 @@ def _render_persistence_diagnostics(st: Any, session: dict[str, Any], *, develop
                 "guarantees cloud restore after reboot."
             )
         if diag.get("restore_at"):
-            st.caption(f"Last restore: {diag['restore_at']}")
+            st.caption(f"Last restore: {_fmt_time(diag['restore_at'])}")
         if diag.get("cloud_app_key"):
             st.caption(f"Cloud app key: `{diag['cloud_app_key']}`")
         row_inspection = diag.get("cloud_row_inspection")
@@ -739,7 +746,7 @@ def _render_persistence_diagnostics(st: Any, session: dict[str, Any], *, develop
                 st.markdown(
                     f"**Cloud blob:** {int(cloud_probe.get('draft_archive_count') or 0)} drafts · "
                     f"{int(cloud_probe.get('league_context_count') or 0)} league contexts "
-                    f"(updated {cloud_probe.get('updated_at') or '—'})"
+                    f"(updated {_fmt_time(cloud_probe.get('updated_at'))})"
                 )
             else:
                 st.caption("Cloud: no baseball row for this workspace key.")

@@ -201,6 +201,8 @@ def _history(st: Any, s: dict[str, Any]) -> None:
                 b = "default" if ch.get("before") is None else los.describe_value(f, ch.get("before"))
                 parts.append(f"{los.FIELD_LABELS.get(f, f)}: {b} → {los.describe_value(f, ch.get('after'))}")
             who = h.get("by") or "commissioner"
-            st.markdown(f"- **v{h.get('version')}** · {str(h.get('at') or '')[:16].replace('T', ' ')} UTC · "
+            from activity_time import format_display_datetime
+
+            st.markdown(f"- **v{h.get('version')}** · {format_display_datetime(h.get('at'), fallback='—')} · "
                         f"{html.escape(who)} — " + html.escape("; ".join(parts))
                         + (f" _(reason: {html.escape(h['reason'])})_" if h.get("reason") else ""))

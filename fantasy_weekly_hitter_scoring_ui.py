@@ -159,7 +159,7 @@ def render_locked_weekly_dashboard(
         st.warning("Weekly scoring record exists but no players were captured. Try Refresh weekly stats.")
         return
 
-    baseline_at = str(scoring_record.get("baseline_created_at") or "")
+    baseline_at = __import__('activity_time').format_display_datetime(scoring_record.get("baseline_created_at"), fallback="")
     if baseline_at:
         note = str(scoring_record.get("baseline_note") or "").strip()
         if note:
@@ -167,7 +167,7 @@ def render_locked_weekly_dashboard(
         else:
             st.caption(f"Baseline captured: {baseline_at}")
 
-    updated = str(scoring_record.get("stats_updated_at") or "")
+    updated = __import__('activity_time').format_display_datetime(scoring_record.get("stats_updated_at"), fallback="")
     if updated:
         st.caption(f"Weekly stats last updated: {updated}")
 
@@ -315,8 +315,8 @@ def render_player_detail_panel(
     if unavailable:
         st.caption(f"Unavailable: {unavailable}")
     with st.expander("Baseline & season context", expanded=False):
-        st.caption(f"Baseline captured: {scoring_record.get('baseline_created_at') or '—'}")
-        st.caption(f"Stats updated: {scoring_record.get('stats_updated_at') or '—'}")
+        st.caption(f"Baseline captured: {__import__('activity_time').format_display_datetime(scoring_record.get('baseline_created_at'), fallback='—')}")
+        st.caption(f"Stats updated: {__import__('activity_time').format_display_datetime(scoring_record.get('stats_updated_at'), fallback='—')}")
         st.json({"baseline": baseline, "weekly": display, "unavailable": unavailable})
 
 
@@ -348,7 +348,7 @@ def _render_player_details(
             if profile.scoring_mode == "points":
                 st.caption(f"Weekly points: {_format_stat_value('POINTS', pres.get('points_total'))}")
             with st.expander(f"Baseline & season context — {name}", expanded=False):
-                st.caption(f"Baseline captured: {scoring_record.get('baseline_created_at') or '—'}")
+                st.caption(f"Baseline captured: {__import__('activity_time').format_display_datetime(scoring_record.get('baseline_created_at'), fallback='—')}")
                 st.json({"baseline": baseline, "weekly": display, "unavailable": pres.get("unavailable") or {}})
 
 

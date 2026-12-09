@@ -11,7 +11,7 @@ FOCUS_KEY = "_saved_draft_library_focus_draft_id"
 
 
 def _room_label(room: dict[str, Any]) -> str:
-    when = str(room.get("updated_at") or "")[:10]
+    when = __import__("activity_time").format_display_date(room.get("updated_at"), fallback="")
     team = room.get("team") or "team unknown"
     role = "commissioner" if room.get("role") == "commissioner" else "participant"
     saved = " · already in your Library" if room.get("in_library") else ""

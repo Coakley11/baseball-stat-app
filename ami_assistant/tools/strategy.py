@@ -236,7 +236,10 @@ def _research(session: Mapping[str, Any], strategy_id: str) -> tuple[list[dict[s
         entries = v2.research_log(session, strategy_id)  # type: ignore[arg-type]
     except Exception:
         return [], False
-    out = [{"at": clean_text(e.get("at"), 40)[:10], "kind": clean_text(e.get("kind"), 20),
+    from activity_time import format_display_date
+
+    out = [{"at": format_display_date(e.get("at"), fallback=clean_text(e.get("at"), 40)[:10]),
+            "kind": clean_text(e.get("kind"), 20),
             "text": clean_text(e.get("text"), 1000), "player_key": clean_text(e.get("player_key"), NAME_LIMIT),
             "source": clean_text(e.get("source"), 20)} for e in entries if isinstance(e, dict)]
     return [e for e in out if e["text"]][-RESEARCH_LIMIT:], True
@@ -254,12 +257,16 @@ def list_my_strategies(*, session: Mapping[str, Any]) -> ToolResult:
     strategies, failure = _live(session, "list_my_strategies")
     if failure is not None:
         return failure
+    from activity_time import format_display_date
+
     open_id = _open_id(session)
     recs = _work_records(session)
     rows = [{"name": clean_text(s.get("name"), NAME_LIMIT), "players": len(s.get("queue") or []),
              "selected": str(s["id"]) == open_id,
              "unsaved_changes": bool((recs.get(str(s["id"])) or {}).get("dirty")),
-             "updated_at": clean_text(s.get("updated_at"), 40)[:10]} for s in strategies]
+             # Stored UTC → the viewer's display date ("Dec 9, 2026"), like every other date shown.
+             "updated_at": format_display_date(s.get("updated_at"),
+                                               fallback=clean_text(s.get("updated_at"), 40)[:10])} for s in strategies]
     open_rec = recs.get(open_id) if isinstance(recs.get(open_id), dict) else None
     never_saved = (clean_text(open_rec["strategy"].get("name"), NAME_LIMIT)
                    if open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict) else "")

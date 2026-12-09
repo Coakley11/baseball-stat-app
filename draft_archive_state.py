@@ -470,11 +470,9 @@ def format_archive_modified(entry: dict[str, Any] | None) -> str:
     ).strip()
     if not raw:
         return "—"
-    try:
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return dt.strftime("%b %d, %Y %H:%M UTC")
-    except ValueError:
-        return raw[:16]
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(raw, fallback=raw[:16])  # stored UTC → the viewer's zone
 
 
 def touch_archive_content_updated(session: dict[str, Any], draft_id: str) -> bool:

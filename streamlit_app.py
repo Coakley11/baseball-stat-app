@@ -482,6 +482,17 @@ ML_DERIVED_FEATURE_STATS = ["PA_est", "BB_rate", "K_rate", "SB_rate", "XBH", "XB
 st.set_page_config(page_title="⚾ Daniel Cohen Baseball Explorer ⚾", page_icon=str(Path(__file__).resolve().parent / "static/brand/dcbe_logo_128.png"), layout="wide")
 
 try:
+    # Display time zone: the browser's zone each run, and a signed-in account's saved preference (display only;
+    # stored times stay UTC and nothing scheduled moves).
+    from activity_time import capture_browser_timezone
+    from display_timezone_pref import ensure_user_timezone_loaded
+
+    capture_browser_timezone(st, st.session_state)
+    ensure_user_timezone_loaded(st.session_state)
+except Exception:
+    pass
+
+try:
     # Before any widget: keep the Draft Strategy and Queue mode choices on pages that don't draw
     # their controls (Streamlit drops a widget's value on runs that don't render it).
     from draft_queue_modes import keep_personal_choices
@@ -5860,7 +5871,7 @@ def _empty_ml_pipeline_status():
     return {
         "ok": False,
         "message": "",
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_at": __import__("activity_time").utc_now_iso(),
         "player_count": 0,
         "model_type": "Random Forest (scikit-learn)",
         "fallback": None,
@@ -6132,7 +6143,7 @@ def _run_ml_tuning_fast(
     status["current_rows"] = base_pack.get("current_rows", pd.DataFrame())
     status["base_pred_df"] = base_pack.get("base_pred_df", pd.DataFrame())
     status["timing"] = dict(base_pack.get("timing") or {})
-    status["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    status["generated_at"] = __import__("activity_time").utc_now_iso()
     t_total = time.perf_counter()
     stage = "initialization"
     try:
@@ -14436,6 +14447,13 @@ try:
     except Exception:
         pass
     prepare_baseball_workspace(st)
+    try:
+        # The account is resolved now (sign-in processed above): apply its saved display time zone.
+        from display_timezone_pref import ensure_user_timezone_loaded
+
+        ensure_user_timezone_loaded(st.session_state)
+    except Exception:
+        pass
 except Exception as _prep_ws_exc:
     # Never silently drop restore failures — Draft Complete refresh depends on this.
     try:
@@ -25667,7 +25685,7 @@ elif active_page == "Live Draft Room":
                         "Resume the unfinished draft you saved for later. "
                         f"**{_sum.get('mode_label')}** · {_sum.get('num_teams') or '—'} teams · "
                         f"Pick {_sum.get('current_pick')} of {_sum.get('total_picks')} · "
-                        f"last saved {_sum.get('saved_at') or '—'}"
+                        f"last saved {__import__('activity_time').format_display_datetime(_sum.get('saved_at'), fallback='—')}"
                         + (f" · code `{_sum.get('room_code')}`" if _sum.get("room_code") else "")
                     )
                     _c1, _c2 = st.columns(2)
@@ -30515,7 +30533,7 @@ elif active_page == "Fantasy Standings Tracker":
         from fantasy_in_season_state import prepare_fantasy_in_season_hydration
 
         if prepare_fantasy_in_season_hydration(st.session_state):
-            _restored_at = str(st.session_state.get("_fantasy_standings_stats_loaded_at") or "")[:19]
+            _restored_at = __import__('activity_time').format_display_datetime(st.session_state.get("_fantasy_standings_stats_loaded_at"), fallback="")
             st.caption(f"Restored saved in-season stats from workspace (last loaded {_restored_at or 'earlier'}).")
     except ImportError:
         pass
@@ -31219,7 +31237,7 @@ elif active_page == "Fantasy Lineup Assistant":
         _draft_pick_count = safe_collection_len(st.session_state.get("draft_room_table"))
         if _stats_loaded_at:
             st.warning(
-                f"Roster stats were loaded this session at {_stats_loaded_at[:19]} UTC "
+                f"Roster stats were loaded this session at {__import__('activity_time').format_display_datetime(_stats_loaded_at, fallback=_stats_loaded_at[:19])} "
                 f"(source: {_stats_source or 'unknown'}) but the result was empty. "
                 "Check that Draft Room has your roster entered and that the stats source returned data."
             )
@@ -32091,7 +32109,7 @@ elif active_page == "ML Predictions":
             if status:
                 st1, st2, st3, st4 = st.columns(4)
                 st1.caption("Last generated")
-                st1.write(status.get("generated_at", "—"))
+                st1.write(__import__('activity_time').format_display_datetime(status.get("generated_at"), fallback="—"))
                 st2.caption("Players projected")
                 st2.write(f"{int(status.get('player_count', len(stored_df))):,}")
                 st3.caption("Model")

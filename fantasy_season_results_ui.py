@@ -3,6 +3,12 @@ completed-week history."""
 
 from __future__ import annotations
 
+
+def _display_time(value: object) -> str:
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(value, fallback="—")
+
 import action_icons as _icons
 
 from typing import Any
@@ -76,7 +82,7 @@ def render_period_finalize_panel(st: Any, session: dict[str, Any], context: dict
     status = period_status(period)
     if status == PERIOD_FINALIZED:
         who = (period.get("finalized_by") or {}).get("user_id") or "the commissioner"
-        st.success(f"{label} is final ({period_date_label(period)}). Finalized {str(period.get('finalized_at'))[:16].replace('T', ' ')} UTC by {who}.")
+        st.success(f"{label} is final ({period_date_label(period)}). Finalized {_display_time(period.get('finalized_at'))} by {who}.")
         return
     if not is_commissioner:
         return
@@ -222,7 +228,7 @@ def render_completed_weeks(st: Any, context: dict[str, Any] | None) -> None:
     result = period_result(context, number) or {}
     who = (period.get("finalized_by") or {}).get("user_id") or "the commissioner"
     st.caption(
-        f"Final · {period.get('start')} – {period.get('end')} · finalized {str(period.get('finalized_at'))[:16].replace('T', ' ')} UTC "
+        f"Final · {period.get('start')} – {period.get('end')} · finalized {_display_time(period.get('finalized_at'))} "
         f"by {who} · stats: {result.get('stats_source', '')}"
     )
     st.markdown("**Week totals and category points**")

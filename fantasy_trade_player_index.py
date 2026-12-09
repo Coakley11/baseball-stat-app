@@ -97,7 +97,9 @@ def format_player_stat_line(roster_stats: pd.DataFrame | None, player_name: str)
 def stats_updated_caption(session: dict[str, Any]) -> str:
     ts = str(session.get("_fantasy_standings_stats_loaded_at") or "").strip()
     if ts:
-        return f"Stats updated: {ts[:19].replace('T', ' ')} UTC"
+        from activity_time import format_display_datetime
+
+        return f"Stats updated: {format_display_datetime(ts, session, fallback=ts[:19])}"
     return "Stats updated: Unavailable"
 
 

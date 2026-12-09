@@ -115,6 +115,13 @@ ML_BLEND_OFF_ROSTER_FIT_NOTE = (
 )
 
 
+
+def _fmt_time(value) -> str:
+    """Stored UTC → the viewer's display zone; '—' when absent, the raw text when unparseable."""
+    from activity_time import format_display_datetime
+
+    return format_display_datetime(value, fallback=str(value or "—")) if value else "—"
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -729,7 +736,7 @@ def render_draft_shared_settings_diagnostics(
         if diag.get("last_updated_page"):
             st.caption(
                 f"Last updated on **{diag['last_updated_page']}** "
-                f"at {diag.get('last_updated_at') or '—'}"
+                f"at {_fmt_time(diag.get('last_updated_at'))}"
             )
         if diag.get("widget_lookback") is not None:
             ok = "✓" if diag.get("lookback_matches_canonical") else "≠ canonical"

@@ -105,7 +105,8 @@ class LibraryAnswerTests(unittest.TestCase):
                     {"draft_id": "a", "draft_name": "Home League", "updated_at": "2026-10-01T10:00"}]
         a = u4a.library_answer(archives, active=archives[1], active_team="Team 1", active_team_count=4)
         self.assertEqual(a["headline"], "Active league: Home League")
-        self.assertIn("2 saved drafts; most recent: Mock 2 (2026-10-17).", a["body"])
+        # Stored UTC 10:00 shown as the viewer's date (default America/New_York): "Oct 17, 2026".
+        self.assertIn("2 saved drafts; most recent: Mock 2 (Oct 17, 2026).", a["body"])
         self.assertEqual((a["recent_id"], a["recent_is_active"]), ("b", False))
 
     def test_empty_library(self):

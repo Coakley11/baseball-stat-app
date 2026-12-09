@@ -285,7 +285,7 @@ def _render_original(st: Any, session: dict[str, Any], view: dict[str, Any], kp:
 
     saved = snap.get("saved_strategy") or {}
     gone = _deleted_since(view.get("live_strategy_ids"), saved.get("id"))
-    st.caption(f"Saved when this draft started ({snap.get('taken_at', '—')}) · strategy "
+    st.caption(f"Saved when this draft started ({__import__('activity_time').format_display_datetime(snap.get('taken_at'), fallback='—')}) · strategy "
                f"{LABELS.get(snap.get('approach'), snap.get('approach') or '—')}"
                + (f" · saved strategy “{saved.get('name')}”" if saved.get("name") else "")
                + ((" (deleted since; this draft keeps its own copy)"
