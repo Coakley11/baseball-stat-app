@@ -5,6 +5,7 @@ League Discussion Room. Logic lives in ``league_official_settings``; this module
 from __future__ import annotations
 
 import html
+import re
 import uuid
 from typing import Any
 
@@ -36,16 +37,25 @@ def _summary_rows(s: dict[str, Any]) -> list[tuple[str, str, bool]]:
     return rows
 
 
+def form_key(prefix: str, ctx_id: str, name: str) -> str:
+    """A form widget's key for one league: switching leagues never carries one league's edits into another's form
+    (cloud QA canon-history-1: League A's form showed League B's "5x5 Roto")."""
+    tag = re.sub(r"[^A-Za-z0-9]", "", str(ctx_id or ""))[-16:] or "none"
+    return f"{prefix}_{name}_{tag}"
+
+
 def _request_review(session: dict[str, Any], ctx_id: str, prefix: str, points_league: bool) -> None:
     """on_click: gather the form's values into a pending change (nothing saved yet)."""
-    changes: dict[str, Any] = {"fantasy_format": session.get(f"{prefix}_format"),
-                               "projection_window": session.get(f"{prefix}_window"),
-                               "projection_style": session.get(f"{prefix}_style")}
-    if session.get(f"{prefix}_format") == "Points League":
-        changes["points_weights"] = {k: session.get(f"{prefix}_pts_{k}") for k in los.POINT_STATS}
+    def get(name: str) -> Any:
+        return session.get(form_key(prefix, ctx_id, name))
+
+    changes: dict[str, Any] = {"fantasy_format": get("format"), "projection_window": get("window"),
+                               "projection_style": get("style")}
+    if get("format") == "Points League":
+        changes["points_weights"] = {k: get(f"pts_{k}") for k in los.POINT_STATS}
     else:
-        changes["hitter_categories"] = list(session.get(f"{prefix}_cats") or [])
-    session[_PENDING] = {"ctx_id": ctx_id, "changes": changes, "reason": str(session.get(f"{prefix}_reason") or ""),
+        changes["hitter_categories"] = list(get("cats") or [])
+    session[_PENDING] = {"ctx_id": ctx_id, "changes": changes, "reason": str(get("reason") or ""),
                          "token": uuid.uuid4().hex}
     session.pop(_RESULT, None)
 
@@ -58,6 +68,21 @@ def _confirm(session: dict[str, Any], token: str, actor: str) -> None:
     session.pop(_PENDING, None)
     session[_RESULT] = los.save_official_settings(session, pending["ctx_id"], pending["changes"],
                                                   reason=pending.get("reason", ""), actor_name=actor)
+    if session[_RESULT].get("ok"):
+        # Show the stored values next time. Widget keys are never removed inside a callback (Streamlit is iterating
+        # them); the form is reset at the start of the next render instead.
+        session[_RESET_FORM] = pending["ctx_id"]
+
+
+_RESET_FORM = "_lgs_reset_form_for"
+
+
+def _reset_form_if_saved(session: dict[str, Any], prefix: str, ctx_id: str) -> None:
+    if session.get(_RESET_FORM) != ctx_id:
+        return
+    session.pop(_RESET_FORM, None)
+    for name in ("format", "cats", "window", "style", "reason", *[f"pts_{k}" for k in los.POINT_STATS]):
+        session.pop(form_key(prefix, ctx_id, name), None)
 
 
 def _cancel(session: dict[str, Any]) -> None:
@@ -133,28 +158,29 @@ def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[st
             st.button("Cancel", key=f"{key_prefix}_cancel", use_container_width=True, on_click=_cancel, args=(session,))
         return
 
+    _reset_form_if_saved(session, key_prefix, ctx_id)  # safe here: the form's widgets aren't drawn yet this run
     st.markdown("**Change settings** (commissioner)")
     if lock:
         st.warning(lock + " Projection defaults can still be changed.")
     fmt = st.radio("Scoring format", list(los.FORMATS), index=list(los.FORMATS).index(s["fantasy_format"]),
-                   key=f"{key_prefix}_format", horizontal=True, disabled=bool(lock))
+                   key=form_key(key_prefix, ctx_id, "format"), horizontal=True, disabled=bool(lock))
     if fmt == "Points League":
         cols = st.columns(5)
         for i, stat in enumerate(los.POINT_STATS):
             with cols[i % 5]:
                 st.number_input(f"{stat} pts", value=float(s["points_weights"].get(stat, 0.0)), step=0.5,
-                                key=f"{key_prefix}_pts_{stat}", disabled=bool(lock))
+                                key=form_key(key_prefix, ctx_id, f"pts_{stat}"), disabled=bool(lock))
     else:
         st.multiselect("Scoring categories (3–8)", list(los.ROTO_CATEGORIES), default=s["hitter_categories"],
-                       key=f"{key_prefix}_cats", disabled=bool(lock))
+                       key=form_key(key_prefix, ctx_id, "cats"), disabled=bool(lock))
     c1, c2 = st.columns(2)
     with c1:
         st.selectbox("Projection window (seasons)", list(los.WINDOWS),
-                     index=list(los.WINDOWS).index(s["projection_window"]), key=f"{key_prefix}_window")
+                     index=list(los.WINDOWS).index(s["projection_window"]), key=form_key(key_prefix, ctx_id, "window"))
     with c2:
         st.selectbox("Projection approach", list(los.STYLES), index=list(los.STYLES).index(s["projection_style"]),
-                     key=f"{key_prefix}_style")
-    st.text_input("Reason (shown in the league's settings history)", key=f"{key_prefix}_reason", max_chars=300)
+                     key=form_key(key_prefix, ctx_id, "style"))
+    st.text_input("Reason (shown in the league's settings history)", key=form_key(key_prefix, ctx_id, "reason"), max_chars=300)
     st.caption("Lineup positions and roster size: **Lineup & Trades → Lineup format** (commissioner). Waiver "
                "schedules aren't supported yet.")
     st.button("Review changes", key=f"{key_prefix}_review", on_click=_request_review,

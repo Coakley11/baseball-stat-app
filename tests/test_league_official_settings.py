@@ -192,3 +192,34 @@ class NoRetroactiveResults(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FormFollowsTheLeague(unittest.TestCase):
+    """Cloud QA canon-history-1: League A's form showed League B's "5x5 Roto" (keys shared across leagues)."""
+
+    def test_each_league_form_shows_its_own_values(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        def app() -> None:
+            import streamlit as st
+            from unittest import mock
+
+            import league_official_settings as los
+            import league_settings_ui as ui
+
+            ctxs = {"A": {"league_context_id": "archive:A", "league_name": "A", "fantasy_format": "Points League",
+                          "scoring_settings": {"points_weights": {"HR": 5}, "projection_window": 5}},
+                    "B": {"league_context_id": "archive:B", "league_name": "B", "fantasy_format": "5x5 Roto",
+                          "scoring_settings": {"projection_window": 3}}}
+            with mock.patch.object(los, "can_edit", return_value=(True, "")), \
+                    mock.patch.object(los, "scoring_lock", return_value=""):
+                ui.render_league_settings(st, st.session_state, context=ctxs[st.session_state.get("which", "B")],
+                                          key_prefix="t")
+
+        at = AppTest.from_function(app, default_timeout=60)
+        at.session_state["which"] = "B"
+        at.run()
+        self.assertEqual(at.radio[0].value, "5x5 Roto")
+        at.session_state["which"] = "A"
+        at.run()
+        self.assertEqual(at.radio[0].value, "Points League")
