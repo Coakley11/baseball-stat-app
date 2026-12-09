@@ -248,6 +248,14 @@ def render_entry_choice(st: Any, session: dict[str, Any]) -> None:
 
 
 def _ts(value: Any) -> str:
+    """A stored UTC time in the viewer's display zone ("8:06 AM" today, "Dec 9 · 8:06 AM" earlier this year), via the
+    suite time standard (feature/timezone-display). Without it, the previous explicit-UTC label."""
+    try:
+        from activity_time import format_display_compact
+
+        return format_display_compact(value, fallback="")
+    except ImportError:
+        pass
     try:
         dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return dt.astimezone(timezone.utc).strftime("%b %d %H:%M UTC")
