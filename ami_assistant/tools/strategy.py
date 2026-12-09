@@ -257,12 +257,16 @@ def list_my_strategies(*, session: Mapping[str, Any]) -> ToolResult:
     strategies, failure = _live(session, "list_my_strategies")
     if failure is not None:
         return failure
+    from activity_time import format_display_date
+
     open_id = _open_id(session)
     recs = _work_records(session)
     rows = [{"name": clean_text(s.get("name"), NAME_LIMIT), "players": len(s.get("queue") or []),
              "selected": str(s["id"]) == open_id,
              "unsaved_changes": bool((recs.get(str(s["id"])) or {}).get("dirty")),
-             "updated_at": clean_text(s.get("updated_at"), 40)[:10]} for s in strategies]
+             # Stored UTC → the viewer's display date ("Dec 9, 2026"), like every other date shown.
+             "updated_at": format_display_date(s.get("updated_at"),
+                                               fallback=clean_text(s.get("updated_at"), 40)[:10])} for s in strategies]
     open_rec = recs.get(open_id) if isinstance(recs.get(open_id), dict) else None
     never_saved = (clean_text(open_rec["strategy"].get("name"), NAME_LIMIT)
                    if open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict) else "")
