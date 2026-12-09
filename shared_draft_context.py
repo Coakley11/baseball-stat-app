@@ -392,7 +392,8 @@ def write_canonical_draft_settings(
     cur["updated_by_page"] = str(source_page or "").strip() or None
     prev_blob = session.get(CANONICAL_SETTINGS_KEY)
     if isinstance(prev_blob, dict):
-        for extra in ("draft_assistant_position_needs", "research_position_filters", "sync_position_needs_to_research"):
+        for extra in ("draft_assistant_position_needs", "research_position_filters", "sync_position_needs_to_research",
+                      "applied_league"):
             if extra not in cur and extra in prev_blob:
                 cur[extra] = prev_blob[extra]
     session[CANONICAL_SETTINGS_KEY] = dict(cur)
@@ -427,6 +428,14 @@ def apply_draft_shared_settings_to_widgets(
     """Force canonical values into every draft-page widget alias (pre-render)."""
     if active_page and not force_all_pages and not is_draft_sync_page(active_page):
         return read_canonical_draft_settings(session)
+    # The Active League's settings are the defaults (owner requirement 2026-12-08): copied once per league switch,
+    # so a research-page choice made afterwards stays until the league or the Simulator override changes.
+    try:
+        from fantasy_settings_context import sync_league_defaults
+
+        sync_league_defaults(session, source_page=active_page)
+    except Exception:  # never block a page render on this
+        pass
     cur = hydrate_canonical_draft_settings_from_session(session)
     _mirror_window_and_style_aliases(
         session,

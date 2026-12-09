@@ -184,7 +184,7 @@ def save_draft_archive(
         "roster_slots": dict(cfg.get("slots") or {}),
         "slot_instances": list(cfg.get("slot_instances") or []),
         "projection_settings": {
-            "projection_window": cfg.get("projection_window"),
+            "projection_window": cfg.get("projection_window") or cfg.get("lookback_window"),
             "projection_style": cfg.get("projection_style"),
             "use_ml_blend": cfg.get("use_ml_blend"),
             "ml_blend_weight": cfg.get("ml_blend_weight"),

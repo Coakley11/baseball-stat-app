@@ -216,6 +216,16 @@ def current_draft_context(session: dict[str, Any]) -> dict[str, Any]:
     shared = session.get("draft_shared_settings")
     if isinstance(shared, dict):
         ctx["shared_settings"] = {k: v for k, v in shared.items() if isinstance(v, (str, int, float, bool))}
+    # Which league / temporary setup the settings came from (2026-12-08), so a saved strategy keeps its own
+    # history and isn't rewritten when the Active League changes.
+    try:
+        from fantasy_settings_context import effective_fantasy_settings
+
+        eff = effective_fantasy_settings(session)
+        ctx["effective_settings"] = {"source": eff.source, "league": eff.league_name, "window": eff.projection_window,
+                                     "format": eff.scoring_format, "style": eff.projection_style}
+    except Exception:
+        pass
     return ctx
 
 

@@ -99,13 +99,55 @@ def _access(st: Any, session: dict[str, Any]) -> tuple[bool, str, bool]:
 
 
 def _render_settings(st: Any, session: dict[str, Any]) -> None:
+    # The settings in effect (owner requirement 2026-12-08): the Active League's own settings, or a clearly
+    # labelled temporary Simulator override — not whatever the Simulator page last held.
+    eff = None
+    try:
+        from fantasy_settings_context import differs_from_league, effective_fantasy_settings, sync_league_defaults
+
+        sync_league_defaults(session, source_page="Draft Strategy Assistant")
+        eff = effective_fantasy_settings(session)
+    except Exception:
+        eff = None
     ctx = store.current_draft_context(session)
     with st.container(border=True):
         st.markdown("**Your draft settings**")
-        rows = [f"- **{label}:** {ctx[key]}" for key, label in _SETTING_LABELS if ctx.get(key) not in (None, "")]
-        st.markdown("\n".join(rows) if rows else "No draft settings yet.")
-        st.caption("These come from **Draft Room Simulator → League setup** and your projection settings; "
-                   "change them there. Saved strategies remember the settings they were built with.")
+        if eff is not None:
+            rows = [f"- **Settings from:** {eff.source_label}"]
+            if eff.team_count:
+                rows.append(f"- **Teams:** {eff.team_count}")
+            if eff.rounds:
+                rows.append(f"- **Rounds:** {eff.rounds}")
+            rows.append(f"- **Scoring format:** {eff.scoring_format}")
+            if eff.is_points and eff.points_weights:
+                rows.append("- **Points:** " + ", ".join(f"{k} {v:g}" for k, v in list(eff.points_weights.items())[:8]))
+            elif eff.categories:
+                rows.append("- **Categories:** " + ", ".join(eff.categories))
+            rows.append(f"- **Projection window:** {eff.projection_window} seasons")
+            rows.append(f"- **Projection style:** {eff.projection_style}")
+            st.markdown("\n".join(rows))
+            changed = differs_from_league(session)
+            if changed:
+                st.caption("Changed on a research page: " + "; ".join(changed) + ".")
+                if st.button(f"Use {eff.league_name or 'Active League'} settings", key="draft_strategy_use_league_settings"):
+                    from fantasy_settings_context import restore_league_defaults
+
+                    restore_league_defaults(session, source_page="Draft Strategy Assistant")
+                    st.rerun()
+            if eff.source == "official":
+                st.caption("Your Active League's saved settings (choose another league in **Saved Draft Library**). "
+                           "Saved strategies keep the settings they were built with.")
+            elif eff.source == "temporary":
+                st.caption("A temporary Simulator mock draft is in use; turn its override off to return to your Active "
+                           "League's settings. Nothing is saved to the league.")
+            else:
+                st.caption("No Active League: these are the app's draft settings. Choose a league in **Saved Draft "
+                           "Library** to use its settings everywhere.")
+        else:
+            rows = [f"- **{label}:** {ctx[key]}" for key, label in _SETTING_LABELS if ctx.get(key) not in (None, "")]
+            st.markdown("\n".join(rows) if rows else "No draft settings yet.")
+            st.caption("These come from **Draft Room Simulator → League setup** and your projection settings; "
+                       "change them there. Saved strategies remember the settings they were built with.")
         current = session.get(APPROACH_KEY) if session.get(APPROACH_KEY) in store.APPROACHES else "balanced"
         st.selectbox(
             "Preferred approach",
