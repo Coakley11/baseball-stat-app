@@ -458,7 +458,8 @@ def ask(
 
         if is_rank_between(q2) and len(names) < 2 and re.search(r"\b(?:which|who)\b", q2, re.I) \
                 and not re.search(r"\b(?:draft|available|next|now|pick)\b", q2, re.I) \
-                and not (profile.has_strategy and _STRATEGY_NEXT.search(q2)):
+                and not (profile.has_strategy and _STRATEGY_NEXT.search(q2)) \
+                and not (profile.has_strategy and re.search(r"\bwho\s+should\s+i\s+rank\s+(?:higher|up)\b", q2, re.I)):
             options = ", ".join(f"**{n}**" for n in conv.discussed[:3])
             text = ("Which players should I rank against each other?" +
                     (f" We've discussed {options}." if options else " Name two players."))

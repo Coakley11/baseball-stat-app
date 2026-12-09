@@ -27,7 +27,7 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any, MutableMapping
+from typing import Any, Mapping, MutableMapping
 
 from ami_assistant.conversation import load_conversation
 from ami_assistant.safety import clean_text
@@ -39,17 +39,19 @@ TEXT_MAX = 280  # proposals stay short; the user can edit the text before saving
 
 NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE, CREATE = (
     "note", "finding", "observation", "categories", "approach", "positions", "round_target", "queue", "create")
-KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE, CREATE)
+OBJECTIVES = "objectives"  # saved research objectives (requirements, preferences, team targets) — 2026-12-08
+KINDS = (NOTE, FINDING, OBSERVATION, CATEGORIES, APPROACH, POSITIONS, ROUND_TARGET, QUEUE, CREATE, OBJECTIVES)
 KIND_LABELS = {
     NOTE: "Player note", FINDING: "Research finding", OBSERVATION: "Strategic observation",
     CATEGORIES: "Category priorities", APPROACH: "Ranking approach", POSITIONS: "Positional preference",
     ROUND_TARGET: "Draft-round target", QUEUE: "Ranking change", CREATE: "New strategy",
+    OBJECTIVES: "Research objectives",
 }
 # Research-log kinds and the label each entry starts with (the editor lists entries by text).
 _RESEARCH_KIND = {FINDING: ("finding", ""), OBSERVATION: ("observation", "Observation: "),
                   POSITIONS: ("position_preference", "Positional preference: "),
                   ROUND_TARGET: ("round_target", "Round target: ")}
-_FIELD_KINDS = (NOTE, CATEGORIES, APPROACH, QUEUE)  # saved on the strategy itself (working copy + save)
+_FIELD_KINDS = (NOTE, CATEGORIES, APPROACH, QUEUE, OBJECTIVES)  # saved on the strategy itself (working copy + save)
 
 
 @dataclass
@@ -69,6 +71,7 @@ class Proposal:
     ops: list[dict[str, Any]] = field(default_factory=list)          # A4 ranking operations
     preview: list[str] = field(default_factory=list)                 # A4 before -> after lines
     problems: list[str] = field(default_factory=list)                # A4 parts of the request not applied
+    objectives: dict[str, Any] = field(default_factory=dict)         # OBJECTIVES: the preferences to save
     created_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -418,6 +421,67 @@ def build_ranking_proposal(session: MutableMapping[str, Any], question: str, dat
                     text="; ".join(f"{op['op']} {op['name']}" for op in ops)), ""
 
 
+def propose_objectives(session: MutableMapping[str, Any], question: str, dataset: Any = None) -> str:
+    """"I want my Good balanced lineup strategy to prioritize HR and RBI, maintain reasonable speed and only consider
+    players with a batting average of at least .260" → one proposal listing each objective with its kind and what it
+    applies to. "Save these objectives" takes the conditions of the current research conversation. Nothing is saved
+    until the user presses Save."""
+    import draft_strategy_v2 as v2
+    from ami_assistant import strategy_objectives as so
+
+    hint = strategy_hint(question)
+    p, why = build_proposal(session, kind=OBJECTIVES, hint=hint)
+    if p is None:
+        return why
+    new = so.parse(question)
+    if new.empty() and re.search(r"\bsave\s+(?:these|those|the)\b", question, re.I):
+        new = _conversation_objectives(session)
+    if new.empty():
+        return ("Which objectives should I save? For example: “only consider players with a batting average of at least "
+                ".260”, “prioritize HR and RBI”, “maintain reasonable speed”, “target a team batting average of .270”.")
+    current = so.Objectives.from_prefs((v2.get_strategy_v2(session, p.strategy_id) or {}).get("preferences"))
+    merged = current.merged(new)
+    try:
+        from ami_assistant.settings_context import ami_settings
+
+        st = ami_settings(session)
+        latest = int(getattr(dataset, "latest_season", 0) or 0)
+        window = st.window_phrase(latest) if latest else ""
+    except Exception:
+        window = ""
+    p.objectives = merged.to_prefs()
+    p.preview = merged.lines(window)
+    p.before = "; ".join(ln.replace("**", "") for ln in current.lines()) if not current.empty() else ""
+    p.text = "; ".join(ln.replace("**", "") for ln in new.lines())
+    session[PROPOSAL_KEY] = p.to_dict()
+    session.pop(RESULT_KEY, None)
+    return describe(p)
+
+
+def _conversation_objectives(session: Mapping[str, Any]) -> Any:
+    """The temporary conditions of the current research (coaching goal + floors) as objectives."""
+    from ami_assistant import strategy_objectives as so
+
+    o = so.Objectives()
+    try:
+        from ami_assistant.strategy_coach import _BY_ID, load_coach
+
+        st = load_coach(session) if session is not None else None
+    except Exception:
+        st = None
+    if st is None:
+        return o
+    for stat, v in (st.floors or {}).items():
+        o.requirements["AVG" if stat == "BA" else stat] = float(v)
+    for oid in st.objectives or []:
+        obj = _BY_ID.get(oid)
+        for c in getattr(obj, "categories", ()) or ():
+            c = "AVG" if c == "BA" else c
+            if c in so.CATS and c not in o.prioritize:
+                o.prioritize.append(c)
+    return o
+
+
 def handle_save_request(session: MutableMapping[str, Any], question: str, dataset: Any = None) -> str | None:
     """Turn a typed save or ranking request into a pending proposal. Returns AMI's answer, or None."""
     from ami_assistant.strategy_ranking import is_ranking_request
@@ -430,6 +494,10 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
     from ami_assistant.strategy_context import selected_strategy
 
     selected = bool(selected_strategy(session))
+    from ami_assistant import strategy_objectives as so
+
+    if so.is_objectives_request(question):
+        return propose_objectives(session, question, dataset=dataset)
     if is_ranking_request(question) and not is_save_request(question, strategy_selected=selected):
         proposal, why = build_ranking_proposal(session, question, dataset)
         if proposal is None:
@@ -539,6 +607,14 @@ def describe(p: Proposal) -> str:
     if p.kind == APPROACH:
         return (f"I can change the **ranking approach** of **{p.strategy_name}** from {p.before} to **{p.approach}**. "
                 f"Press **Save to {p.strategy_name}** to keep it, or Dismiss.")
+    if p.kind == OBJECTIVES:
+        return (f"**Strategy:** {p.strategy_name}\n\n**Research objectives to save:**\n"
+                + "\n".join(f"- {ln}" for ln in p.preview)
+                + (f"\n\n_Currently saved: {p.before}._" if p.before else "")
+                + (("\n\n" + " ".join(p.problems)) if p.problems else "")
+                + f"\n\nPress **Save to {p.strategy_name}** to keep them — AMI will then use them whenever you research "
+                  "this strategy (candidates, fit, rankings, weaknesses). Or Dismiss: they stay temporary, for this "
+                  "conversation only.")
     about = f" for **{p.player}**" if p.player else ""
     replaces = f" It replaces your current note: “{p.replaces}”." if p.replaces else ""
     return (f"Here's the {label.lower()}{about} I'd save to **{p.strategy_name}**: “{p.text}”.{replaces} "
@@ -646,6 +722,9 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
         elif p.kind == CATEGORIES:
             work.edit(session, p.strategy_id, v2.set_preferences, {"category_priorities": list(p.categories)}, actor=SOURCE)
             what = f"category priorities ({', '.join(p.categories)})"
+        elif p.kind == OBJECTIVES:
+            work.edit(session, p.strategy_id, v2.set_preferences, dict(p.objectives), actor=SOURCE)
+            what = "research objectives"
         elif p.kind == QUEUE:
             from ami_assistant.strategy_ranking import apply_ops
 
@@ -671,6 +750,16 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
             # Keep the editor as it was: a copy AMI loaded only to save is not left open.
             if session.get(work.OPEN_KEY) != p.strategy_id:
                 records.pop(p.strategy_id, None)
+        if p.kind == OBJECTIVES:
+            # Read the saved strategy back: report what is actually stored.
+            from ami_assistant import strategy_objectives as so
+
+            stored = so.Objectives.from_prefs((v2.get_strategy_v2(session, p.strategy_id) or {}).get("preferences"))
+            want = so.Objectives.from_prefs({k: v for k, v in p.objectives.items() if v is not None})
+            if stored.to_prefs() != want.to_prefs():
+                return done(False, f"Saved to {p.strategy_name}, but reading it back the objectives don't match. "
+                                   "Check them on Draft Strategy · PRO.", partial=True)
+            return done(True, f"Saved to {p.strategy_name} and checked: " + " ".join(stored.lines()))
         if p.kind == QUEUE:
             # Read the saved strategy back and report what is actually stored (2026-12-08: never report every
             # change as saved unless it is).

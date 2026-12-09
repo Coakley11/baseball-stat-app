@@ -1,0 +1,103 @@
+"""Saved Draft Strategy research objectives (owner 2026-12-08): requirements, preferences, team targets."""
+
+from __future__ import annotations
+
+import unittest
+
+import draft_strategy_v2 as v2
+import draft_strategy_work as work
+from ami_assistant import strategy_objectives as so
+from ami_assistant import strategy_proposals as sp
+from tests.test_ami_strategy_intent import DS, _Store
+
+OWNER = ("I want my Good balanced lineup strategy to prioritize HR and RBI, maintain reasonable speed and only "
+         "consider players with a batting average of at least .260.")
+
+
+class Parsing(unittest.TestCase):
+    def test_owner_sentence(self) -> None:
+        o = so.parse(OWNER)
+        self.assertEqual(o.requirements, {"AVG": 0.26})
+        self.assertEqual(o.prioritize, ["HR", "RBI"])
+        self.assertEqual(o.keep, ["SB"])
+        self.assertTrue(so.is_objectives_request(OWNER))
+
+    def test_kinds_are_distinct(self) -> None:
+        self.assertEqual(so.parse("Target a team batting average of .270.").team_targets, {"AVG": 0.27})
+        self.assertEqual(so.parse("Target a team batting average of .270.").requirements, {})
+        self.assertEqual(so.parse("Minimum individual batting average of .260 and at least 120 games").requirements,
+                         {"AVG": 0.26, "G": 120.0})
+        self.assertEqual(so.parse("Prefer players with improving batting averages.").improving, ["AVG"])
+        self.assertTrue(so.parse("Prefer established players with reliable playing time.").reliable)
+        self.assertTrue(so.parse("Avoid excessive concentration in one statistical category.").balance)
+        self.assertTrue(so.parse("Maintain balanced production across scoring categories for the team.").team_balance)
+
+    def test_a_research_question_is_not_a_save_request(self) -> None:
+        self.assertFalse(so.is_objectives_request("Find players with a minimum .260 batting average."))
+
+    def test_storage_round_trip_and_clearing(self) -> None:
+        o = so.Objectives({"AVG": 0.26, "G": 120}, ["HR"], ["SB"], ["AVG"], True, False, {"AVG": 0.27}, True)
+        self.assertEqual(so.Objectives.from_prefs(o.to_prefs()).to_prefs(), o.to_prefs())
+        self.assertIsNone(so.Objectives().to_prefs()["obj_require"])  # an edit that clears removes the key
+
+
+class TeamTargets(unittest.TestCase):
+    def test_team_average_is_total_hits_over_total_at_bats_and_excludes_nobody(self) -> None:
+        queue = [{"BA": 0.300, "AB": 600}, {"BA": 0.200, "AB": 200}]  # team = (180+40)/800 = .275, not .250
+        rows = [{"player_id": "a", "name": "A", "BA": 0.250, "AB": 500, "fit": 50.0, "type": "Established"},
+                {"player_id": "b", "name": "B", "BA": 0.320, "AB": 550, "fit": 50.0, "type": "Established"}]
+        o = so.Objectives(team_targets={"AVG": 0.290})
+        out, notes = so.adjust(rows, o, queue_rows=queue)
+        self.assertIn(".275", notes[0])
+        self.assertEqual({r["player_id"] for r in out}, {"a", "b"})  # the .250 hitter is still a candidate
+        self.assertEqual(out[0]["player_id"], "b")                   # the one who raises team AVG ranks first
+        self.assertAlmostEqual(out[0]["team_after"], (180 + 40 + 0.32 * 550) / (800 + 550))
+
+
+class Conversation(_Store):
+    def test_statement_becomes_a_preview_and_nothing_is_saved_before_confirmation(self) -> None:
+        r = self.ask(OWNER)
+        p = sp.pending(self.s)
+        self.assertEqual((r.intent, p.kind, p.strategy_id), ("strategy_save", sp.OBJECTIVES, "G"))
+        self.assertIn("**Requirement**", r.answer)
+        self.assertIn("**Preference**", r.answer)
+        self.assertIn("historical", r.answer)
+        stored = (v2.get_strategy_v2(self.s, "G") or {}).get("preferences") or {}
+        self.assertFalse(any(k.startswith("obj_") for k in stored))
+
+    def test_confirmed_objectives_are_saved_verified_and_used(self) -> None:
+        self.ask(OWNER)
+        p = sp.pending(self.s)
+        out = sp.apply_proposal(self.s, p.id)
+        self.assertTrue(out["ok"], out)
+        self.assertIn("checked", out["message"])
+        again = sp.apply_proposal(self.s, p.id)
+        self.assertIn("not applied a second time", again["message"])
+        saved = so.Objectives.from_prefs((v2.get_strategy_v2(self.s, "G") or {}).get("preferences"))
+        self.assertEqual((saved.requirements, saved.prioritize, saved.keep), ({"AVG": 0.26}, ["HR", "RBI"], ["SB"]))
+        r = self.ask("Who should I research next?")
+        self.assertIn("saved objectives", r.answer)
+        for line in r.answer.splitlines():
+            if line.startswith(tuple(f"{i}. **" for i in range(1, 7))):
+                avg = float("0" + line.split(" AVG")[0].split("· ")[-1])
+                self.assertGreaterEqual(avg, 0.26, line)  # the requirement is applied
+        r = self.ask("Does José Ramírez fit my strategy?")
+        self.assertIn("Your saved objectives", r.answer)
+        self.assertIn("requirement AVG ≥ .260", r.answer)
+
+    def test_other_strategy_is_unaffected(self) -> None:
+        self.ask(OWNER)
+        sp.apply_proposal(self.s, sp.pending(self.s).id)
+        self.s.pop(work.WORK_KEY, None)
+        work.open_strategy(self.s, "P")
+        self.assertTrue(so.saved_for(self.s).empty())
+        r = self.ask("Who should I research next?")
+        self.assertNotIn("saved objectives", r.answer)
+
+    def test_unsaved_edits_are_not_saved_objectives(self) -> None:
+        work.edit(self.s, "G", v2.set_preferences, so.Objectives(requirements={"AVG": 0.3}).to_prefs())
+        self.assertTrue(so.saved_for(self.s, "G").empty())
+
+
+if __name__ == "__main__":
+    unittest.main()
