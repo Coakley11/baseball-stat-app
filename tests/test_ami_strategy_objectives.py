@@ -106,5 +106,29 @@ class Conversation(_Store):
         self.assertLessEqual(len(names(more)), 5)
 
 
+class QueueIsNotARoster(unittest.TestCase):
+    """Owner 2026-12-09: a ranked queue lists possible targets, not one team; during a draft use the drafted roster."""
+
+    def test_queue_figure_is_labelled_hypothetical(self) -> None:
+        rows = [{"player_id": "a", "name": "A", "BA": 0.3, "AB": 500, "fit": 50.0, "type": "Established"}]
+        _out, notes = so.adjust(rows, so.Objectives(team_targets={"AVG": 0.29}), queue_rows=[{"BA": 0.25, "AB": 500}])
+        self.assertIn("targets, not a roster", notes[0])
+        _out, notes = so.adjust(rows, so.Objectives(team_targets={"AVG": 0.29}), queue_rows=[{"BA": 0.25, "AB": 500}],
+                                team_label=so.TEAM_DRAFTED)
+        self.assertIn("your drafted team", notes[0])
+
+    def test_live_draft_uses_the_drafted_roster(self) -> None:
+        from unittest import mock
+
+        from ami_assistant import strategy_review as sr
+
+        snap = {"user_roster": ["Aaron Judge", "Juan Soto"], "live_source": True}
+        with mock.patch("ami_assistant.tools.draft._snapshot", return_value=(snap, None)):
+            players, label = sr.team_basis({})
+        self.assertEqual((players, label), (["Aaron Judge", "Juan Soto"], so.TEAM_DRAFTED))
+        with mock.patch("ami_assistant.tools.draft._snapshot", return_value=({}, None)):
+            self.assertEqual(sr.team_basis({})[1], so.TEAM_QUEUE)
+
+
 if __name__ == "__main__":
     unittest.main()

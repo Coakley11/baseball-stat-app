@@ -217,6 +217,22 @@ def objectives_line(profile: StrategyProfile) -> str:
     return "_" + " ".join(bits) + "_"
 
 
+def team_basis(session: Mapping[str, Any] | None) -> tuple[list[str], str]:
+    """(players, label) a team target is measured on: the drafted roster during a live draft, else the queue."""
+    from ami_assistant import strategy_objectives as so
+
+    try:
+        from ami_assistant.tools.draft import _snapshot
+
+        snap, _proj = _snapshot(session or {})
+        roster = [str(p) for p in (snap.get("user_roster") or []) if p]
+        if roster and snap.get("live_source"):
+            return roster, so.TEAM_DRAFTED
+    except Exception:
+        pass
+    return queue_names(session or {}), so.TEAM_QUEUE
+
+
 def _queue_rows(ds: Any, queue: list[str], tab: pd.DataFrame) -> list[dict[str, Any]]:
     mine, _missing = _queue_profile(ds, queue, tab)
     return [dict(r) for _pid, r in mine.iterrows()]
@@ -232,7 +248,8 @@ def _footer(tab: pd.DataFrame, source: str, extra: str = "") -> str:
 
 # ------------------------------------------------------------------------------------------- answers
 
-def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review | None:
+def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str],
+        team: tuple[list[str], str] | None = None) -> Review | None:
     pid = _resolve(ds, who)
     if pid is None:
         return None
@@ -268,7 +285,7 @@ def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review
         why.append(f"- Played {row['G']:.0f} games a season: availability is part of the risk.")
     if why:
         parts += ["**Why**", "\n".join(why)]
-    checks = _objective_checks(ds, profile, row, queue, tab, reg)
+    checks = _objective_checks(ds, profile, row, queue, tab, reg, team=team)
     if checks:
         parts += ["**Your saved objectives**", "\n".join(checks)]
     if where:
@@ -280,7 +297,7 @@ def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review
 
 
 def _objective_checks(ds: Any, profile: StrategyProfile, row: pd.Series, queue: list[str], tab: pd.DataFrame,
-                      reg: pd.DataFrame) -> list[str]:
+                      reg: pd.DataFrame, team: tuple[list[str], str] | None = None) -> list[str]:
     """Each saved objective against one player: requirement met or not, preference signals, team-target effect."""
     o = profile.saved_objectives
     if o is None:
@@ -305,13 +322,15 @@ def _objective_checks(ds: Any, profile: StrategyProfile, row: pd.Series, queue: 
                        + (" — below a typical regular." if p < 25 else "."))
     for cat, target in o.team_targets.items():
         if cat == "AVG":
-            q = _queue_rows(ds, queue, tab)
+            players, label = team or (queue, so.TEAM_QUEUE)
+            q = _queue_rows(ds, players, tab)
             h = sum(float(r.get("BA") or 0) * float(r.get("AB") or 0) for r in q)
             ab = sum(float(r.get("AB") or 0) for r in q)
             now = h / ab if ab else 0.0
             after = (h + float(row["BA"]) * float(row["AB"])) / (ab + float(row["AB"])) if (ab + float(row["AB"])) else 0.0
-            out.append(f"- Team AVG target {so.fmt_rate(target)}: your queue is at {so.fmt_rate(now)} (total hits ÷ total "
-                       f"at-bats); with him it would be {so.fmt_rate(after)} — a team target never rules a player out.")
+            out.append(f"- Team AVG target {so.fmt_rate(target)}: {so.team_phrase(label)} is at {so.fmt_rate(now)} "
+                       f"(total hits ÷ total at-bats); with him it would be {so.fmt_rate(after)} — a team target never "
+                       "rules a player out.")
     if o.reliable:
         g = float(row.get("G") or 0)
         out.append(f"- Reliable playing time: {g:.0f} games a season" + (" ✅" if g >= 130 else " — less than an everyday "
@@ -390,7 +409,8 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
                 h = sum(float(r.get("BA") or 0) * float(r.get("AB") or 0) for r in rows_)
                 ab = sum(float(r.get("AB") or 0) for r in rows_)
                 now = h / ab if ab else 0.0
-                lines.append(f"- Team AVG **{so.fmt_rate(now)}** vs your target **{so.fmt_rate(target)}** "
+                lines.append(f"- Batting average of {so.team_phrase(so.TEAM_DRAFTED if label != 'queue' else so.TEAM_QUEUE)}"
+                             f": **{so.fmt_rate(now)}** vs your target **{so.fmt_rate(target)}** "
                              f"({'met' if now >= target else 'short by ' + so.fmt_rate(target - now)}) — total hits ÷ "
                              "total at-bats.")
             elif cat in ("R", "HR", "RBI", "SB"):
@@ -410,7 +430,8 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
                                                         "Which player would help balance my lineup?"])
 
 
-def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0, limit: int = 6) -> Review:
+def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0, limit: int = 6,
+               team: tuple[list[str], str] | None = None) -> Review:
     tab = season_table(ds)
     reg = _regulars(tab)
     cats, source = _categories(profile)
@@ -442,8 +463,9 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
         ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
                          points=points, offset=0, limit=offset + 60)
         rows = [r for r in ranked.rows if float(r.get("G") or 0) >= float(obj.requirements.get("G", 0))]
-        rows, obj_notes = so.adjust(rows, obj, ds=ds, window=_window_default(), queue_rows=_queue_rows(ds, queue, tab),
-                                    reg=reg)
+        team_players, team_label = team or (queue, so.TEAM_QUEUE)
+        rows, obj_notes = so.adjust(rows, obj, ds=ds, window=_window_default(),
+                                    queue_rows=_queue_rows(ds, team_players, tab), reg=reg, team_label=team_label)
         ranked.rows = rows[offset:offset + limit]
     if not ranked.rows:
         return Review("I've shown every candidate that fits your filters.", "next")
@@ -525,7 +547,7 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
     if m:
         who = (m.group("who") or m.group("who2") or m.group("who3") or "").strip(" ?.")
         if who and who.lower() not in ("it", "this", "that", "they", "them"):
-            return fit(dataset, profile, who, queue)
+            return fit(dataset, profile, who, queue, team=team_basis(session))
     if MOVE.search(q):
         return move_higher(dataset, profile, queue)
     if WEAK.search(q) or (TOO_MUCH.search(q) and re.search(r"\b(?:i|my|me)\b", q, re.I)):
@@ -547,7 +569,7 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
         nm = re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|[2-9]|10)\b", q, re.I)
         words = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
         limit = (words.get(nm.group(1).lower()) or int(nm.group(1))) if nm else 6
-        return candidates(dataset, profile, queue, offset=offset, limit=limit)
+        return candidates(dataset, profile, queue, offset=offset, limit=limit, team=team_basis(session))
     # "Which available players fit my strategy?" with no draft open: availability is unknown — say so, then
     # give the best fits overall. (During a draft the draft coach answers from the live board instead.)
     try:  # the live room counts as an open draft on the Live Draft Room page (cloud QA 2026-12-08)

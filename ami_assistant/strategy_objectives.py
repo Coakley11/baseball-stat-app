@@ -235,8 +235,20 @@ def is_objectives_request(text: str) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------- ranking
+TEAM_QUEUE, TEAM_DRAFTED = "queue", "drafted team"
+
+
+def team_phrase(label: str) -> str:
+    """What a team figure is computed over. A ranked queue is a list of possible targets, not a roster (owner
+    2026-12-09), so its figure is hypothetical; during a draft the drafted roster is the real team."""
+    if label == TEAM_DRAFTED:
+        return "your drafted team"
+    return "your queue if every queued player ended up on one team (a queue lists targets, not a roster)"
+
+
 def adjust(pool_rows: list[dict[str, Any]], o: Objectives, *, ds: Any = None, window: int = 3,
-           queue_rows: Iterable[dict[str, Any]] = (), reg: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
+           queue_rows: Iterable[dict[str, Any]] = (), reg: Any = None,
+           team_label: str = TEAM_QUEUE) -> tuple[list[dict[str, Any]], list[str]]:
     """Re-rank candidate rows (candidate_ranking rows: per-season stats, ``fit``, ``type``) by the soft preferences and
     team targets. Requirements are applied before (as floors). Returns (rows sorted by adjusted fit, notes)."""
     notes: list[str] = []
@@ -250,8 +262,8 @@ def adjust(pool_rows: list[dict[str, Any]], o: Objectives, *, ds: Any = None, wi
         if cat in RATE and cat == "AVG":
             now = team_h / team_ab if team_ab else 0.0
             if queue:
-                notes.append(f"Team batting average of your queue: **{fmt_rate(now)}** (total hits ÷ total at-bats, "
-                             f"{len(queue)} players) — target **{fmt_rate(target)}**.")
+                notes.append(f"Batting average of {team_phrase(team_label)}: **{fmt_rate(now)}** (total hits ÷ total "
+                             f"at-bats, {len(queue)} players) — target **{fmt_rate(target)}**.")
             for r in rows:
                 ab = float(r.get("AB") or 0)
                 new = (team_h + float(r.get("BA") or 0) * ab) / (team_ab + ab) if (team_ab + ab) else 0.0
@@ -261,8 +273,8 @@ def adjust(pool_rows: list[dict[str, Any]], o: Objectives, *, ds: Any = None, wi
         elif cat in COUNT:
             total = sum(float(q.get(col) or 0) for q in queue)
             if queue:
-                notes.append(f"Your queue's {_LABEL.get(cat, cat)} per season: **{total:.0f}** — target "
-                             f"**{target:g}**.")
+                notes.append(f"{_LABEL.get(cat, cat).capitalize()} per season for {team_phrase(team_label)}: "
+                             f"**{total:.0f}** — target **{target:g}**.")
             if total < target:
                 gap = target - total
                 for r in rows:
