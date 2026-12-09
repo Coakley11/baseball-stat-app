@@ -46,7 +46,7 @@ class PhotoBadges(unittest.TestCase):
             t0 = time.time()
             first = pp.mlb_photos_withheld()
             self.assertLess(time.time() - t0, 0.5)  # the page never waits for MLB (the check takes 1.5 s)
-            self.assertFalse(first)                  # last known answer until the check finishes
+            self.assertFalse(first)                  # last known answer (here: not withheld) until the check finishes
             pp.mlb_photos_withheld()                 # a second call doesn't start another check
             for _ in range(120):
                 if not pp._probe_state["running"]:
@@ -55,6 +55,12 @@ class PhotoBadges(unittest.TestCase):
             self.assertTrue(pp.mlb_photos_withheld())
             self.assertEqual(probe.call_count, 1)
             self.assertTrue((Path(d) / "probe.json").is_file())  # a restart starts from this answer
+
+    def test_unknown_state_starts_with_badges(self) -> None:
+        import importlib
+
+        fresh = importlib.reload(pp)
+        self.assertTrue(fresh._probe_state["generic"])
 
     def test_unreachable_mlb_keeps_the_last_answer(self) -> None:
         with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
