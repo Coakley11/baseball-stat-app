@@ -14447,6 +14447,13 @@ try:
     except Exception:
         pass
     prepare_baseball_workspace(st)
+    try:
+        # The account is resolved now (sign-in processed above): apply its saved display time zone.
+        from display_timezone_pref import ensure_user_timezone_loaded
+
+        ensure_user_timezone_loaded(st.session_state)
+    except Exception:
+        pass
 except Exception as _prep_ws_exc:
     # Never silently drop restore failures — Draft Complete refresh depends on this.
     try:

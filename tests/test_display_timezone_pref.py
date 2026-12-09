@@ -89,7 +89,7 @@ class PreferenceTests(unittest.TestCase):
         s = {"_suite_auth_user_id": "u1", BROWSER_TIMEZONE_KEY: "America/Denver"}
         pref.ensure_user_timezone_loaded(s)
         self.assertEqual(display_timezone(s).key, "America/Denver")
-        self.assertEqual(s[pref.LOADED_FOR_KEY], "")  # retried later
+        self.assertFalse(s.get(pref.LOADED_FOR_KEY))  # retried later
 
     def test_changing_zone_never_changes_the_instant(self) -> None:
         ny, utc = {}, {USER_TIMEZONE_KEY: "UTC"}

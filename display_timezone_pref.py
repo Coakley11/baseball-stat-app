@@ -83,8 +83,33 @@ def _save(uid: str, data: dict[str, Any]) -> None:
     save_settings(SETTINGS_APP, data)
 
 
+def _account_ready(uid: str) -> bool:
+    """The storage layer resolves the signed-in account (cloud QA tz-2: at the top of the run straight after
+    sign-in it could not yet, and an empty read was taken as "no preference saved")."""
+    if _TEST_STORE is not None:
+        return bool(uid)
+    try:
+        from suite_user import get_account_user_id
+
+        acct = str(get_account_user_id() or "")
+        return bool(acct) and not acct.startswith("local:")
+    except Exception:
+        return False
+
+
+def _diag(event: str, **extra: Any) -> None:
+    try:
+        import json
+        import logging
+
+        logging.getLogger("display_timezone").warning("TZPREF %s", json.dumps({"event": event, **extra}, default=str))
+    except Exception:
+        pass
+
+
 def ensure_user_timezone_loaded(session: Any) -> None:
-    """Once per signed-in user: apply their saved zone. On sign-out / account switch: drop the previous account's."""
+    """Once per signed-in user: apply their saved zone. On sign-out / account switch: drop the previous account's.
+    Called at the top of every run and again once the workspace (and the account) is ready."""
     uid = _user_id(session)
     loaded_for = str(session.get(LOADED_FOR_KEY) or "")
     if uid == loaded_for:
@@ -92,19 +117,24 @@ def ensure_user_timezone_loaded(session: Any) -> None:
     if loaded_for:
         # A different account (or signed out): the previous account's choice must not leak into this session.
         session.pop(USER_TIMEZONE_KEY, None)
-    session[LOADED_FOR_KEY] = uid
+        session[LOADED_FOR_KEY] = ""
     if not uid:
         return
+    if not _account_ready(uid):
+        _diag("account_not_ready", uid=uid[:8])
+        return  # try again later in this run / next run
     try:
         saved = valid_zone_name(_load(uid).get(USER_TIMEZONE_KEY))
-    except Exception:
-        # Storage unavailable: fall back to the browser zone; retry on the next sign-in.
-        session[LOADED_FOR_KEY] = ""
+    except Exception as exc:
+        # Storage unavailable: fall back to the browser zone; retry on a later run.
+        _diag("load_failed", uid=uid[:8], error=type(exc).__name__)
         return
+    session[LOADED_FOR_KEY] = uid
     if saved:
         session[USER_TIMEZONE_KEY] = saved
     else:
         session.pop(USER_TIMEZONE_KEY, None)
+    _diag("loaded", uid=uid[:8], zone=saved or "automatic")
 
 
 def save_user_timezone(session: Any, name: Any) -> str:
