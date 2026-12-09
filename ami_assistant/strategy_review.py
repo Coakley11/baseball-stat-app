@@ -410,7 +410,7 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
                                                         "Which player would help balance my lineup?"])
 
 
-def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0) -> Review:
+def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0, limit: int = 6) -> Review:
     tab = season_table(ds)
     reg = _regulars(tab)
     cats, source = _categories(profile)
@@ -432,7 +432,7 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
     obj = profile.saved_objectives
     if obj is None:
         ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
-                         points=points, offset=offset, limit=6)
+                         points=points, offset=offset, limit=limit)
         obj_notes: list[str] = []
     else:
         # Saved objectives: requirements filter (pooled rates; games per season), preferences and team targets
@@ -444,7 +444,7 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
         rows = [r for r in ranked.rows if float(r.get("G") or 0) >= float(obj.requirements.get("G", 0))]
         rows, obj_notes = so.adjust(rows, obj, ds=ds, window=_window_default(), queue_rows=_queue_rows(ds, queue, tab),
                                     reg=reg)
-        ranked.rows = rows[offset:offset + 6]
+        ranked.rows = rows[offset:offset + limit]
     if not ranked.rows:
         return Review("I've shown every candidate that fits your filters.", "next")
     gaps = [c for c in sorted(cats, key=lambda c: -need.get(c, 1.0)) if need.get(c, 1.0) > 1.05][:2]
@@ -541,8 +541,13 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
             return weaknesses(dataset, profile, roster, q, label="drafted team")
         return weaknesses(dataset, profile, queue, q)
     if NEXT.search(q) and not re.search(r"\bavailable\b", q, re.I):
-        offset = 6 if re.search(r"\bmore\b", q, re.I) else 0
-        return candidates(dataset, profile, queue, offset=offset)
+        # "more / additional / other" = the next ones; "five" = five (cloud QA objectives-1: "Find five additional
+        # candidates" repeated the first six).
+        offset = 6 if re.search(r"\b(?:more|additional|other|extra|else)\b", q, re.I) else 0
+        nm = re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|[2-9]|10)\b", q, re.I)
+        words = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+        limit = (words.get(nm.group(1).lower()) or int(nm.group(1))) if nm else 6
+        return candidates(dataset, profile, queue, offset=offset, limit=limit)
     # "Which available players fit my strategy?" with no draft open: availability is unknown — say so, then
     # give the best fits overall. (During a draft the draft coach answers from the live board instead.)
     try:  # the live room counts as an open draft on the Live Draft Room page (cloud QA 2026-12-08)

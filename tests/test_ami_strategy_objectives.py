@@ -98,6 +98,13 @@ class Conversation(_Store):
         work.edit(self.s, "G", v2.set_preferences, so.Objectives(requirements={"AVG": 0.3}).to_prefs())
         self.assertTrue(so.saved_for(self.s, "G").empty())
 
+    def test_additional_candidates_are_the_next_ones_and_the_count_is_respected(self) -> None:
+        first = self.ask("Who should I research next?").answer
+        more = self.ask("Find five additional candidates.").answer
+        names = lambda a: [ln.split("**")[1] for ln in a.splitlines() if ln[:1].isdigit() and "**" in ln]
+        self.assertFalse(set(names(first)) & set(names(more)), (names(first), names(more)))
+        self.assertLessEqual(len(names(more)), 5)
+
 
 if __name__ == "__main__":
     unittest.main()
