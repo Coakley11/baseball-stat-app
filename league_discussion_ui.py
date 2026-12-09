@@ -529,6 +529,26 @@ def _trade_action(session: dict[str, Any], action: str, proposal_id: str = "") -
         "cancel": "Offer canceled.", "counter": "Counteroffer sent."}.get(action, "Done.")
 
 
+def _trade_diag(session: Any, access: Any, me: str) -> None:
+    """LGD_TRADE log line per render of the trade form (no secrets): what the form holds and the options it offers,
+    to find why "You give" emptied before Send in cloud QA (2026-12-08)."""
+    try:
+        import json as _json
+        import logging
+
+        import league_trades as lt
+
+        partner = str(session.get("lgd_trade_partner") or "")
+        row = {"give": list(session.get("lgd_trade_give") or []), "get": list(session.get("lgd_trade_get") or []),
+               "partner": partner, "me": me,
+               "give_opts": lt.roster_names(access.document, me),
+               "get_opts": lt.roster_names(access.document, partner) if partner else [],
+               "revision": (access.document or {}).get("revision")}
+        logging.getLogger("league_room_diag").warning("LGD_TRADE %s", _json.dumps(row, default=str))
+    except Exception:
+        pass
+
+
 def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
     import league_trades as lt
 
@@ -545,6 +565,7 @@ def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> N
     else:
         me = access.team
         partners = [t for t in lt.league_teams(access.document) if t != me]
+        _trade_diag(session, access, me)
         with st.expander("Propose a trade", expanded=not summary["pending"]):
             partner = st.selectbox("Trade with", partners, key="lgd_trade_partner")
             st.multiselect(f"You give ({me})", lt.roster_names(access.document, me), key="lgd_trade_give")
