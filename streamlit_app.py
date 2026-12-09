@@ -10889,8 +10889,7 @@ def _on_player_plan_add_click(*, player_raw: str):
         st.session_state[wf_sb.SESSION_SIDEBAR_FLASH] = (
             f"{display} is historical/inactive and cannot be added to a current waiver workflow."
         )
-        st.rerun()
-        return
+        return  # a callback reruns the app anyway; st.rerun() here only showed a warning
     msg = _start_player_waiver_action(
         st.session_state,
         player_name=display,
@@ -10903,7 +10902,6 @@ def _on_player_plan_add_click(*, player_raw: str):
         force_save_baseball_state(st, reason="player_action_plan_add_handoff")
     except Exception:
         pass
-    st.rerun()
 
 
 def _on_player_plan_drop_click(*, player_raw: str):
@@ -10912,8 +10910,7 @@ def _on_player_plan_drop_click(*, player_raw: str):
         st.session_state[wf_sb.SESSION_SIDEBAR_FLASH] = (
             f"{display} is historical/inactive and cannot be added to a current waiver workflow."
         )
-        st.rerun()
-        return
+        return  # a callback reruns the app anyway; st.rerun() here only showed a warning
     msg = _start_player_waiver_action(
         st.session_state,
         player_name=display,
@@ -10926,7 +10923,6 @@ def _on_player_plan_drop_click(*, player_raw: str):
         force_save_baseball_state(st, reason="player_action_plan_drop_handoff")
     except Exception:
         pass
-    st.rerun()
 
 def _schedule_player_action_page_nav(target_page: str) -> None:
     """Same navigation path as sidebar, but skip restoring stale page snapshot."""
