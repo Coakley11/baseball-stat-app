@@ -223,3 +223,21 @@ class FormFollowsTheLeague(unittest.TestCase):
         at.session_state["which"] = "A"
         at.run()
         self.assertEqual(at.radio[0].value, "Points League")
+
+
+class StaleLocalCopy(unittest.TestCase):
+    """Cloud QA 2026-12-09: a local copy one save behind made the next change review as "Nothing would change"."""
+
+    def test_change_is_compared_with_the_stored_settings(self) -> None:
+        s = _session(projection_window=4, projection_style="Balanced")  # local copy: the previous settings
+        doc = {"league_id": "L1", "commissioner_user_id": "uid-commish",
+               los.OFFICIAL_KEY: {"version": 4, "projection_window": 3, "projection_style": "Conservative"}}
+        store = mock.Mock(); store.load.return_value = doc
+        with mock.patch("fantasy_shared_league_store.get_shared_league_store", return_value=store), \
+                mock.patch("fantasy_league_identity.resolve_canonical_league_id", return_value="L1"), \
+                mock.patch("fantasy_shared_league_authz.is_league_commissioner", return_value=True), \
+                mock.patch("fantasy_shared_league_store.push_league_context_to_shared", return_value={"ok": 1}):
+            fresh = los.freshest(get_league_context(s, "ctx-robbins"))
+            self.assertEqual(los.read_official_settings(fresh)["projection_window"], 3)
+            out = los.save_official_settings(s, "ctx-robbins", {"projection_window": 4})
+        self.assertNotIn("Nothing changed", out.get("message", ""))  # 3 (stored) → 4 is a change, not "nothing"

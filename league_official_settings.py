@@ -295,6 +295,7 @@ def save_official_settings(session: MutableMapping[str, Any], context_id: str, c
     ctx = get_league_context(session, context_id)  # type: ignore[arg-type]
     if not isinstance(ctx, dict):
         return {"ok": False, "message": "That league isn't in your Saved Draft Library."}
+    ctx = freshest(ctx)  # compare the change with the latest official settings, not a stale local copy
     allowed, why = can_edit(session, ctx)
     if not allowed:
         return {"ok": False, "message": why}
@@ -368,6 +369,7 @@ def save_official_settings(session: MutableMapping[str, Any], context_id: str, c
             return {"ok": False, "message": "The shared league couldn't be updated, so nothing was changed — try "
                                              "again.", "changed": {}, "version": current["version"]}
         shared_note = " Every manager in the league now uses these settings."
+    session.pop("_shared_ctx_sync_soft", None)  # never merge a pre-save cached copy back over the saved settings
     _refresh_caches(session, ctx)
     try:
         from baseball_persistent_state import force_save_baseball_state
@@ -395,6 +397,24 @@ def _refresh_caches(session: MutableMapping[str, Any], ctx: Mapping[str, Any]) -
             sync_league_defaults(session, force=True, source_page="league_settings")
     except Exception:
         pass
+
+
+def freshest(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The context with the newest official settings: the stored shared league's when they are newer than this
+    account's local copy (cloud QA 2026-12-09: right after a save, a local copy rebuilt from a cached document showed
+    the previous settings, and the next change reviewed as "Nothing would change")."""
+    out = copy.deepcopy(dict(context))
+    try:
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_shared_league_store import get_shared_league_store
+
+        lid = resolve_canonical_league_id(out)
+        doc = get_shared_league_store().load(lid) if lid else None
+    except Exception:
+        doc = None
+    if isinstance(doc, Mapping):
+        apply_shared(out, doc)
+    return out
 
 
 # ------------------------------------------------------------------------------------ shared league document sync

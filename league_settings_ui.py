@@ -103,6 +103,7 @@ def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[st
         st.caption("Set an Active League to see its official settings.")
         return
     ctx_id = str(context.get("league_context_id") or "")
+    context = los.freshest(context)  # the latest official settings, even if this copy is a step behind
     s = los.read_official_settings(context)
     allowed, why = los.can_edit(session, context)
     lock = los.scoring_lock(context)

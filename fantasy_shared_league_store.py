@@ -1060,8 +1060,13 @@ def push_league_context_to_shared(
         return None
     saved = backend.save(document)
     invalidate_shared_league_doc_cache(league_id)
-    if isinstance(session, dict):
+    # Drop the soft-cached copy of the league so the next render can't merge the pre-save version back in.
+    # (Was dict-only, which st.session_state is not — cloud QA 2026-12-09: after an official settings save the
+    # commissioner's copy showed the previous settings.)
+    try:
         session.pop("_shared_ctx_sync_soft", None)
+    except Exception:
+        pass
     meta = dict(context.get("metadata") or {})
     meta["shared_revision"] = int((saved or document).get("revision") or document.get("revision") or 1)
     context["metadata"] = meta
