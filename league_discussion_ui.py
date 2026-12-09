@@ -312,6 +312,34 @@ def _open_trade_center(session: dict[str, Any]) -> None:
     session["_navigate_to_page"] = "Trade Center"
 
 
+def running_draft_note(session: Any) -> str:
+    """A plain notice when the user's Live Draft is still running on a pick clock (owner 2026-12-08: say so; the draft
+    is not paused, ended or changed by visiting the room)."""
+    room = session.get("live_draft_room")
+    if not isinstance(room, dict):
+        return ""
+    status = str(room.get("status") or "")
+    cfg = room.get("config") if isinstance(room.get("config"), dict) else {}
+    name = str(cfg.get("league_name") or room.get("league_name") or "your Live Draft").strip()
+    try:
+        secs = int(cfg.get("timer_seconds") or 0)
+    except (TypeError, ValueError):
+        secs = 0
+    if status == "in_progress" and secs > 0:
+        return (f"⏱ **{html.escape(name)}** is still running: its {secs}-second pick clock keeps counting while you're "
+                "here, and picks that come due are made when you go back (as on any other page). "
+                "**Back to Live Draft** returns to it.")
+    if status == "paused":
+        return f"⏸ **{html.escape(name)}** is paused — it stays exactly where it is until you resume it."
+    return ""
+
+
+def _running_draft_note(st: Any, session: dict[str, Any]) -> None:
+    note = running_draft_note(session)
+    if note:
+        st.info(note)
+
+
 def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     if session.pop(_RESET_PICK, False):
         session.pop("lgd_league_pick", None)  # safe here: the picker hasn't been drawn in this run yet
@@ -319,7 +347,9 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     top = st.columns([3, 1])
     with top[1]:
         st.button("Back to Live Draft", key="lgd_back", on_click=_close, args=(session,),
-                  use_container_width=True, help="Your draft is exactly where you left it.")
+                  use_container_width=True,
+                  help="Back to your draft. A timed draft's pick clock keeps running while you're in the room.")
+    _running_draft_note(st, session)
     library_err = ensure_library_leagues(session)
     if library_err:
         st.warning(library_err)

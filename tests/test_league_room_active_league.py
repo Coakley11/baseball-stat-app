@@ -93,3 +93,20 @@ class RoomSwitchUsesLibraryActivation(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(name, "QA Security S")
         self.assertEqual(act.call_args.kwargs["draft_id"], "room-50rjb0")
+
+
+class RunningDraftNotice(unittest.TestCase):
+    """Owner 2026-12-08: say clearly that a timed draft keeps running while the room is open (nothing is changed)."""
+
+    def test_timed_in_progress_draft_is_announced(self) -> None:
+        s = {"live_draft_room": {"status": "in_progress", "config": {"league_name": "My Fantasy League",
+                                                                       "timer_seconds": 60}}}
+        note = ui.running_draft_note(s)
+        self.assertIn("My Fantasy League", note)
+        self.assertIn("60-second pick clock keeps counting", note)
+        self.assertEqual(s["live_draft_room"]["status"], "in_progress")  # nothing paused or changed
+
+    def test_no_notice_without_a_running_timed_draft(self) -> None:
+        self.assertEqual(ui.running_draft_note({}), "")
+        self.assertEqual(ui.running_draft_note({"live_draft_room": {"status": "complete", "config": {"timer_seconds": 60}}}), "")
+        self.assertIn("paused", ui.running_draft_note({"live_draft_room": {"status": "paused", "config": {}}}))
