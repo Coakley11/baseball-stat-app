@@ -51,9 +51,13 @@ NEXT = re.compile(r"\bwho\s+(?:should|could|would)\s+i\s+(?:add|target|consider|
                   r"(?:\s+next)?\b|\b(?:show|give|find)\s+(?:me\s+)?(?:some\s+|more\s+)?(?:candidates|targets|options|players)\b|"
                   r"\bmore candidates\b|\bwhich\s+players?\s+(?:would|could|should|might)\s+(?:help|improve|balance|fill)\b|"
                   r"\bwho\s+(?:would|could|might)\s+help\s+(?:balance|my|the)\b|\bwhich\s+players\s+should\s+i\s+prioriti[sz]e\b|"
-                  r"\bwho\s+else\b|\bwho\s+should\s+i\s+investigate\b", re.I)
+                  r"\bwho\s+else\b|\bwho\s+should\s+i\s+investigate\b|"
+                  # "Find five additional candidates" / "Give me three more options" (owner 2026-12-08)
+                  r"\b(?:find|show|give|suggest|list)\s+(?:me\s+)?(?:\w+\s+){0,2}(?:additional|more|new|other|extra)\s+"
+                  r"(?:candidates|targets|options|players|names)\b", re.I)
 MOVE = re.compile(r"\bwho\s+should\s+i\s+(?:move|bump|push)\s+(?:higher|up)\b|\bwho(?:'s| is)\s+ranked\s+too\s+low\b|"
-                  r"\bshould\s+i\s+re-?order\b|\bwho\s+(?:deserves|should be)\s+(?:higher|ranked higher)\b", re.I)
+                  r"\bshould\s+i\s+re-?order\b|\bwho\s+(?:deserves|should be)\s+(?:higher|ranked higher)\b|"
+                  r"\bwho\s+should\s+i\s+rank\s+(?:higher|up)\b", re.I)
 
 
 @dataclass
@@ -178,7 +182,60 @@ def _fit_score(row: pd.Series, reg: pd.DataFrame, cats: list[str], weights: dict
 
 def _weights(cats: list[str], profile: StrategyProfile) -> dict[str, float]:
     protect = profile.wants("balanced") or "BA" in profile.floors
-    return {c: (2.0 if c == "BA" and protect else 1.0) for c in cats}
+    pri = {_OBJ_STAT.get(c, c) for c in (getattr(profile.saved_objectives, "prioritize", None) or [])}
+    return {c: (2.0 if (c == "BA" and protect) or c in pri else 1.0) for c in cats}
+
+
+_OBJ_STAT = {"AVG": "BA"}
+
+
+def _with_objective_cats(cats: list[str], profile: StrategyProfile) -> list[str]:
+    """The strategy's categories plus the ones its saved objectives prioritise or keep."""
+    o = profile.saved_objectives
+    if o is None:
+        return cats
+    extra = [_OBJ_STAT.get(c, c) for c in [*o.prioritize, *o.keep]]
+    return list(dict.fromkeys([*cats, *[c for c in extra if c in _CAT_STAT.values() or c in ("BA", "OBP", "SLG",
+                                                                                              "OPS")]]))
+
+
+def objectives_line(profile: StrategyProfile) -> str:
+    """Which objectives this answer used, and whether they are saved or temporary."""
+    o = profile.saved_objectives
+    if o is None and profile.floors_source != "coaching":
+        return ""
+    from ami_assistant import strategy_objectives as so
+
+    bits = []
+    if o is not None:
+        bits.append(f"Using **{profile.name}**'s saved objectives: " + "; ".join(
+            ln.replace("**", "") for ln in o.lines()))
+    if profile.floors_source == "coaching" and profile.floors:
+        temp = ", ".join(f"{'AVG' if k == 'BA' else k} ≥ {so.fmt_rate(v)}" for k, v in profile.floors.items())
+        bits.append(f"This conversation's temporary condition ({temp}) is used instead of a saved requirement — "
+                    "not saved.")
+    return "_" + " ".join(bits) + "_"
+
+
+def team_basis(session: Mapping[str, Any] | None) -> tuple[list[str], str]:
+    """(players, label) a team target is measured on: the drafted roster during a live draft, else the queue."""
+    from ami_assistant import strategy_objectives as so
+
+    try:
+        from ami_assistant.tools.draft import _snapshot
+
+        snap, _proj = _snapshot(session or {})
+        roster = [str(p) for p in (snap.get("user_roster") or []) if p]
+        if roster and snap.get("live_source"):
+            return roster, so.TEAM_DRAFTED
+    except Exception:
+        pass
+    return queue_names(session or {}), so.TEAM_QUEUE
+
+
+def _queue_rows(ds: Any, queue: list[str], tab: pd.DataFrame) -> list[dict[str, Any]]:
+    mine, _missing = _queue_profile(ds, queue, tab)
+    return [dict(r) for _pid, r in mine.iterrows()]
 
 
 def _footer(tab: pd.DataFrame, source: str, extra: str = "") -> str:
@@ -191,7 +248,8 @@ def _footer(tab: pd.DataFrame, source: str, extra: str = "") -> str:
 
 # ------------------------------------------------------------------------------------------- answers
 
-def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review | None:
+def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str],
+        team: tuple[list[str], str] | None = None) -> Review | None:
     pid = _resolve(ds, who)
     if pid is None:
         return None
@@ -227,12 +285,57 @@ def fit(ds: Any, profile: StrategyProfile, who: str, queue: list[str]) -> Review
         why.append(f"- Played {row['G']:.0f} games a season: availability is part of the risk.")
     if why:
         parts += ["**Why**", "\n".join(why)]
+    checks = _objective_checks(ds, profile, row, queue, tab, reg, team=team)
+    if checks:
+        parts += ["**Your saved objectives**", "\n".join(checks)]
     if where:
         parts.append(where)
     parts.append(_footer(tab, source))
     return Review("\n\n".join(parts), "fit", players=[name],
                   followups=[f"Compare {name} with similar players", "What weaknesses does my strategy have?",
                              "Who should I add next?"])
+
+
+def _objective_checks(ds: Any, profile: StrategyProfile, row: pd.Series, queue: list[str], tab: pd.DataFrame,
+                      reg: pd.DataFrame, team: tuple[list[str], str] | None = None) -> list[str]:
+    """Each saved objective against one player: requirement met or not, preference signals, team-target effect."""
+    o = profile.saved_objectives
+    if o is None:
+        return []
+    from ami_assistant import strategy_objectives as so
+
+    out = []
+    for k, v in o.requirements.items():
+        col = _OBJ_STAT.get(k, k)
+        val = float(row.get(col) or 0)
+        verdict = "✅ Meets" if val >= v else "❌ Fails"
+        if k == "G":
+            out.append(f"- {verdict} the requirement of {v:g} games a season (he plays {val:.0f}).")
+        else:
+            out.append(f"- {verdict} the requirement {k} ≥ {so.fmt_rate(v)} (his pooled {k} is {so.fmt_rate(val)}, "
+                       "historical).")
+    for c in o.keep:
+        col = _OBJ_STAT.get(c, c)
+        if col in reg.columns:
+            p = _pct(reg, col, float(row.get(col) or 0))
+            out.append(f"- Keep {c} reasonable: his {c} is at the {_ord(p)} percentile"
+                       + (" — below a typical regular." if p < 25 else "."))
+    for cat, target in o.team_targets.items():
+        if cat == "AVG":
+            players, label = team or (queue, so.TEAM_QUEUE)
+            q = _queue_rows(ds, players, tab)
+            h = sum(float(r.get("BA") or 0) * float(r.get("AB") or 0) for r in q)
+            ab = sum(float(r.get("AB") or 0) for r in q)
+            now = h / ab if ab else 0.0
+            after = (h + float(row["BA"]) * float(row["AB"])) / (ab + float(row["AB"])) if (ab + float(row["AB"])) else 0.0
+            out.append(f"- Team AVG target {so.fmt_rate(target)}: {so.team_phrase(label)} is at {so.fmt_rate(now)} "
+                       f"(total hits ÷ total at-bats); with him it would be {so.fmt_rate(after)} — a team target never "
+                       "rules a player out.")
+    if o.reliable:
+        g = float(row.get("G") or 0)
+        out.append(f"- Reliable playing time: {g:.0f} games a season" + (" ✅" if g >= 130 else " — less than an everyday "
+                                                                         "player."))
+    return out
 
 
 def _queue_profile(ds: Any, queue: list[str], tab: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
@@ -295,16 +398,44 @@ def weaknesses(ds: Any, profile: StrategyProfile, queue: list[str], question: st
              f"{spread} percentile points."]
     if missing:
         parts.append(f"Not counted (not found in the app's data): {', '.join(missing[:5])}.")
+    o = profile.saved_objectives
+    if o is not None and (o.team_targets or o.requirements):
+        from ami_assistant import strategy_objectives as so
+
+        lines = []
+        rows_ = [dict(r) for _p, r in mine.iterrows()]
+        for cat, target in o.team_targets.items():
+            if cat == "AVG":
+                h = sum(float(r.get("BA") or 0) * float(r.get("AB") or 0) for r in rows_)
+                ab = sum(float(r.get("AB") or 0) for r in rows_)
+                now = h / ab if ab else 0.0
+                lines.append(f"- Batting average of {so.team_phrase(so.TEAM_DRAFTED if label != 'queue' else so.TEAM_QUEUE)}"
+                             f": **{so.fmt_rate(now)}** vs your target **{so.fmt_rate(target)}** "
+                             f"({'met' if now >= target else 'short by ' + so.fmt_rate(target - now)}) — total hits ÷ "
+                             "total at-bats.")
+            elif cat in ("R", "HR", "RBI", "SB"):
+                tot = sum(float(r.get(cat) or 0) for r in rows_)
+                lines.append(f"- Team {cat} **{tot:.0f}** per season vs your target **{target:g}**.")
+        for k, v in o.requirements.items():
+            col = _OBJ_STAT.get(k, k)
+            below = [str(r.get("name")) for r in rows_ if float(r.get(col) or 0) < v]
+            if below:
+                lines.append(f"- Queued players below your requirement {k} ≥ {so.fmt_rate(v) if k != 'G' else v}: "
+                             f"{', '.join(below[:5])}.")
+        if lines:
+            parts += ["**Your saved objectives**", "\n".join(lines)]
     parts.append(_footer(tab, source, f"✱ = your strategy's categories. {len(mine)} {'queued' if label == 'queue' else 'drafted'} players, compared with the "
                                       f"top {DRAFTABLE} draftable hitters."))
     return Review("\n\n".join(parts), "weak", followups=["Who should I add next?", "Who should I move higher?",
                                                         "Which player would help balance my lineup?"])
 
 
-def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0) -> Review:
+def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: int = 0, limit: int = 6,
+               team: tuple[list[str], str] | None = None) -> Review:
     tab = season_table(ds)
     reg = _regulars(tab)
     cats, source = _categories(profile)
+    cats = _with_objective_cats(cats, profile)
     w = _weights(cats, profile)
     mine, _missing = _queue_profile(ds, queue, tab)
     need = {}
@@ -319,8 +450,23 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
     floors = {k: v for k, v in (profile.floors or {}).items() if k in ("BA", "OBP", "SLG", "OPS")}
     st = _SETTINGS.get()
     points = st.points if (st is not None and st.is_points and st.points) else None
-    ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
-                     points=points, offset=offset, limit=6)
+    obj = profile.saved_objectives
+    if obj is None:
+        ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
+                         points=points, offset=offset, limit=limit)
+        obj_notes: list[str] = []
+    else:
+        # Saved objectives: requirements filter (pooled rates; games per season), preferences and team targets
+        # re-rank a wider pool, then the page of six is taken.
+        from ami_assistant import strategy_objectives as so
+
+        ranked = cr.rank(ds, window=_window_default(), cats=cats, weights=weights, exclude_ids=taken, floors=floors,
+                         points=points, offset=0, limit=offset + 60)
+        rows = [r for r in ranked.rows if float(r.get("G") or 0) >= float(obj.requirements.get("G", 0))]
+        team_players, team_label = team or (queue, so.TEAM_QUEUE)
+        rows, obj_notes = so.adjust(rows, obj, ds=ds, window=_window_default(),
+                                    queue_rows=_queue_rows(ds, team_players, tab), reg=reg, team_label=team_label)
+        ranked.rows = rows[offset:offset + limit]
     if not ranked.rows:
         return Review("I've shown every candidate that fits your filters.", "next")
     gaps = [c for c in sorted(cats, key=lambda c: -need.get(c, 1.0)) if need.get(c, 1.0) > 1.05][:2]
@@ -331,6 +477,13 @@ def candidates(ds: Any, profile: StrategyProfile, queue: list[str], *, offset: i
             + (f", with extra weight on {' and '.join(_LABEL.get(c, c) for c in gaps)}, where your queue is weakest."
                if gaps and not points else "."))
     parts = [lead, cr.lines(ranked, start=offset + 1)]
+    if obj is not None:
+        team_after = [f"{r['name']} → team AVG {cr.fmt('BA', r['team_after'])}" for r in ranked.rows[:3]
+                      if r.get("team_after")]
+        if obj_notes:
+            parts.append(" ".join(obj_notes) + (" Adding: " + "; ".join(team_after) + "." if team_after else ""))
+    if objectives_line(profile):
+        parts.append(objectives_line(profile))
     if ranked.removed:
         parts.append("Left out by your condition: " + ", ".join(
             f"{n} ({stat} {cr.fmt('BA', v)})" for n, stat, v in ranked.removed[:4]) + ".")
@@ -349,6 +502,7 @@ def move_higher(ds: Any, profile: StrategyProfile, queue: list[str]) -> Review:
     tab = season_table(ds)
     reg = _regulars(tab)
     cats, source = _categories(profile)
+    cats = _with_objective_cats(cats, profile)
     w = _weights(cats, profile)
     scored = []
     for i, n in enumerate(queue, 1):
@@ -369,6 +523,8 @@ def move_higher(ds: Any, profile: StrategyProfile, queue: list[str]) -> Review:
     else:
         lead = "**Your queue already follows the fit order closely** — no player is more than one place too low."
     parts = [lead, "\n".join(rows), _footer(tab, source, "Queue changes are only proposed: you confirm them.")]
+    if objectives_line(profile):
+        parts.insert(2, objectives_line(profile))
     follow = [f"Move {up[0][0]} higher in my queue"] if up else []
     return Review("\n\n".join(parts), "move", players=[up[0][0]] if up else [],
                   followups=follow + ["What weaknesses does my strategy have?", "Who should I add next?"])
@@ -391,7 +547,7 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
     if m:
         who = (m.group("who") or m.group("who2") or m.group("who3") or "").strip(" ?.")
         if who and who.lower() not in ("it", "this", "that", "they", "them"):
-            return fit(dataset, profile, who, queue)
+            return fit(dataset, profile, who, queue, team=team_basis(session))
     if MOVE.search(q):
         return move_higher(dataset, profile, queue)
     if WEAK.search(q) or (TOO_MUCH.search(q) and re.search(r"\b(?:i|my|me)\b", q, re.I)):
@@ -407,8 +563,13 @@ def handle_strategy_review(session: Mapping[str, Any], question: str, *, dataset
             return weaknesses(dataset, profile, roster, q, label="drafted team")
         return weaknesses(dataset, profile, queue, q)
     if NEXT.search(q) and not re.search(r"\bavailable\b", q, re.I):
-        offset = 6 if re.search(r"\bmore\b", q, re.I) else 0
-        return candidates(dataset, profile, queue, offset=offset)
+        # "more / additional / other" = the next ones; "five" = five (cloud QA objectives-1: "Find five additional
+        # candidates" repeated the first six).
+        offset = 6 if re.search(r"\b(?:more|additional|other|extra|else)\b", q, re.I) else 0
+        nm = re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|[2-9]|10)\b", q, re.I)
+        words = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+        limit = (words.get(nm.group(1).lower()) or int(nm.group(1))) if nm else 6
+        return candidates(dataset, profile, queue, offset=offset, limit=limit, team=team_basis(session))
     # "Which available players fit my strategy?" with no draft open: availability is unknown — say so, then
     # give the best fits overall. (During a draft the draft coach answers from the live board instead.)
     try:  # the live room counts as an open draft on the Live Draft Room page (cloud QA 2026-12-08)

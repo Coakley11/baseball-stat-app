@@ -37,6 +37,8 @@ class StrategyProfile:
     objective_names: str = ""
     objective_source: str = ""             # "coaching" | "strategy" | ""
     floors: dict[str, float] = field(default_factory=dict)
+    saved_objectives: Any = None           # strategy_objectives.Objectives saved on the strategy (or None)
+    floors_source: str = ""                # "saved" | "coaching" | ""
 
     @property
     def has_strategy(self) -> bool:
@@ -90,7 +92,7 @@ def strategy_profile(session: Mapping[str, Any] | None) -> StrategyProfile:
     objectives: list[str] = []
     source = ""
     floors: dict[str, float] = {}
-    st = coach.load_coach(session) if isinstance(session, dict) else None  # load_coach may pop an expired goal
+    st = coach.load_coach(session) if session is not None else None  # load_coach may pop an expired goal
     if st is not None:
         objectives, source, floors = list(st.objectives), "coaching", dict(st.floors or {})
     elif sel:
@@ -104,10 +106,22 @@ def strategy_profile(session: Mapping[str, Any] | None) -> StrategyProfile:
         source = "strategy" if objectives else ""
         if "balanced" in objectives and not floors:
             floors = {}  # balanced builds protect AVG by default (advice only; never applied)
+    saved = None
+    floors_source = "coaching" if floors else ""
+    if sel:
+        from ami_assistant import strategy_objectives as so
+
+        saved = so.saved_for(session, sel.get("id", ""))
+        if saved.empty():
+            saved = None
+        elif not floors:
+            # Saved requirements apply unless this conversation set its own (temporary) condition.
+            floors = {("BA" if k == "AVG" else k): v for k, v in saved.requirements.items() if k != "G"}
+            floors_source = "saved" if floors else ""
     names = " + ".join(coach._BY_ID[i].name for i in objectives if i in coach._BY_ID)
     return StrategyProfile(
         strategy_id=sel.get("id", ""), name=sel.get("name", ""), approach=sel.get("approach", ""),
         categories=tuple(sel.get("categories") or ()), unsaved=bool(sel.get("unsaved")),
         never_saved=bool(sel.get("never_saved")), objectives=tuple(objectives), objective_names=names,
-        objective_source=source, floors=floors,
+        objective_source=source, floors=floors, saved_objectives=saved, floors_source=floors_source,
     )

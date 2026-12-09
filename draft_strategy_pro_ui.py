@@ -299,6 +299,62 @@ def _render_preferences_tab(st: Any, session: dict[str, Any], rec: dict[str, Any
                                             "ranking_note": ranking_note.strip() or None})
 
         _edit(st, session, sid, apply)
+    _render_objectives_editor(st, session, rec)
+
+
+def _render_objectives_editor(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> None:
+    """Research objectives saved with the strategy (owner 2026-12-08): requirements, preferences, team targets —
+    the same ones AMI proposes from conversation. Applied to historical per-season production over the research
+    window; a team target never excludes a single player. Kept by the strategy's own Save, like other preferences."""
+    from ami_assistant import strategy_objectives as so
+
+    s = rec["strategy"]
+    sid = s["id"]
+    o = so.Objectives.from_prefs(s.get("preferences") or {})
+    with st.expander("🎯 Research objectives" + (" · set" if not o.empty() else ""), expanded=False):
+        st.caption("**Requirements** exclude players · **Preferences** only change the ranking · **Team targets** are "
+                   "about the whole queue (a team batting average never rules out one player). All use historical "
+                   "per-season stats over your research window.")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            min_avg = st.number_input("Min AVG (each player)", 0.0, 0.400, float(o.requirements.get("AVG", 0.0)),
+                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_avg", help="0 = no requirement")
+        with c2:
+            min_obp = st.number_input("Min OBP (each player)", 0.0, 0.500, float(o.requirements.get("OBP", 0.0)),
+                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_obp", help="0 = no requirement")
+        with c3:
+            min_g = st.number_input("Min games per season", 0, 162, int(o.requirements.get("G", 0)), 10,
+                                    key=f"dsp_{sid}_obj_g", help="0 = no requirement")
+        pri = st.multiselect("Prioritize (counts double)", list(so.CATS),
+                             default=[c for c in o.prioritize if c in so.CATS], key=f"dsp_{sid}_obj_pri")
+        keep = st.multiselect("Keep at a reasonable level", list(so.CATS),
+                              default=[c for c in o.keep if c in so.CATS], key=f"dsp_{sid}_obj_keep")
+        imp = st.multiselect("Prefer players improving in", list(so.CATS),
+                             default=[c for c in o.improving if c in so.CATS], key=f"dsp_{sid}_obj_imp")
+        c4, c5 = st.columns(2)
+        with c4:
+            reliable = st.checkbox("Prefer established players with reliable playing time", value=o.reliable,
+                                   key=f"dsp_{sid}_obj_rel")
+            balance = st.checkbox("Avoid concentrating in one category", value=o.balance, key=f"dsp_{sid}_obj_bal")
+        with c5:
+            team_avg = st.number_input("Team AVG target (whole queue)", 0.0, 0.350,
+                                       float(o.team_targets.get("AVG", 0.0)), 0.005, format="%.3f",
+                                       key=f"dsp_{sid}_obj_tavg", help="0 = none. Team hits ÷ team at-bats.")
+            team_bal = st.checkbox("Balanced team production across categories", value=o.team_balance,
+                                   key=f"dsp_{sid}_obj_tbal")
+        if st.button("Apply objectives", key=f"dsp_{sid}_obj_btn", use_container_width=True):
+            new = so.Objectives(
+                requirements={k: v for k, v in (("AVG", min_avg), ("OBP", min_obp), ("G", float(min_g))) if v},
+                prioritize=list(pri), keep=[c for c in keep if c not in pri], improving=list(imp),
+                reliable=bool(reliable), balance=bool(balance),
+                team_targets={"AVG": team_avg} if team_avg else {}, team_balance=bool(team_bal))
+
+            def apply_obj(strategy: dict[str, Any]) -> dict[str, Any]:
+                return v2.set_preferences(strategy, new.to_prefs())
+
+            _edit(st, session, sid, apply_obj)
+        if not o.empty():
+            st.markdown("\n".join(f"- {ln}" for ln in o.lines()))
 
 
 def _counts_line(p: dict[str, Any]) -> str:
