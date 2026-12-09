@@ -20788,6 +20788,16 @@ elif active_page == "Draft Assistant Simulator":
                             args=(_cat_label,),
                             help="Automatic until you change it. Restore automatic priorities clears overrides.",
                         )
+                # Say which categories are the user's own choice and which follow the automatic recommendation
+                # (owner 2026-12-08: automatic recommendations and overrides must be clearly distinguished).
+                _own_cats = [f"{c} {normalize_priority(_priority_overrides[c])} (auto: "
+                             f"{normalize_priority(_auto_priorities.get(c, 'Medium'))})"
+                             for c in _cat_labels if c in _priority_overrides]
+                if _own_cats:
+                    st.caption("Your own category choices: " + " · ".join(_own_cats)
+                               + ". The others follow the automatic recommendation.")
+                else:
+                    st.caption("All category priorities are automatic (from your league, roster and projections).")
                 if st.button(
                     "Restore automatic priorities",
                     key="da_restore_category_priorities",
