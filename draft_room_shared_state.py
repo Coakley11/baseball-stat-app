@@ -824,9 +824,11 @@ class LocalFileSharedRoomStore:
             return None
         if not isinstance(raw, dict):
             return None
+        chat_raw = raw.get("chat") if isinstance(raw.get("chat"), dict) else None
         head = {
             "room_code": str(raw.get("room_code") or room_code).upper(),
             "revision": int(raw.get("revision") or 1),
+            "chat_revision": int(chat_raw.get("chat_revision") or 0) if chat_raw is not None else None,
             "status": str(raw.get("status") or ""),
             "updated_at": str(raw.get("updated_at") or ""),
         }
