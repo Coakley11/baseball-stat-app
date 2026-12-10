@@ -2,6 +2,11 @@
 headless = true
 enableStaticServing = true
 
+# Streamlit's magic (a bare expression is shown on the page) rewrites the whole main file before it runs. It shows nothing in this
+# app, and Streamlit repeats it whenever nobody was connected: 7-8 s of the first page (QA 2026-12-10). Use st.write to show a value.
+[runner]
+magicEnabled = false
+
 [browser]
 gatherUsageStats = false
 
