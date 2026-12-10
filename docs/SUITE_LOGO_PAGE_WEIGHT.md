@@ -54,7 +54,7 @@ the sync script copies them. Until then a fix in one repository does not reach t
 
 ## Preventing it
 
-- The tests fail when the rendered logo block is larger than a few kilobytes while static files are served.
+- The tests fail when the rendered logo block reaches 1,000 characters while static files are served.
 - Rule: a picture over about 30 KB goes in by address, not as base64 in markdown. Large CSS goes in once per page.
 - Symptom to recognise: buttons that need many seconds or several clicks only on pages with a `run_every` fragment, while the
   server log shows the click handled quickly.
