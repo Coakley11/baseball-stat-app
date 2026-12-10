@@ -433,7 +433,7 @@ def propose_objectives(session: MutableMapping[str, Any], question: str, dataset
     p, why = build_proposal(session, kind=OBJECTIVES, hint=hint)
     if p is None:
         return why
-    new = so.parse(question)
+    new = so.parse(_without_names(session, question))
     if new.empty() and re.search(r"\bsave\s+(?:these|those|the)\b", question, re.I):
         new = _conversation_objectives(session)
     if new.empty():
@@ -482,6 +482,15 @@ def _conversation_objectives(session: Mapping[str, Any]) -> Any:
     return o
 
 
+def _without_names(session: MutableMapping[str, Any], question: str) -> str:
+    """The request with saved strategies' names taken out: the "balanced" of "Good balanced lineup" is not an objective."""
+    from ami_assistant.research_coach import mask_name
+
+    for s in (_strategies(session)[0] or []) if re.search(r"prioriti|only|at least|minimum|keep|maintain|target|improv|prefer|save|want", question, re.I) else []:
+        question = mask_name(question, str(s.get("name") or ""))
+    return question
+
+
 def handle_save_request(session: MutableMapping[str, Any], question: str, dataset: Any = None) -> str | None:
     """Turn a typed save or ranking request into a pending proposal. Returns AMI's answer, or None."""
     from ami_assistant.strategy_ranking import is_ranking_request
@@ -496,7 +505,7 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
     selected = bool(selected_strategy(session))
     from ami_assistant import strategy_objectives as so
 
-    if so.is_objectives_request(question):
+    if so.is_objectives_request(_without_names(session, question)):
         return propose_objectives(session, question, dataset=dataset)
     if is_ranking_request(question) and not is_save_request(question, strategy_selected=selected):
         proposal, why = build_ranking_proposal(session, question, dataset)

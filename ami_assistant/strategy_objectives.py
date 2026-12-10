@@ -178,6 +178,7 @@ def _cats_in(text: str) -> list[str]:
     for pat, cat in _CAT_WORDS:
         if re.search(pat, text, re.I) and cat not in out:
             out.append(cat)
+        text = re.sub(pat, " ", text, flags=re.I)  # the "runs" of "home runs" are not runs scored
     return out
 
 
@@ -191,14 +192,43 @@ def _num(s: str) -> float:
     return v
 
 
+_KINDS = [("only", r"\bonly\b|\ballow(?:s|ed)?\b|\beligible\b"), ("keep", r"\b(?:maintain|keep|reasonable|without\s+sacrificing)\b"),
+          ("improving", r"\bimprov"), ("prioritize", r"\b(?:prioriti[sz]e|focus\s+on|emphasi[sz]e|favou?r|prefer)\b")]
+_POSITION_WORDS = (r"\b(?:first|second|third)[\s-]*base(?:man|men)?\b|\bshort[\s-]*stops?\b|\bcatchers?\b|\bout[\s-]*field(?:ers?)?\b|"
+                   r"\bdesignated hitters?\b|\b(?:[123]B|SS|DH)\b|(?-i:\bOF\b)")
+
+
+def _positions(text: str) -> list[str]:
+    from ami_assistant.research_coach import positions_in
+
+    return positions_in(text)
+
+
 def parse(text: str) -> Objectives:
     """The objectives a sentence states (only what it says; nothing inferred)."""
     q = " " + str(text or "") + " "
     o = Objectives()
     clauses = [c for c in re.split(r"[;,]|\band\b(?=\s+(?:only|keep|maintain|prioriti|prefer|avoid|target|build|"
                                      r"focus|want|exclude|require|favou?r|no\b))|\.\s", q, flags=re.I) if c.strip()]
+    said = ""  # what the clause before was about: "keep HR, R, SB and OPS" is one list
     for c in clauses:
         low = c.lower()
+        if re.search(r"\bbalanced?\b", low) and "team" in low:
+            o.team_balance = True
+        kind = next((k for k, pat in _KINDS if re.search(pat, low)), "")
+        places = _positions(c)
+        # Positions: allowed ("only consider …") or wanted ("prioritize shortstops"). A bare list continues the one before.
+        if places and (kind in ("only", "prioritize") or (not kind and said in ("only", "prioritize"))):
+            field_ = o.eligible if (kind or said) == "only" else o.positions
+            field_ += [p for p in places if p not in field_]
+            said = kind or said
+            if not _cats_in(re.sub(_POSITION_WORDS, " ", c, flags=re.I)):
+                continue
+        elif not kind and said in ("prioritize", "keep", "improving") and _cats_in(c) and not re.search(_RATE_NUM + r"|\bgames\b|\bteam\b", low):
+            goes = getattr(o, said)
+            goes += [x for x in _cats_in(c) if x not in goes]
+            continue
+        said = kind or said
         # Team targets first: "a team batting average of .270" is never an individual floor.
         tm = _TEAM.search(c)
         if tm:
@@ -242,6 +272,9 @@ def parse(text: str) -> Objectives:
         if re.search(r"\b(?:avoid|not)\s+(?:excessive\s+)?(?:concentrat|too\s+(?:much|dependent)|over[- ]?reliance)", low) \
                 or (re.search(r"\bbalanced?\b", low) and "team" not in low):
             o.balance = True
+    order = {p: i for i, p in enumerate(("C", "1B", "2B", "3B", "SS", "OF", "DH"))}
+    o.eligible.sort(key=order.get)
+    o.positions.sort(key=order.get)
     # Prioritised categories aren't also "keep" ones.
     o.keep = [k for k in o.keep if k not in o.prioritize]
     return o
