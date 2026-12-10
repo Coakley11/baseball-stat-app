@@ -25,6 +25,10 @@ TRANSPORT_ISOLATED_SESSION_KEY = "_solo_transport_isolated_mode"
 
 
 def _qp_flag(st: Any | None, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     if st is None:
         return False
     try:
@@ -101,6 +105,10 @@ def paired_transport_minimal_control_enabled(
 
 
 def _qp_get(st: Any | None, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     if st is None:
         return ""
     try:

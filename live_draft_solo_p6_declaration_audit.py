@@ -12,6 +12,10 @@ VALID_CONTROLS = frozenset({"R0", "R1", "R2", "R3", "R4", "R5"})
 
 
 def _qp_get(st: Any | None, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     if st is None:
         return ""
     try:

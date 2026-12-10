@@ -84,6 +84,10 @@ STREAMLIT_SESSION_ID_KEY = "_solo_bridge_transition_streamlit_session_id"
 
 
 def _qp_get(st: Any, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     try:
         from live_draft_cloud_diagnostics import _qp_get as _get
 

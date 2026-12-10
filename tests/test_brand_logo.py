@@ -72,6 +72,7 @@ class SidebarPlacementTests(unittest.TestCase):
         refs = [
             p.relative_to(ROOT).as_posix()
             for p in ROOT.glob("*.py")
+            if p.name != "public_static.py"  # the list of approved public files; it draws nothing
             if "dcbe_logo" in p.read_text(encoding="utf-8", errors="ignore")
         ]
         self.assertEqual(refs, ["streamlit_app.py"])

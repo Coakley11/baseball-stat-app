@@ -480,6 +480,12 @@ ML_BASE_FEATURE_STATS = ["G", "AB", "R", "H", "2B", "3B", "HR", "RBI", "SB", "CS
 ML_DERIVED_FEATURE_STATS = ["PA_est", "BB_rate", "K_rate", "SB_rate", "XBH", "XBH_rate", "HR_rate", "Speed_Index"]
 
 st.set_page_config(page_title="⚾ Daniel Cohen Baseball Explorer ⚾", page_icon=str(Path(__file__).resolve().parent / "static/brand/dcbe_logo_128.png"), layout="wide")
+try:
+    import public_static
+
+    public_static.check_at_start()
+except ImportError:
+    pass
 
 try:
     # Display time zone: the browser's zone each run, and a signed-in account's saved preference (display only;

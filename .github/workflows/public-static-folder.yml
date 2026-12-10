@@ -1,0 +1,18 @@
+name: Public folder
+# static/ is served to everyone: nothing may be in it that is not on the approved list.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -c "import public_static as p; bad = p.unexpected(); print('\n'.join(bad) or 'only approved files'); raise SystemExit(bool(bad))"

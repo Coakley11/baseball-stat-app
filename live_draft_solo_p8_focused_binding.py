@@ -24,6 +24,10 @@ EVENT_HANDOFF_TERMINAL = "production_stage1_p8_focused_handoff_terminal"
 
 
 def _qp_get(st: Any, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     try:
         from live_draft_cloud_diagnostics import _qp_get as get
 
@@ -33,6 +37,10 @@ def _qp_get(st: Any, name: str) -> str:
 
 
 def _qp_flag(st: Any, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     try:
         from live_draft_cloud_diagnostics import _qp_flag as flag
 

@@ -34,6 +34,10 @@ def _normalize_ldr_page(page: str) -> str:
 
 
 def _qp_get(st: Any | None, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     if st is None:
         return ""
     try:
@@ -45,6 +49,10 @@ def _qp_get(st: Any | None, name: str) -> str:
 
 
 def _qp_flag(st: Any | None, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     if st is None:
         return False
     try:

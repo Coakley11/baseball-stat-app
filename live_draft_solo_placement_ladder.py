@@ -22,6 +22,10 @@ REQUESTED_PLACEMENT_KEY = "_solo_placement_ladder_requested"
 
 
 def _qp_get(st: Any, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     try:
         from live_draft_cloud_diagnostics import _qp_get as _get
 
