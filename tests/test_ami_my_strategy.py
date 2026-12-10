@@ -363,7 +363,7 @@ class ContextTests(_Base):
         self.assertIn("strategy Power-Hitting", ctx.summary())
         work.edit(self.s, "P", v2.move, "Pete Alonso", 0)
         self.assertIn("(unsaved changes)", build_ami_context(self.s, PAGE).summary())
-        self.assertNotIn("strategy", build_ami_context(self.s, "Leaderboards").summary())
+        self.assertNotIn("strategy", build_ami_context(self.s, "Home").summary())
         self.assertEqual(self.writes(), [])
 
     def test_strategy_matching_ignores_case_punctuation_and_the_word_strategy(self) -> None:

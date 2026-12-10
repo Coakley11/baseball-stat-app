@@ -197,7 +197,7 @@ class ResearchContextLine(_Base):
         for page in (TREND_PAGE, VALUE_PAGE, HIST_PAGE, "Fantasy Sleepers & Busts"):
             ctx = build_ami_context(self.s, page)
             self.assertIn("strategy Sluggers", ctx.summary(), page)
-        self.assertNotIn("strategy", build_ami_context(self.s, "Leaderboards").summary())
+        self.assertNotIn("strategy", build_ami_context(self.s, "Home").summary())
         self.assertEqual(build_ami_context({}, TREND_PAGE).strategy, {})
         self.assertEqual(self.writes(), [])
 
