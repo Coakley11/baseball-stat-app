@@ -96,6 +96,7 @@ def _leave_locally(session: Any, st: Any, *, code: str, draft_id: str, retire: b
     session.pop("_live_draft_controls_locked", None)
     term._clear_query_room_params(st)
     session[term.ENDED_NOTICE_KEY] = {"message": message, "ended_room_code": code, "operation": "lobby_exit"}
+    session["_shared_lobby_exit_save"] = True  # only for this save (baseball_persistent_state)
     try:
         from baseball_persistent_state import force_save_baseball_state
 
@@ -103,6 +104,41 @@ def _leave_locally(session: Any, st: Any, *, code: str, draft_id: str, retire: b
                                   reason="shared_lobby_exit")
     except Exception:
         pass
+    finally:
+        session.pop("_shared_lobby_exit_save", None)
+
+
+def release_unusable_room(session: Any, *, st: Any = None) -> bool:
+    """On the setup page: drop a remembered Shared room this account can no longer use — closed, or not started and
+    without a seat for it. Such a leftover showed "Shared Draft Room created" and disabled Create. A room that cannot
+    be read, has started, or still has this account's seat is left alone. True when one was dropped."""
+    from draft_room_participant_state import ACTIVE_PARTICIPANT_ID_KEY, resolve_participant_id
+    from shared_draft_permissions import is_canonical_commissioner
+
+    code = _room_code(session)
+    if not code or session.get("_shared_lobby_checked") == code:
+        return False
+    try:
+        document = _load(session, code)
+    except Exception:
+        document = None
+    if document is None:
+        return False
+    session["_shared_lobby_checked"] = code  # one read per room and session
+    closed = _status(document) in _CLOSED
+    if not closed:
+        mine = {str(session.get(k) or "").strip().lower() for k in (ACTIVE_PARTICIPANT_ID_KEY, "_suite_auth_user_id")}
+        mine |= {str(resolve_participant_id(session) or "").strip().lower()}
+        mine.discard("")
+        seats = {str(p).strip().lower() for p in (document.get("participants") or {})}
+        if room_has_started(document) or is_canonical_commissioner(session, document) or not mine or mine & seats:
+            return False
+    _leave_locally(session, st, code=code, draft_id=str(document.get("draft_room_id") or "").strip(), retire=closed,
+                   kept=_queue_copy(session),
+                   message=f"Shared room {code} is closed. You can create or join another one." if closed else
+                           f"You no longer have a seat in shared room {code}. You can rejoin with its code, or create "
+                           "another room.")
+    return True
 
 
 def cancel_waiting_shared_room(session: Any, *, st: Any = None) -> dict[str, Any]:

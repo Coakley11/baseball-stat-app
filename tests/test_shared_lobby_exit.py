@@ -132,12 +132,73 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(load_shared_room(self.code)["status"], "not_started")
         self.assertEqual(self.host["active_shared_draft_room_code"], self.code)
 
+    def test_a_cancelled_room_cannot_be_started_from_another_tab(self) -> None:
+        from draft_room_context import commit_shared_room_state
+
+        other_tab = copy.deepcopy(self.host)
+        lobby.cancel_waiting_shared_room(self.host)
+        before = load_shared_room(self.code)
+        started = {**_room(), "status": "in_progress"}
+        for revision in (None, int(before["revision"])):  # its own copy, and even knowing the newest revision
+            ok, message, _ = commit_shared_room_state(other_tab, copy.deepcopy(started), expected_revision=revision,
+                                                      store=self.store)
+            self.assertFalse(ok)
+        self.assertEqual(load_shared_room(self.code), before)
+
     def test_an_unreadable_room_changes_nothing(self) -> None:
         with mock.patch.object(lobby, "_load", side_effect=RuntimeError("down")):
             self.assertFalse(lobby.cancel_waiting_shared_room(self.host)["ok"])
             self.assertFalse(lobby.leave_waiting_shared_room(self.guest)["ok"])
         self.assertEqual(self.host["active_shared_draft_room_code"], self.code)
         self.assertEqual(self.guest["active_shared_draft_room_code"], self.code)
+
+
+    def test_the_save_after_leaving_says_there_is_no_room(self) -> None:
+        """Built by the real save, merged by the real cloud merge: a missing key would keep the old room."""
+        from baseball_persistent_state import build_baseball_disk_state
+        from suite_storage_supabase import _merge_full_session_preserve_richer_draft as merge
+
+        stored = {"active_shared_draft_room_code": self.code, "draft_archive_teams": self.archives,
+                  "live_draft_state": {**_room(), "room_code": self.code}, "live_draft_room": _room()}
+        for who, action in ((self.guest, lobby.leave_waiting_shared_room), (self.host, lobby.cancel_waiting_shared_room)):
+            saved: list[dict] = []
+
+            def save(st, *, reason=""):
+                saved.append(build_baseball_disk_state(st))
+                return True
+
+            with mock.patch("baseball_persistent_state.force_save_baseball_state", side_effect=save):
+                self.assertTrue(action(who)["ok"])
+            after = merge(stored, saved[-1])
+            self.assertEqual((after["active_shared_draft_room_code"], after["live_draft_state"], after["live_draft_room"]),
+                             ("", {}, {}))
+            self.assertEqual(after["draft_archive_teams"], self.archives)
+            self.assertNotIn("_shared_lobby_exit_save", who)
+
+    def test_an_account_left_pointing_at_a_closed_room_is_released(self) -> None:
+        stale = copy.deepcopy(self.guest)
+        lobby.cancel_waiting_shared_room(self.host)
+        self.assertTrue(lobby.release_unusable_room(stale))
+        self.assertFalse(stale.get("active_shared_draft_room_code") or stale.get("live_draft_room"))
+        self.assertEqual(stale["draft_queue"], ["Bobby Witt"])
+
+    def test_an_account_without_a_seat_is_released_but_can_rejoin(self) -> None:
+        stale = copy.deepcopy(self.guest)
+        lobby.leave_waiting_shared_room(self.guest)
+        self.assertTrue(lobby.release_unusable_room(stale))
+        join_shared_draft_room(stale, self.code, store=self.store)
+        seats = load_shared_room(self.code)["participants"].values()
+        self.assertEqual(sorted(p["assigned_team"] for p in seats), ["Team A", "Team B"])
+
+    def test_a_usable_started_or_unreadable_room_is_never_released(self) -> None:
+        self.assertFalse(lobby.release_unusable_room(copy.deepcopy(self.host)))
+        self.assertFalse(lobby.release_unusable_room(copy.deepcopy(self.guest)))
+        stranger = {**self._session("stranger"), "active_shared_draft_room_code": self.code}
+        with mock.patch.object(lobby, "_load", side_effect=RuntimeError("down")):
+            self.assertFalse(lobby.release_unusable_room(stranger))
+        self._start_draft()
+        self.assertFalse(lobby.release_unusable_room(stranger))
+        self.assertEqual(stranger["active_shared_draft_room_code"], self.code)
 
 
 class LobbyPageTests(unittest.TestCase):

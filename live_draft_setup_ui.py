@@ -185,6 +185,10 @@ def render_shared_multiplayer_setup(
     if not is_shared_multiplayer_intent(session):
         return
 
+    from shared_lobby_exit import release_unusable_room
+
+    if release_unusable_room(session, st=st):
+        st.rerun()
     code = shared_room_code(session)
     show_created = should_render_shared_room_created_card(session)
     if code and not show_created:
