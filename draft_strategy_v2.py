@@ -179,7 +179,7 @@ def _note_item(text: str, *, at: str, source: str = "user", updated_at: str = ""
 def _note_record(items: list[dict[str, str]], mlbam_id: Any = None) -> dict[str, Any]:
     """One player's notes. ``items`` is the only original; text, time and source are derived from it for code (and
     older releases) that know one note per player, so nothing written there is lost either."""
-    newest = max(items, key=lambda n: n["updated_at"])
+    newest = max(reversed(items), key=lambda n: n["updated_at"])  # on a tie, the one added last
     rec: dict[str, Any] = {"items": items, "text": "\n".join(n["text"] for n in items), "updated_at": newest["updated_at"],
                            "source": newest["source"]}
     if str(mlbam_id or "").strip():
