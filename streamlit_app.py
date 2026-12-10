@@ -26783,6 +26783,9 @@ elif active_page == "Live Draft Room":
                         on_clock_team=_lobby_on_clock,
                         pick_label=_lobby_pick,
                     )
+                    from shared_lobby_exit import render_waiting_lobby_exit
+
+                    render_waiting_lobby_exit(st, st.session_state)
                     if developer_mode_enabled():
                         try:
                             from draft_room_diagnostics import render_pre_draft_shared_room_diagnostics
