@@ -148,6 +148,7 @@ _WORKFLOW_KEYS = (
     "draft_queue_plan",
     "draft_queue_adaptive",
     "_draft_strategy_loaded",
+    "selected_draft_strategy_id",
     "draft_archive_teams",
     "active_draft_archive_id",
     "fantasy_league_context_state",
@@ -521,6 +522,9 @@ def build_baseball_disk_state(st: Any) -> dict[str, Any]:
                     state[key] = copy.deepcopy(ss[key])
             except Exception:
                 state[key] = ss[key]
+    if ss.get("_draft_strategy_open_id"):
+        # Which Draft Strategy the user is developing: the editor forgets it at a reload, research pages and AMI need it.
+        ss["selected_draft_strategy_id"] = str(ss["_draft_strategy_open_id"])
     for key in _WORKFLOW_KEYS:
         if key in ss:
             try:

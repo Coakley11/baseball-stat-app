@@ -33,7 +33,8 @@ _LABEL = {"AVG": "batting average", "OBP": "on-base percentage", "SLG": "sluggin
           "RBI": "RBI", "R": "runs", "SB": "stolen bases", "G": "games per season"}
 
 PREF_KEYS = ("obj_require", "obj_prioritize", "obj_keep", "obj_improving", "obj_reliable", "obj_balance",
-             "obj_team", "obj_updated")
+             "obj_team", "obj_positions", "obj_eligible", "obj_updated")
+_RATE_COLS = ("BA", "OBP", "SLG", "OPS")
 
 
 @dataclass
@@ -46,10 +47,12 @@ class Objectives:
     balance: bool = False
     team_targets: dict[str, float] = field(default_factory=dict)   # {"AVG": .270, "SB": 120}
     team_balance: bool = False
+    positions: list[str] = field(default_factory=list)   # wanted: these rank higher, others stay
+    eligible: list[str] = field(default_factory=list)    # allowed: only players who qualify at one of them
 
     def empty(self) -> bool:
         return not (self.requirements or self.prioritize or self.keep or self.improving or self.reliable
-                    or self.balance or self.team_targets or self.team_balance)
+                    or self.balance or self.team_targets or self.team_balance or self.positions or self.eligible)
 
     def merged(self, other: "Objectives") -> "Objectives":
         """``other`` (newer) on top of this: named values replace, lists are unioned."""
@@ -58,7 +61,8 @@ class Objectives:
         return Objectives({**self.requirements, **other.requirements}, union(self.prioritize, other.prioritize),
                           union(self.keep, other.keep), union(self.improving, other.improving),
                           self.reliable or other.reliable, self.balance or other.balance,
-                          {**self.team_targets, **other.team_targets}, self.team_balance or other.team_balance)
+                          {**self.team_targets, **other.team_targets}, self.team_balance or other.team_balance,
+                          union(self.positions, other.positions), list(other.eligible or self.eligible))
 
     # ------------------------------------------------------------------------------------------------ storage
     def to_prefs(self) -> dict[str, Any]:
@@ -68,7 +72,8 @@ class Objectives:
         return {"obj_require": req or None, "obj_prioritize": list(self.prioritize) or None,
                 "obj_keep": list(self.keep) or None, "obj_improving": list(self.improving) or None,
                 "obj_reliable": True if self.reliable else None, "obj_balance": True if self.balance else None,
-                "obj_team": team or None}
+                "obj_team": team or None, "obj_positions": list(self.positions) or None,
+                "obj_eligible": list(self.eligible) or None}
 
     @classmethod
     def from_prefs(cls, prefs: Mapping[str, Any] | None) -> "Objectives":
@@ -85,10 +90,17 @@ class Objectives:
         def cats(values: Any) -> list[str]:
             return [str(c).upper() for c in values if str(c).upper() in CATS] if isinstance(values, (list, tuple)) else []
 
+        def places(values: Any) -> list[str]:
+            from strategy_fit import POSITIONS, norm_position
+
+            found = {norm_position(v) for v in values} if isinstance(values, (list, tuple)) else set()
+            return [x for x in POSITIONS if x in found]
+
         team_raw = p.get("obj_team") if isinstance(p.get("obj_team"), (list, tuple)) else []
         return cls(pairs(p.get("obj_require")), cats(p.get("obj_prioritize")), cats(p.get("obj_keep")),
                    cats(p.get("obj_improving")), bool(p.get("obj_reliable")), bool(p.get("obj_balance")),
-                   pairs([t for t in team_raw if t != "balance"]), "balance" in team_raw)
+                   pairs([t for t in team_raw if t != "balance"]), "balance" in team_raw,
+                   places(p.get("obj_positions")), places(p.get("obj_eligible")))
 
     # --------------------------------------------------------------------------------------------- describing
     def lines(self, window_phrase: str = "") -> list[str]:
@@ -101,6 +113,10 @@ class Objectives:
             else:
                 out.append(f"**Requirement** (each player, historical{basis}): pooled {_LABEL.get(k, k)} of at least "
                            f"**{fmt_rate(v)}** — players below it aren't recommended.")
+        if self.eligible:
+            out.append(f"**Requirement**: only players eligible at **{', '.join(self.eligible)}** (one of them is enough).")
+        if self.positions:
+            out.append(f"**Preference**: positions to prioritize: **{', '.join(self.positions)}** (others stay possible).")
         if self.prioritize:
             out.append(f"**Preference**: prioritize **{', '.join(self.prioritize)}** (they count double in rankings).")
         if self.keep:
@@ -292,16 +308,21 @@ def adjust(pool_rows: list[dict[str, Any]], o: Objectives, *, ds: Any = None, wi
         for r in rows:
             r["fit"] -= {"Established": 0, "Emerging": 4, "Part-time": 12, "Small sample": 20}.get(r.get("type"), 8)
     if o.improving and ds is not None:
-        trend = improvement(ds, [r["player_id"] for r in rows], o.improving[0], window)
-        for r in rows:
-            d = trend.get(r["player_id"])
-            if d is not None:
-                r["trend"] = d
-                r["fit"] += max(-8.0, min(8.0, d * (400 if o.improving[0] in RATE else 0.4)))
+        for stat in o.improving:  # every one the user asked for, sharing the same total weight
+            trend = improvement(ds, [r["player_id"] for r in rows], stat, window)
+            for r in rows:
+                d = trend.get(r["player_id"])
+                if d is not None:
+                    r["trend"] = r.get("trend", d)
+                    r["trends"] = {**r.get("trends", {}), stat: d}
+                    r["fit"] += max(-8.0, min(8.0, d * (400 if stat in RATE else 0.4))) / len(o.improving)
     if o.balance and reg is not None and len(reg):
+        import numpy as np
+
+        order = {c: np.sort(reg[c].dropna().to_numpy(dtype=float)) for c in
+                 (_STAT_COL.get(x, x) for x in ("R", "HR", "RBI", "SB", "AVG")) if c in reg.columns}
         for r in rows:
-            pcts = [float((reg[_STAT_COL.get(c, c)] < float(r.get(_STAT_COL.get(c, c)) or 0)).mean() * 100)
-                    for c in ("R", "HR", "RBI", "SB", "AVG") if _STAT_COL.get(c, c) in reg.columns]
+            pcts = [float(np.searchsorted(v, float(r.get(c) or 0), side="left")) * 100 / len(reg) for c, v in order.items()]
             if pcts:
                 r["fit"] -= max(0.0, (max(pcts) - min(pcts)) - 60) / 4  # a one-category specialist ranks lower
     rows.sort(key=lambda r: -float(r["fit"]))

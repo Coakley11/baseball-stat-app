@@ -76,14 +76,20 @@ class Conversation(_Store):
         saved = so.Objectives.from_prefs((v2.get_strategy_v2(self.s, "G") or {}).get("preferences"))
         self.assertEqual((saved.requirements, saved.prioritize, saved.keep), ({"AVG": 0.26}, ["HR", "RBI"], ["SB"]))
         r = self.ask("Who should I research next?")
-        self.assertIn("saved objectives", r.answer)
+        self.assertIn("ranked by Good balanced lineup's objectives", r.answer)
+        self.assertNotIn("players below it aren't recommended", r.answer)  # the full definitions stay out of every answer
         for line in r.answer.splitlines():
             if line.startswith(tuple(f"{i}. **" for i in range(1, 7))):
                 avg = float("0" + line.split(" AVG")[0].split("· ")[-1])
                 self.assertGreaterEqual(avg, 0.26, line)  # the requirement is applied
         r = self.ask("Does José Ramírez fit my strategy?")
-        self.assertIn("Your saved objectives", r.answer)
-        self.assertIn("requirement AVG ≥ .260", r.answer)
+        self.assertRegex(r.answer, r"^\*\*(?:Yes|Mostly|Partly|No) — José Ramírez")  # a direct verdict
+        saved_high = so.Objectives(requirements={"AVG": 0.4})
+        work.edit(self.s, "G", v2.set_preferences, {"obj_require": saved_high.to_prefs()["obj_require"]})
+        work.save(self.s, "G")
+        r = self.ask("Does José Ramírez fit my strategy?")
+        self.assertIn("does not meet a requirement", r.answer)
+        self.assertIn("you require .400", r.answer)
 
     def test_other_strategy_is_unaffected(self) -> None:
         self.ask(OWNER)
