@@ -157,7 +157,7 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
     sid = s["id"]
     st.markdown(f"### ♟️ {s['name']}")
     st.caption(f"{APPROACH_LABELS.get(s['approach'], 'Balanced')} · {_plural(len(s['queue']))} · "
-               f"{_plural(len(s['pins']), 'pin')} · {_plural(len(s['notes']), 'note')} · "
+               f"{_plural(len(s['pins']), 'pin')} · {_plural(v2.note_count(s), 'note')} · "
                f"saved {__import__('activity_time').format_display_datetime(rec.get('base_updated_at') or s.get('updated_at'), fallback='—')}")
     save_col, discard_col = st.columns(2)
     if rec.get("dirty"):
@@ -193,15 +193,17 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
                    "(Global Queue tab).")
     for i, e in enumerate(queue):
         key = v2.player_key(e["name"])
-        note = v2.note_for(s, e["name"], e.get("mlbam_id"))
+        notes = v2.notes_of(s, e["name"], e.get("mlbam_id"))
         bits = [b for b in (e.get("position"), e.get("team")) if b]
         label = f"**{i + 1}. {e['name']}**" + (f" · {' · '.join(bits)}" if bits else "")
         if key in pins:
             label += " · 📌 pinned"
         if e.get("id_status") == v2.ID_AMBIGUOUS:
             label += " · ⚠️ more than one player has this name"
-        if note:
-            label += f"  \n📝 {note['text'][:120]}"
+        if len(notes) == 1:
+            label += f"  \n📝 {_note_line(notes[0])}"
+        elif notes:
+            label += f"  \n📝 {_plural(len(notes), 'note')}"
         name_col, up_col, down_col, top_col, pin_col, rm_col = st.columns([6, 1, 1, 1, 1, 1])
         name_col.markdown(label)
         if up_col.button("", key=f"dsp_{sid}_up_{i}", icon=_icons.MOVE_UP, help="Move up", disabled=i == 0,
@@ -221,6 +223,9 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
                          help="Remove from this strategy (its note is kept; nothing else changes)",
                          use_container_width=True):
             _edit(st, session, sid, v2.remove, e["name"])
+        if len(notes) > 1:
+            with st.expander(f"Notes on {e['name']} ({len(notes)})", icon=_icons.EDIT):
+                st.markdown("\n".join(f"- {_note_line(n)}" for n in notes))
     st.markdown("**Add a player to this strategy**")
     in_queue = {v2.player_key(e["name"]) for e in queue}
     options = _pool_names(pool, in_queue) if pool is not None else []
@@ -236,6 +241,51 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
     st.caption(f"Up to {v2.QUEUE_MAX} players. Drafting never changes a saved strategy.")
 
 
+def _note_line(n: dict[str, str]) -> str:
+    by = " _(saved with AMI)_" if n.get("source") == "ami_confirmed" else ""
+    return " ".join(str(n.get("text") or "").split()) + by
+
+
+def _render_player_notes(st: Any, session: dict[str, Any], sid: str, who: str, notes: list[dict[str, str]]) -> None:
+    """Every note on one player, each with its own Edit and Delete, and a separate box for a new one.
+
+    One shared box showed an old, empty copy after AMI saved a note, and saving it removed the note (owner
+    2026-12-10). An editor now exists only for the note being edited, and its key changes with the note's text."""
+    from activity_time import format_display_datetime
+
+    editing = f"dsp_{sid}_note_editing"
+    for n in notes:
+        with st.container(border=True):
+            if session.get(editing) == n["id"]:
+                text = st.text_area("Edit note", value=n["text"], max_chars=max(v2.NOTE_MAX, len(n["text"])),
+                                    key=f"dsp_{sid}_note_edit_{n['id']}_{n['updated_at']}")
+                save, cancel = st.columns(2)
+                if save.button("Save note", key=f"dsp_{sid}_note_{n['id']}_save", icon=_icons.SAVE, type="primary",
+                               disabled=not text.strip(), use_container_width=True):
+                    session.pop(editing, None)
+                    _edit(st, session, sid, v2.edit_note, who, n["id"], text)
+                if cancel.button("Cancel", key=f"dsp_{sid}_note_{n['id']}_cancel", icon=_icons.CANCEL, use_container_width=True):
+                    session.pop(editing, None)
+                    st.rerun()
+                continue
+            st.markdown(_note_line(n))
+            when = format_display_datetime(n.get("updated_at"), fallback="")
+            if when:
+                st.caption(when)
+            edit_col, delete_col = st.columns(2)
+            if edit_col.button("Edit", key=f"dsp_{sid}_note_{n['id']}_edit", icon=_icons.EDIT, use_container_width=True):
+                session[editing] = n["id"]
+                st.rerun()
+            if delete_col.button("Delete", key=f"dsp_{sid}_note_{n['id']}_delete", icon=_icons.DELETE, use_container_width=True):
+                _edit(st, session, sid, v2.delete_note, who, n["id"])
+    key = v2.player_key(who)
+    text = st.text_area("Add another note" if notes else "Add a note", max_chars=v2.NOTE_MAX,
+                        key=f"dsp_{sid}_note_new_{key}_{'_'.join(n['id'] for n in notes)}",
+                        help="Saved with this strategy only. Earlier notes stay. A note never adds the player to the queue.")
+    if st.button("Add note", key=f"dsp_{sid}_note_add", icon=_icons.SAVE, disabled=not text.strip(), use_container_width=True):
+        _edit(st, session, sid, v2.add_note, who, text)
+
+
 def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> None:
     s = rec["strategy"]
     sid = s["id"]
@@ -244,9 +294,8 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
     loose = unqueued_notes(s)
     if loose:
         st.markdown("**📝 Notes on players not in this queue**")
-        for name, note in loose:
-            by = " _(saved with AMI)_" if note.get("source") == "ami_confirmed" else ""
-            st.markdown(f"- **{name}**: {note.get('text', '')}{by}")
+        for name, _note in loose:
+            st.markdown("\n".join(f"- **{name}**: {_note_line(n)}" for n in v2.notes_of(s, name)))
     other = "Another player…"
     choices = names + [n for n, _ in loose] + [other]
     who = st.selectbox("Player note for", choices, key=f"dsp_{sid}_note_who")
@@ -254,13 +303,7 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
         who = st.text_input("Player name", key=f"dsp_{sid}_note_other").strip()
     if who:
         entry = next((e for e in s["queue"] if e["name"] == who), {})
-        existing = v2.note_for(s, who, entry.get("mlbam_id")) or {}
-        text = st.text_area("Note", value=existing.get("text", ""), max_chars=v2.NOTE_MAX,
-                            key=f"dsp_{sid}_note_text_{v2.player_key(who)}",
-                            help="Saved with this strategy only. Leave empty and save to remove the note. "
-                                 "A note never adds the player to the queue.")
-        if st.button("Save note", key=f"dsp_{sid}_note_save", icon=_icons.SAVE, use_container_width=True):
-            _edit(st, session, sid, v2.set_note, who, text)
+        _render_player_notes(st, session, sid, who, v2.notes_of(s, who, entry.get("mlbam_id")))
     st.markdown("**🔬 Research findings**")
     if rec.get("new"):
         st.caption("Save the strategy first to start its research log.")

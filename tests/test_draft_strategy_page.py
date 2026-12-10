@@ -254,8 +254,8 @@ class StrategyQueueAndPlanTests(DraftStrategyPageTests):
         at = self._plan_app(["Aaron Judge", "Juan Soto"])
         sid = self._create(at, "Power")
         at.selectbox(key=f"dsp_{sid}_note_who").set_value("Juan Soto").run()
-        at.text_area(key=f"dsp_{sid}_note_text_juan soto").input("Elite plate discipline").run()
-        _click(at, "Save note")
+        at.text_area(key=f"dsp_{sid}_note_new_juan soto_").input("Elite plate discipline").run()
+        _click(at, "Add note")
         at.selectbox(key=f"dsp_{sid}_approach").set_value("roster_aware").run()
         at.multiselect(key=f"dsp_{sid}_cats").set_value(["HR", "RBI"]).run()
         _click(at, "Apply preferences")
@@ -269,6 +269,39 @@ class StrategyQueueAndPlanTests(DraftStrategyPageTests):
         _click(at, "Add finding")
         log = json.loads(self.path.with_name("draft_strategy_research.json").read_text(encoding="utf-8"))
         self.assertEqual(log[sid]["entries"][0]["kind"], "finding")
+
+    def test_several_notes_are_shown_in_both_sections_and_edited_one_at_a_time(self) -> None:
+        import draft_strategy_v2 as v2
+
+        at = self._plan_app(["Jose Ramirez"])
+        sid = self._create(at, "Good balanced lineup")
+        _click(at, "Save strategy")
+        # AMI saves a note while the page (and its empty "Add a note" box) is already drawn.
+        path = self.path
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        rows[sid] = v2.add_note(rows[sid], "Jose Ramirez", "Good overall player.", source="ami_confirmed")
+        at.session_state["_draft_strategy_work"][sid]["strategy"] = rows[sid]
+        at.session_state["_draft_strategy_work"][sid]["dirty"] = True
+        at.run()
+        shown = [m.value for m in at.markdown]
+        self.assertTrue(any("1. Jose Ramirez" in v and "Good overall player." in v for v in shown))  # Queue
+        self.assertIn("Good overall player. _(saved with AMI)_", shown)  # Notes & research
+        first = v2.notes_of(rows[sid], "Jose Ramirez")[0]["id"]
+        at.text_area(key=f"dsp_{sid}_note_new_jose ramirez_{first}").input("RBI keep rising").run()
+        _click(at, "Add note")
+        s = at.session_state["_draft_strategy_work"][sid]["strategy"]
+        self.assertEqual([n["text"] for n in v2.notes_of(s, "Jose Ramirez")], ["Good overall player.", "RBI keep rising"])
+        self.assertTrue(any("2 notes" in c.value for c in at.caption))
+        second = v2.notes_of(s, "Jose Ramirez")[1]
+        at.button(key=f"dsp_{sid}_note_{second['id']}_edit").click().run()
+        at.text_area(key=f"dsp_{sid}_note_edit_{second['id']}_{second['updated_at']}").input("RBI rising, age 34").run()
+        at.button(key=f"dsp_{sid}_note_{second['id']}_save").click().run()
+        _click(at, "Save strategy")
+        kept = v2.notes_of(self._stored()[sid], "Jose Ramirez")
+        self.assertEqual([(n["text"], n["source"]) for n in kept], [("Good overall player.", "ami_confirmed"), ("RBI rising, age 34", "user")])
+        at.button(key=f"dsp_{sid}_note_{first}_delete").click().run()
+        _click(at, "Save strategy")
+        self.assertEqual([n["text"] for n in v2.notes_of(self._stored()[sid], "Jose Ramirez")], ["RBI rising, age 34"])
 
     def test_loaded_strategy_indicator_and_independent_strategies(self) -> None:
         at = self._plan_app(["Aaron Judge", "Juan Soto"])

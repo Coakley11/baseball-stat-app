@@ -152,7 +152,8 @@ def save_back(session: dict[str, Any], source: str, *, confirmed: bool) -> dict[
         name = next((q for q in plan["queue"] if q.lower() == key), key)
         current_note = (s["notes"].get(key) or {}).get("text")
         if text != current_note:
-            s = v2.set_note(s, name, text[:v2.NOTE_MAX])
+            added = text[len(current_note) + 1:] if current_note and text.startswith(current_note + "\n") else ""
+            s = v2.add_note(s, name, added[:v2.NOTE_MAX]) if added.strip() else v2.set_note(s, name, text[:v2.NOTE_MAX])
     for key in [k for k in s["notes"] if k not in plan["notes"]]:
         s = v2.set_note(s, key, "")
     saved = v2.save_strategy_v2(session, s, base)

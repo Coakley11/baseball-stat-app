@@ -222,7 +222,28 @@ def save_offered(session: Any, last: Any) -> bool:
 def _save_proposal(session: Any, proposal_id: str, text_key: str) -> None:
     from ami_assistant.strategy_proposals import apply_proposal
 
-    apply_proposal(session, proposal_id, text=session.get(text_key))
+    out = apply_proposal(session, proposal_id, text=session.get(text_key))
+    if out.get("ok"):
+        _settle_answer(session, "✅ " + str(out.get("message") or "Saved."))
+        session[REFRESH_PAGE_KEY] = True
+
+
+def _dismiss_proposal(session: Any, proposal_id: str) -> None:
+    from ami_assistant.strategy_proposals import dismiss_proposal
+
+    dismiss_proposal(session, proposal_id)
+    _settle_answer(session, "Dismissed. Nothing was saved.")
+
+
+# AMI's panel redraws on its own; after a save the page beside it (e.g. the strategy's notes) must redraw too.
+REFRESH_PAGE_KEY = "_ami_saved_refresh_page"
+
+
+def _settle_answer(session: Any, message: str) -> None:
+    """The answer asked to press Save: once that is decided it says what happened (owner 2026-12-10)."""
+    last = session.get(LAST_KEY)
+    if isinstance(last, dict):
+        session[LAST_KEY] = {**last, "answer": message, "settled": True}
 
 
 def _retarget(session: Any, proposal_id: str, pick_key: str, ids: list[str]) -> None:
@@ -237,6 +258,8 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
     """The confirmation box for a pending proposal, or the quiet Save to strategy offer. Writes only on Save."""
     from ami_assistant import strategy_proposals as sp
 
+    if ss.pop(REFRESH_PAGE_KEY, False):
+        st.rerun()
     result = ss.get(sp.RESULT_KEY)
     p = sp.pending(ss)
     if p is not None:
@@ -261,15 +284,17 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
         else:
             box.text_area("Text to save", value=p.text, key=text_key, max_chars=sp.TEXT_MAX * 3)
             if p.replaces:
-                box.caption(f"Replaces your current note: “{p.replaces}”")
+                box.caption("Your earlier notes on this player stay.")
         cols = box.columns(2)
         cols[0].button(f"Save to {p.strategy_name}", key=f"{prefix}ami_save_ok_{p.id}", type="primary",
                        width="stretch", on_click=_save_proposal, args=(ss, p.id, text_key))
         cols[1].button("Dismiss", key=f"{prefix}ami_save_no_{p.id}", width="stretch",
-                       on_click=sp.dismiss_proposal, args=(ss, p.id))
+                       on_click=_dismiss_proposal, args=(ss, p.id))
         box.caption("Nothing is saved until you press Save. AMI never changes your Global Queue.")
         return
-    if isinstance(result, dict) and result.get("message"):
+    if isinstance(result, dict) and result.get("message") and result.get("ok") and last.get("settled"):
+        ss.pop(sp.RESULT_KEY, None)  # the answer above already says it
+    elif isinstance(result, dict) and result.get("message"):
         (st.success if result.get("ok") else st.warning)(result["message"])
         if result.get("dismissed") or result.get("ok"):
             ss.pop(sp.RESULT_KEY, None)  # shown once

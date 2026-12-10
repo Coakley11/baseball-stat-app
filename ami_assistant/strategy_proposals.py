@@ -616,7 +616,7 @@ def describe(p: Proposal) -> str:
                   "this strategy (candidates, fit, rankings, weaknesses). Or Dismiss: they stay temporary, for this "
                   "conversation only.")
     about = f" for **{p.player}**" if p.player else ""
-    replaces = f" It replaces your current note: “{p.replaces}”." if p.replaces else ""
+    replaces = " Your earlier notes on this player stay." if p.replaces else ""
     return (f"Here's the {label.lower()}{about} I'd save to **{p.strategy_name}**: “{p.text}”.{replaces} "
             f"You can edit it, then press **Save to {p.strategy_name}**, or Dismiss. Nothing is saved until you do.")
 
@@ -717,7 +717,7 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
         if p.kind == NOTE:
             if not body:
                 return done(False, "The note is empty. Nothing was saved.")
-            work.edit(session, p.strategy_id, v2.set_note, p.player, body[: v2.NOTE_MAX], source=SOURCE, actor=SOURCE)
+            work.edit(session, p.strategy_id, v2.add_note, p.player, body[: v2.NOTE_MAX], source=SOURCE, actor=SOURCE)
             what = f"note for {p.player}"
         elif p.kind == CATEGORIES:
             work.edit(session, p.strategy_id, v2.set_preferences, {"category_priorities": list(p.categories)}, actor=SOURCE)
@@ -811,8 +811,8 @@ def verify_ops(session: MutableMapping[str, Any], strategy_id: str, ops: list[di
             problems.append(f"{op['name']} isn't pinned")
         elif kind == "unpin" and key in pins:
             problems.append(f"{op['name']} is still pinned")
-        elif kind == "note" and ((v2.note_for(stored, op["name"], None) or {}).get("text") or "") != str(op.get("text") or "")[: v2.NOTE_MAX]:
-            problems.append(f"the note on {op['name']} differs")
+        elif kind == "note" and str(op.get("text") or "")[: v2.NOTE_MAX].strip() not in {n["text"] for n in v2.notes_of(stored, op["name"])}:
+            problems.append(f"the note on {op['name']} is missing")
     if len(names) != len(set(names)):
         problems.append("a player appears twice")
     for key, idx in final_rank.items():
