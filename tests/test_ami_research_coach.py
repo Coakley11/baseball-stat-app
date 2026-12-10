@@ -71,6 +71,8 @@ class UnderstandTests(unittest.TestCase):
     def test_every_position_asked_for_is_kept(self) -> None:
         ask = rc.understand("suggest a 1B, some outfielders, catchers and a designated hitter", strategy_name=NAME)
         self.assertEqual(ask.positions, ["C", "1B", "OF", "DH"])
+        self.assertEqual(rc.positions_in("Which of these catchers is the best of them?"), ["C"])
+        self.assertEqual(rc.positions_in("any good OF or SS left?"), ["SS", "OF"])
 
 
 class FitTests(unittest.TestCase):
