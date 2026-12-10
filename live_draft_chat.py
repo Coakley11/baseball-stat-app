@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import random
 import re
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -619,7 +621,9 @@ def _mutate_chat(
         return False, "Shared draft chat is unavailable."
 
     last_err = "Could not update chat."
-    for _attempt in range(4):
+    for attempt in range(8):
+        if attempt:
+            time.sleep(random.uniform(0.02, 0.08) * attempt)  # others are saving too: don't retry in step
         doc = store.load(code)
         if not isinstance(doc, dict):
             return False, "Shared room could not be loaded."
@@ -632,7 +636,7 @@ def _mutate_chat(
         out[CHAT_DOC_KEY] = chat
         out["revision"] = board_rev
         try:
-            ok, current = store.save_if_revision(out, expected_revision=board_rev)
+            ok, current = store.save_if_revision(out, expected_revision=board_rev, exact=True)
         except Exception as exc:
             last_err = str(exc) or last_err
             continue
@@ -652,30 +656,9 @@ def _mutate_chat(
             last_err = "Someone else updated the room — retrying…"
             continue
         last_err = "Chat not saved — try again."
-    # Last resort: unconditional save with sidecar merge so chat is not lost forever.
-    try:
-        doc = store.load(code)
-        if isinstance(doc, dict):
-            chat = normalize_chat_payload(doc.get(CHAT_DOC_KEY))
-            ok_mut, err, chat = mutator(chat)
-            if not ok_mut:
-                return False, err
-            out = copy.deepcopy(doc)
-            out[CHAT_DOC_KEY] = chat
-            saved = store.save(out)
-            verified = normalize_chat_payload((saved or out).get(CHAT_DOC_KEY))
-            viewer = _viewer_participant_id(session)
-            visible = _chat_for_viewer(verified, viewer)
-            session[CHAT_SESSION_CACHE_KEY] = {
-                "room_code": code,
-                "chat_scope": canonical_chat_scope(session),
-                "viewer_participant_id": viewer,
-                "chat": copy.deepcopy(visible),
-            }
-            invalidate_shared_room_document_cache(session, code)
-            return True, ""
-    except Exception as exc:
-        last_err = str(exc) or last_err
+    # Never an unconditional save here: it would replace messages the others just sent. The sender sees this.
+    if last_err.startswith("Someone else"):
+        last_err = "The room was busy and your message was not sent. Try again."
     return False, last_err
 
 

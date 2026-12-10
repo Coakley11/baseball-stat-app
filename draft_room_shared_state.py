@@ -10,6 +10,7 @@ import copy
 import json
 import random
 import string
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -659,6 +660,16 @@ def preserve_shared_room_timer_authority(
     return outgoing
 
 
+WRITE_ID_KEY = "write_id"
+
+
+def stamp_shared_room_write(document: dict[str, Any]) -> dict[str, Any]:
+    """Give a document about to be stored its own id, so a later save can tell which copy it was based on (chat and
+    presence saves keep the board ``revision``)."""
+    document[WRITE_ID_KEY] = uuid.uuid4().hex
+    return document
+
+
 def preserve_shared_room_sidecars(
     outgoing: dict[str, Any],
     existing: dict[str, Any] | None,
@@ -698,6 +709,7 @@ class SharedRoomStore(Protocol):
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        exact: bool = False,
     ) -> tuple[bool, dict[str, Any] | None]: ...
 
 
@@ -868,7 +880,7 @@ class LocalFileSharedRoomStore:
                 existing = raw if isinstance(raw, dict) else None
             except (OSError, json.JSONDecodeError):
                 existing = None
-        payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing))
+        payload = stamp_shared_room_write(sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing)))
         payload["_storage_backend"] = "local_file"
         self.root.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True))
@@ -879,8 +891,10 @@ class LocalFileSharedRoomStore:
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        exact: bool = False,
     ) -> tuple[bool, dict[str, Any] | None]:
-        """Optimistic concurrency — refuse stale writes.
+        """Optimistic concurrency — refuse stale writes. ``exact`` also refuses when only chat or presence was
+        saved since the caller's copy (a chat change cannot be merged into other chat changes).
 
         The check and the write happen under one cross-process lock. Host and guest
         run in separate server processes; without it a timer-lease renewal could pass
@@ -895,6 +909,8 @@ class LocalFileSharedRoomStore:
                 return True, self._save_unlocked(document)
             current_rev = int(current.get("revision") or 0)
             if expected_revision is not None and current_rev != int(expected_revision):
+                return False, current
+            if exact and current.get(WRITE_ID_KEY) != document.get(WRITE_ID_KEY):
                 return False, current
             return True, self._save_unlocked(preserve_shared_room_sidecars(document, current))
 
