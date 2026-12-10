@@ -2,6 +2,8 @@
 import base64
 import hashlib
 from xml.etree import ElementTree
+from unittest import mock
+
 import suite_parent_brand as brand
 
 def test_approved_artwork_identity_and_compact_viewport():
@@ -14,15 +16,39 @@ def test_approved_artwork_identity_and_compact_viewport():
     assert image.attrib["href"] == "daniel_ai_suite.png"
     assert (image.attrib["width"], image.attrib["height"]) == ("1536", "1024")
 
-def test_full_and_compact_render_without_app_state_or_remote_images():
-    class Target:
-        def markdown(self, markup, **kwargs):
-            self.markup = markup
+class Target:
+    def markdown(self, markup, **kwargs):
+        self.markup = markup
+
+
+def _rendered(placement, *, served):
     target = Target()
-    for placement in ("login", "sidebar", "hub"):
+    with mock.patch.object(brand, "_static_files_served", return_value=served):
         brand.render_suite_logo(target, placement=placement)
-        assert "Daniel AI Suite" in target.markup
-        assert "background:#fff" in target.markup
-        assert 'src="http' not in target.markup and 'href="http' not in target.markup
-        assert base64.b64encode(brand.LOGO.read_bytes()).decode() in target.markup
-        assert "width:100%;height:auto" in target.markup
+    return target.markup
+
+
+def test_full_and_compact_render_without_app_state_or_remote_images():
+    embedded = base64.b64encode(brand.LOGO.read_bytes()).decode()
+    for placement in ("login", "sidebar", "hub"):
+        for served in (True, False):
+            markup = _rendered(placement, served=served)
+            assert "Daniel AI Suite" in markup
+            assert "background:#fff" in markup
+            assert 'src="http' not in markup and 'href="http' not in markup
+            assert "width:100%;height:auto" in markup
+            assert (embedded in markup) is not served
+
+
+def test_the_logo_adds_almost_nothing_to_the_page_text():
+    """Embedded it was 1.57 million characters, parsed again by the browser at every background refresh."""
+    for placement in ("login", "sidebar", "hub"):
+        markup = _rendered(placement, served=True)
+        assert "app/static/branding/daniel_ai_suite.png" in markup
+        assert len(markup) < 1000
+
+
+def test_this_app_serves_its_static_folder():
+    config = (brand.LOGO.parents[2] / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+    assert "enableStaticServing = true" in config
+    assert brand._static_files_served()
