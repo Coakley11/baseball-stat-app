@@ -375,9 +375,20 @@ def append_unrouted_event(phase: str, *, routing_failure_reason: str = "", **fie
 
 
 def unrouted_ledger_export() -> dict[str, Any]:
+    """The list is shared by every session on the server; a page shows only what belongs to its own."""
+    own_sid = streamlit_session_id_from_ctx()
     with _LEDGER_LOCK:
         rows = list(_UNROUTED_ORPHAN_LEDGER)
-    return {"event_count": len(rows), "rows": rows[-24:], "impl_rev": S3_PROCESS_GLOBAL_IMPL_REV}
+    shown = [r for r in (_own_or_anonymous(row, own_sid) for row in rows) if r is not None]
+    return {"event_count": len(rows), "rows": shown[-24:], "impl_rev": S3_PROCESS_GLOBAL_IMPL_REV}
+
+
+def _own_or_anonymous(row: dict[str, Any], own_sid: str) -> dict[str, Any] | None:
+    """This session's event in full; another session's not at all; one without a known owner as type, reason and time."""
+    owners = {str(v) for k, v in row.items() if v and (str(k).endswith("_sid") or "session_id" in str(k))}
+    if owners:
+        return dict(row) if own_sid and owners == {str(own_sid)} else None
+    return {k: row.get(k) for k in ("event_id", "ts", "phase", "routing_failure_reason")}
 
 
 def _append_critical_row_locked(sid: str, phase: str, row: dict[str, Any]) -> None:
