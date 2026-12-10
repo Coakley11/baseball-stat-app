@@ -701,7 +701,7 @@ def refresh_shared_lobby_authority(
     try:
         from draft_room_shared_state import invalidate_shared_room_document_cache
 
-        invalidate_shared_room_document_cache(session, room_code)
+        invalidate_shared_room_document_cache(session, room_code, session_only=True)
     except ImportError:
         pass
 
@@ -717,7 +717,7 @@ def refresh_shared_lobby_authority(
     try:
         from draft_room_shared_state import invalidate_shared_room_document_cache
 
-        invalidate_shared_room_document_cache(session, room_code)
+        invalidate_shared_room_document_cache(session, room_code, session_only=True)
     except ImportError:
         pass
     document = backend.load(room_code)

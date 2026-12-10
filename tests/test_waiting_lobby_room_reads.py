@@ -59,6 +59,20 @@ class WaitingLobbyReadTests(unittest.TestCase):
         self.store.load("AB12CD")
         self.assertEqual(self.gets, 3)
 
+    def test_redrawing_the_lobby_reads_once_and_still_sees_another_managers_write(self) -> None:
+        from draft_room_context import refresh_shared_lobby_authority
+        from draft_room_shared_state import ACTIVE_SHARED_ROOM_CODE_KEY
+
+        session = {ACTIVE_SHARED_ROOM_CODE_KEY: "AB12CD"}
+        for _ in range(3):
+            refresh_shared_lobby_authority(session, store=self.store, force_poll=False)
+        self.assertEqual(self.gets, 1)
+        self.row["revision"] = 4
+        self.row["shared_room_json"]["participants"]["b"] = {"assigned_team": "Team B"}
+        srs._request("PATCH", srs._TABLE, json_body={})  # another manager on this server claims a team
+        doc = refresh_shared_lobby_authority(session, store=self.store, force_poll=False)
+        self.assertEqual((self.gets, set(doc["participants"])), (2, {"a", "b"}))
+
     def test_a_read_that_a_write_overtook_is_not_kept(self) -> None:
         self.during = srs.forget_waiting_rooms
         self.store.load("AB12CD")

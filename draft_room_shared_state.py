@@ -1083,11 +1083,14 @@ def peek_shared_room_document_cache(
     return doc if isinstance(doc, dict) else None
 
 
-def invalidate_shared_room_document_cache(session: dict[str, Any] | None, room_code: str = "") -> None:
+def invalidate_shared_room_document_cache(session: dict[str, Any] | None, room_code: str = "", *, session_only: bool = False) -> None:
+    """session_only: drop what this session remembers, and keep the waiting room read less than a second ago for the whole
+    server. Drawing the lobby asks for that several times per run; every write on this server still drops it."""
     try:
         from draft_room_supabase_store import forget_waiting_rooms
 
-        forget_waiting_rooms()
+        if not session_only:
+            forget_waiting_rooms()
     except ImportError:
         pass
     if not isinstance(session, dict):
