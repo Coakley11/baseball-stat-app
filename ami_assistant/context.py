@@ -74,10 +74,17 @@ PAGE_KEYS: dict[str, dict[str, tuple[str, ...]]] = {
         "weight_current": ("value_w_current",),
         "weight_trend": ("value_w_trend",),
     },
+    "ML Predictions": {
+        "players": ("ml_projection_insight_player",),
+        "window": ("ml_lookback",),
+        "min_games": ("ml_min_games",),
+        "metric": ("ml_sort_by",),
+        "positions": ("ml_position_filter",),
+    },
 }
 # A2 (2026-11-22): research pages name the selected Pro strategy too (editor state only, no storage call).
 RESEARCH_STRATEGY_PAGES = ("Historical Explorer", "Career Totals", "Comparison Tool", "Trend Value", "Valuation",
-                           "Fantasy Sleepers & Busts")
+                           "Fantasy Sleepers & Busts", "ML Predictions", "Leaderboards")
 for _page in RESEARCH_STRATEGY_PAGES:
     PAGE_KEYS.setdefault(_page, {})["strategy"] = PAGE_KEYS["Draft Strategy Assistant"]["strategy"]
 DRAFT_PAGES = ("Draft Assistant Simulator", "Live Draft Room", "Draft Room Simulator", "Draft Lab / Simulation")
