@@ -545,6 +545,26 @@ def draft_assistant_context_mode(session: dict[str, Any]) -> str:
     return "none"
 
 
+def simulator_usage_note(session: dict[str, Any]) -> str:
+    """Instruction on the Simulator page: how to log picks, and which draft Draft Assistant really uses now."""
+    text = "Use **League setup**, then **Board** to log practice picks. "
+    mode, override = draft_assistant_context_mode(session), simulator_board_sync_enabled(session)
+    where = "**Draft Room Simulator override** in **Saved Draft Library**"
+    if mode == "live_board":
+        return text + f"Draft Assistant follows your Live Draft now, not this board. Later, turn on {where} to use this temporary draft."
+    if mode == "simulator_board" and override:
+        team = effective_team_name(session)
+        return (text + "**The Simulator override is on:** Draft Assistant uses this temporary draft"
+                + (f" and your team **{team}**" if team else "") + f". Turn off {where} to go back to your active league.")
+    if override:
+        return text + "**The Simulator override is on:** Draft Assistant uses this temporary draft as soon as the board has a pick."
+    if mode == "simulator_board":
+        return text + "You have no active league, so Draft Assistant uses this board."
+    league = str(resolve_fantasy_context_source(session).draft_label or "").strip() if mode == "active_draft" else ""
+    return (text + "Draft Assistant uses " + (f"your active league **{league}**" if league else "your active league" if mode == "active_draft"
+            else "the full player pool") + f" now. Turn on {where} to make it use this temporary draft instead.")
+
+
 def fantasy_context_applies_to_page(session: dict[str, Any], page_name: str) -> bool:
     """Whether fantasy context should drive this page's recommendations."""
     page = str(page_name or "").strip()
@@ -596,6 +616,11 @@ def _context_team_name(session: dict[str, Any]) -> str:
     if source.kind in (SOURCE_LIVE_DRAFT, SOURCE_SIMULATOR_BOARD):
         return _resolve_my_team_for_ephemeral(session, source=source)
     return str(session.get("room_your_team") or "").strip()
+
+
+def effective_team_name(session: dict[str, Any]) -> str:
+    """The user's team in the source that drives the fantasy pages now (league, Live Draft or Simulator board)."""
+    return _context_team_name(session)
 
 
 def _restore_saved_context_team(session: dict[str, Any], context: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -888,6 +913,12 @@ def _resolve_my_team_for_ephemeral(session: dict[str, Any], *, source: FantasyCo
         blob_team = str(blob.get("room_your_team") or "").strip() if isinstance(blob, dict) else ""
         if blob_team and blob_team in board_teams:
             return blob_team
+        # Chosen in League setup, no pick yet: still the user's team, with an empty roster. Another team's roster must
+        # not stand in for it.
+        from draft_room_state import _simulator_team_names
+
+        if candidate and str(session.get("room_team_names") or "").strip() and candidate in _simulator_team_names(session):
+            return candidate
         if board_teams:
             return board_teams[0]
         return candidate
