@@ -11115,9 +11115,13 @@ def _render_player_action_button_row(
 
     on_comparison_page = normalize_page_key(st.session_state.get("active_page") or "") == "Comparison Tool"
 
+    import strategy_player_ui
+
+    _saved_strategies = bool(strategy_player_ui.strategies(st.session_state))
     primary = []
     if show_queue:
-        primary.append(("Add to Queue", "Queue player", "add_draft_queue"))
+        # The same action for everyone; with saved strategies as a second destination its name says which queue it is.
+        primary.append(("Add to Global Queue" if _saved_strategies else "Add to Queue", "Queue player", "add_draft_queue"))
     if show_comparison and not on_comparison_page:
         primary.append((page_option_label("Comparison Tool"), "Send to Comparison Tool", "send_comparison"))
     if show_trend:
@@ -11136,6 +11140,9 @@ def _render_player_action_button_row(
                     on_click=_on_player_action_click,
                     kwargs={**kwargs_base, "action": action},
                 )
+    if _saved_strategies:
+        strategy_player_ui.render_player(st, st.session_state, display, key=f"plr_act_{act_suffix}", yearly=yearly_df,
+                                         icon=_icons.ADD_TO_QUEUE, current=is_active_current_player(display))
 
     secondary = []
     try:
@@ -11295,6 +11302,9 @@ def compact_player_action_center(
         st.info("No players in this section for actions.")
         return None
 
+    import strategy_player_ui
+
+    strategy_player_ui.render_list(st, st.session_state, ctx, key=key, yearly=yearly_df)
     st.caption(
         "Open Player Actions to **Add to Watchlist**, **Add to Draft Queue**, **Send to Comparison**, "
         "**Send to Trend**, **Simulate Draft Pick**, draft, trade, or view a projection breakdown."
@@ -11768,6 +11778,10 @@ def render_contextual_player_actions(
         draft_ok = False
     act_id = _qa_key_suffix(f"{key_prefix}|{player_name}")
     flow_key_prefix = f"ctx_{act_id}"
+    if active_current:
+        import strategy_player_ui
+
+        strategy_player_ui.render_list(st, st.session_state, [player_name], key=flow_key_prefix, yearly=yearly_df)
     with st.popover(f"Actions: {player_name}", icon=_icons.PLAYER_ACTIONS):
         st.caption("Active/current player" if active_current else "Historical/inactive player")
         _render_player_action_button_row(
@@ -17374,6 +17388,9 @@ elif active_page == "Leaderboards":
     st.divider()
     leaderboard_table = format_display_table(clean_ui_columns(leaderboard_display), count_cols=["R", "AB", "H", "2B", "3B", "HR", "RBI", "SB", "BB"], rate_cols=["BA", "OBP", "SLG", "OPS"], score_cols=["Score"])
     render_output_table(leaderboard_table, key="leaderboards", file_name="leaderboards.csv", pin_columns=("Player",))
+    if not leaderboard_display.empty:
+        compact_player_action_center(leaderboard_display["Player"].dropna().astype(str).tolist()[:50], key="leaderboards_player_actions",
+                                     label="Actions for Leaderboard Players")
     _lb_xfer_df = (
         leaderboard.sort_values(sort_stat_leaders, ascending=False).head(top_n_leaders)
         if not leaderboard.empty
@@ -32306,6 +32323,9 @@ elif active_page == "ML Predictions":
                     )
                     if selected_ml_row is not None:
                         st.success(make_ml_prediction_summary(selected_ml_row, _ml_insight_stat_from_sort(ml_sort_by)))
+                    if "Player" in ml_display.columns:
+                        compact_player_action_center(ml_display["Player"].dropna().astype(str).tolist()[:50], key="ml_player_actions",
+                                                     label="Actions for Projected Players")
 
                 if _ml_diag_ok:  # E3: age curve and feature importance are Pro diagnostics
                     with st.expander("Show age curve details", expanded=False):

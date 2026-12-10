@@ -15,6 +15,7 @@ statistics and no account data; the key contains the strategy's own values, so a
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from threading import Lock
@@ -48,6 +49,7 @@ class Table:
     notes: list[str] = field(default_factory=list)
     pct: dict[str, dict[str, int]] = field(default_factory=dict)   # category → player id → better than % of regulars
     places: dict[str, int] = field(default_factory=dict)            # player id → place in the strategy's own queue
+    ids: dict[str, str] = field(default_factory=dict)               # plain name → player id ("" when two players share it)
 
 
 @dataclass
@@ -107,7 +109,7 @@ def table(ds: Any, profile: Any, queue: Iterable[str], *, settings: Any = None, 
     obj = profile.saved_objectives or so.Objectives()
     team_players, team_label = team or (queue, so.TEAM_QUEUE)
     league_cats = tuple(getattr(settings, "categories", ()) or ()) if settings is not None and settings.from_league else ()
-    key = (id(ds.yearly), int(ds.latest_season), len(ds.yearly), window, _freeze(points), league_cats, profile.strategy_id,
+    key = (getattr(ds, "fingerprint", None) or id(ds.yearly), int(ds.latest_season), len(ds.yearly), window, _freeze(points), league_cats, profile.strategy_id,
            tuple(profile.categories), tuple(profile.objectives), _freeze(obj.to_prefs()), tuple(queue), tuple(team_players), team_label)
     with _LOCK:
         hit = _CACHE.get(key)
@@ -160,7 +162,25 @@ def _build(ds: Any, profile: Any, queue: list[str], obj: Any, window: int, point
         pid = sr._resolve(ds, n)
         if pid:
             in_queue.setdefault(pid, i)
-    return Table({r["player_id"]: r for r in rows}, ranked.cats, w, source, ranked.window, ranked.points, notes, pct, in_queue)
+    return Table({r["player_id"]: r for r in rows}, ranked.cats, w, source, ranked.window, ranked.points, notes, pct, in_queue, _ids(rows))
+
+
+def plain_name(name: Any) -> str:
+    """Lower case, no accents, no punctuation, no "Jr.", no trailing "(…)": the spelling differences between data sources."""
+    text = unicodedata.normalize("NFKD", re.sub(r"\s*\([^)]*\)\s*$", "", str(name or "")))
+    words = re.sub(r"[^a-z ]", "", "".join(c for c in text if not unicodedata.combining(c)).lower().replace("-", " ")).split()
+    return " ".join(words[:-1] if len(words) > 2 and words[-1] in ("jr", "sr", "ii", "iii", "iv") else words)
+
+
+def _ids(rows: list[dict[str, Any]]) -> dict[str, str]:
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_name.setdefault(plain_name(r["name"]), []).append(r)
+    out = {}
+    for key, same in by_name.items():
+        known = [r for r in same if float(r["AB"]) * int(r["seasons"]) >= MIN_AB] if len(same) > 1 else same
+        out[key] = known[0]["player_id"] if len(known) == 1 else ""  # two established players with one name: never guess
+    return out
 
 
 def _failed(r: Mapping[str, Any], obj: Any) -> list[str]:
