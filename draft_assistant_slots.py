@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any
 
 SUPPORTED_POSITIONS: tuple[str, ...] = ("C", "1B", "2B", "3B", "SS", "OF", "DH", "P")
-CONTEXT_FP_KEY = "_da_priorities_context_fp"
+CONTEXT_FP_KEY = "da_priorities_context_fp"  # saved with the choices it belongs to (an underscore key would not be)
 POSITION_WIDGET_KEY = "draft_need_positions_auto"
 POSITION_OVERRIDE_KEY = "da_position_needs_overridden"
 POSITION_AUTO_SIG_KEY = "da_position_needs_auto_sig"
@@ -69,14 +69,17 @@ def context_fingerprint(session: dict[str, Any], mode: str) -> str:
                      ctx.get("league_name") or "")
         team = str(ctx.get("active_team") or ctx.get("team_name") or ctx.get("selected_team") or "")
     else:
-        team = str(session.get("draft_room_my_team") or session.get("simulator_my_team") or "")
+        team = str(session.get("room_your_team") or "")
     return f"{mode}|{league}|{team}"
 
 
 def clear_priority_overrides(session: dict[str, Any]) -> None:
     """Back to automatic positions and categories (the widgets refill from the automatic values)."""
-    for key in (POSITION_OVERRIDE_KEY, POSITION_WIDGET_KEY, POSITION_AUTO_SIG_KEY, CATEGORY_OVERRIDES_KEY):
+    for key in (POSITION_WIDGET_KEY, POSITION_AUTO_SIG_KEY):
         session.pop(key, None)
+    # Written as empty, not removed: the saved page state keeps the last value of a missing key.
+    session[POSITION_OVERRIDE_KEY] = False
+    session[CATEGORY_OVERRIDES_KEY] = {}
     for key in [k for k in list(session.keys()) if isinstance(k, str) and k.startswith(CATEGORY_WIDGET_PREFIX)]:
         session.pop(key, None)
 
@@ -90,6 +93,23 @@ def reset_overrides_if_context_changed(session: dict[str, Any], mode: str) -> bo
         return False
     clear_priority_overrides(session)
     return True
+
+
+def manual_positions(session: dict[str, Any], selected: list[str] | None) -> list[str]:
+    """Positions the user chose: recommendations are limited to them. Automatic ones only raise the score."""
+    return [str(p) for p in selected or []] if session.get(POSITION_OVERRIDE_KEY) else []
+
+
+def limit_to_positions(frame: Any, positions: list[str]) -> Any:
+    """Players who qualify at one of these positions (any eligibility, not only the primary position)."""
+    if not positions or frame is None or getattr(frame, "empty", True):
+        return frame
+    from draft_assistant_ranking import FLEX_CODES, player_position_tokens
+
+    want = {"DH" if p in FLEX_CODES else p for p in positions}
+    if "P" in want:
+        want |= {"SP", "RP"}
+    return frame[[bool(want & player_position_tokens(row)) for row in frame.to_dict("records")]].copy()
 
 
 def position_options_for(slot_cfg: dict[str, Any] | None) -> list[str]:
