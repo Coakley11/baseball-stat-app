@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import inspect
 import json
@@ -269,7 +271,7 @@ def trace_helper(
 
 
 def _b64_json(payload: Any) -> str:
-    return base64.b64encode(json.dumps(payload, default=str).encode("utf-8")).decode("ascii")
+    return base64.b64encode(redacted_json(payload, default=str).encode("utf-8")).decode("ascii")
 
 
 def render_callback_boundary_probe(st: Any, session: dict[str, Any]) -> None:

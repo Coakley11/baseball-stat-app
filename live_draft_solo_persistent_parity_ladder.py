@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import json
 import time
@@ -615,7 +617,7 @@ def try_parity_ladder_ldr_entry(st: Any, session: dict[str, Any], room: Any) -> 
 def render_parity_probe(st: Any, session: dict[str, Any]) -> None:
     meta = dict(session.get(PARITY_META_KEY) or {})
     log = list(session.get(PARITY_LOG_KEY) or [])
-    payload = json.dumps({"meta": meta, "log_tail": log[-50:]}, default=str)[:14000]
+    payload = redacted_json({"meta": meta, "log_tail": log[-50:]}, default=str)[:14000]
     b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     control = str(meta.get("control") or session.get(PARITY_CONTROL_KEY) or "")
     key = str(meta.get("widget_key") or "")

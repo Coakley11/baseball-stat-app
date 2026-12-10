@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import json
 import time
@@ -613,7 +615,7 @@ def render_transport_boundary_probe(st: Any, session: dict[str, Any]) -> None:
     if not transport_boundary_active(st, session):
         return
     summary = transport_summary(session)
-    payload = json.dumps(summary, default=str)[:14000]
+    payload = redacted_json(summary, default=str)[:14000]
     b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     run_n = int(session.get(TRANSPORT_SCRIPT_RUN_KEY) or 0)
     st.markdown(

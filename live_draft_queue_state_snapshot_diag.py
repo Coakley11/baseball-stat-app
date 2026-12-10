@@ -18,6 +18,8 @@ product add/sync/canonical-write sequence completes.
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import os
 import threading
@@ -318,7 +320,7 @@ def format_queue_gate_dom_attrs(obs: dict[str, Any] | None) -> str:
         "would_render": bool(row.get("queue_snapshot_renderer_would_render")),
         "early_return_reason": row.get("queue_snapshot_early_return_reason") or "",
     }
-    gate_json = json.dumps(compact, default=str).replace('"', "'")[:2000]
+    gate_json = redacted_json(compact, default=str).replace('"', "'")[:2000]
     return (
         f'data-sid="{safe(row.get("streamlit_session_id"))}" '
         f'data-paint-via="{safe(row.get("paint_via"))}" '
@@ -435,7 +437,7 @@ def format_queue_gate_preflight_dom_attrs(obs: dict[str, Any] | None) -> str:
         "intents_reached": bool(row.get("capture_stage1_diagnostic_intents_reached")),
         "ldr_entry_reached": bool(row.get("ldr_entry_reached")),
     }
-    preflight_json = json.dumps(compact, default=str).replace('"', "'")[:2000]
+    preflight_json = redacted_json(compact, default=str).replace('"', "'")[:2000]
     return (
         f'data-sid="{safe(row.get("streamlit_session_id"))}" '
         f'data-suite-sid="{safe(row.get("suite_sid"))}" '
@@ -731,7 +733,7 @@ def _persist_sid_snapshot(snap: dict[str, Any]) -> str:
         payload["post_mutation_added"] = dict(snap)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with _LOCK:
-        tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
+        tmp.write_text(redacted_json(payload, default=str), encoding="utf-8")
         os.replace(tmp, path)
     return str(path)
 
@@ -920,7 +922,7 @@ def render_queue_state_snapshot_probe(st: Any, session: dict[str, Any]) -> None:
         "post_mutation_added": post if str(post.get("phase") or "") == PHASE_POST_ADDED else {},
         "last": last,
     }
-    raw = json.dumps(payload, default=str)[:12000]
+    raw = redacted_json(payload, default=str)[:12000]
     safe = lambda s: str(s or "").replace('"', "'")[:120]
     # queues_equal: use explicit True check so False and missing stay 0; empty==empty is True.
     queues_equal_attr = "1" if baseline.get("queues_equal") is True else "0"

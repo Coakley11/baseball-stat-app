@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 from pathlib import Path
 
@@ -42,7 +44,7 @@ if result.passed_all:
     st.dataframe(callbacks, use_container_width=True)
     st.subheader("Last diagnostics")
     st.json(result.diag)
-    probe = json.dumps(
+    probe = redacted_json(
         {
             "passed": True,
             "callback_count": len(callbacks),
@@ -83,7 +85,7 @@ if result.callbacks:
     st.subheader("Received token history")
     st.dataframe(result.callbacks, use_container_width=True)
 
-probe = json.dumps(
+probe = redacted_json(
     {
         "passed": False,
         "callback_count": len(result.callbacks),

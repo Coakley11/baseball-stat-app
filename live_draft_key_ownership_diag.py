@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import inspect
 import json
@@ -273,7 +275,7 @@ def first_widget_registration_for_key(session_id: str) -> dict[str, Any] | None:
 
 
 def _b64_json(payload: Any) -> str:
-    return base64.b64encode(json.dumps(payload, default=str).encode("utf-8")).decode("ascii")
+    return base64.b64encode(redacted_json(payload, default=str).encode("utf-8")).decode("ascii")
 
 
 def ownership_payload_for_session(session: dict[str, Any]) -> dict[str, Any]:

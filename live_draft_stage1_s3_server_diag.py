@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -315,7 +317,7 @@ def build_s3_dom_payload(
             "unrouted_ledger_total_count": ledger_totals.get("unrouted_ledger_total_count"),
         },
     }
-    text = json.dumps(payload, default=str)
+    text = redacted_json(payload, default=str)
     payload["export_meta"]["payload_json_length"] = len(text)
     return payload
 
@@ -346,13 +348,13 @@ def build_s3_readiness_payload(session: dict[str, Any]) -> dict[str, Any]:
 
 def serialize_s3_dom_json(payload: dict[str, Any]) -> str:
     """Serialize without mid-string truncation; re-measure length on export_meta."""
-    text = json.dumps(payload, default=str)
+    text = redacted_json(payload, default=str)
     meta = payload.get("export_meta")
     if isinstance(meta, dict):
         meta["payload_json_length"] = len(text)
         meta["payload_complete"] = True
         meta["payload_truncated"] = False
-        text = json.dumps(payload, default=str)
+        text = redacted_json(payload, default=str)
         meta["payload_json_length"] = len(text)
     return text
 
@@ -373,7 +375,7 @@ def emit_s3_dom_ledger(st: Any, session: dict[str, Any]) -> None:
     )
     payload_text = serialize_s3_dom_json(payload)
     readiness = build_s3_readiness_payload(session)
-    readiness_text = json.dumps(readiness, default=str)
+    readiness_text = redacted_json(readiness, default=str)
     sid = _streamlit_session_id()
     st.markdown(
         f'<div id="{S3_READINESS_DOM_ID}" '

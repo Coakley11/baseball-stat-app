@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import json
 import time
@@ -134,7 +136,7 @@ def enable_bridge_transition_from_query(st: Any, session: dict[str, Any]) -> Non
 
 
 def _b64_json(payload: Any) -> str:
-    return base64.b64encode(json.dumps(payload, default=str).encode("utf-8")).decode("ascii")
+    return base64.b64encode(redacted_json(payload, default=str).encode("utf-8")).decode("ascii")
 
 
 def _streamlit_session_id() -> str:
@@ -790,8 +792,8 @@ def render_bridge_transition_probe(
         f'data-deadline-before="{str(args_before.get("timer_deadline") or "").replace(chr(34), chr(39))}" '
         f'data-token-after="{str(args_after.get("expire_token") or "").replace(chr(34), chr(39))}" '
         f'data-deadline-after="{str(args_after.get("timer_deadline") or "").replace(chr(34), chr(39))}" '
-        f'data-args-before="{json.dumps(args_before, default=str)[:4000].replace(chr(34), chr(39))}" '
-        f'data-args-after="{json.dumps(args_after, default=str)[:4000].replace(chr(34), chr(39))}" '
+        f'data-args-before="{redacted_json(args_before, default=str)[:4000].replace(chr(34), chr(39))}" '
+        f'data-args-after="{redacted_json(args_after, default=str)[:4000].replace(chr(34), chr(39))}" '
         f'data-python-room-present="{1 if py_present else 0}" '
         f'data-python-room-status="{_room_status(room).replace(chr(34), chr(39))}" '
         f'data-python-room-id="{_room_id(room).replace(chr(34), chr(39))}" '
@@ -807,9 +809,9 @@ def render_bridge_transition_probe(
         f'data-paired-transition-b64="{paired_b64}" '
         f'data-streamlit-session-id="{str(session.get(STREAMLIT_SESSION_ID_KEY) or "").replace(chr(34), chr(39))}" '
         f'data-script-run-counter="{int(session.get(SCRIPT_RUN_COUNTER_KEY) or 0)}" '
-        f'data-valid-events="{json.dumps(valid_events, default=str)[:4000].replace(chr(34), chr(39))}" '
+        f'data-valid-events="{redacted_json(valid_events, default=str)[:4000].replace(chr(34), chr(39))}" '
         f'data-stages="{chain.replace(chr(34), chr(39))}" '
-        f'data-room-status-log="{json.dumps(status_log[-24:], default=str)[:6000].replace(chr(34), chr(39))}" '
+        f'data-room-status-log="{redacted_json(status_log[-24:], default=str)[:6000].replace(chr(34), chr(39))}" '
         f'data-post-activation="{1 if session.get(ACTIVATED_KEY) else 0}" '
         f'data-widget-popped="{1 if session.get(POPPED_FOR_ACTIVE_KEY) else 0}" '
         f'></div>',

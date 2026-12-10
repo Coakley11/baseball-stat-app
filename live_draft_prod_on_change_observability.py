@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import inspect
 import time
 import uuid
@@ -195,7 +197,7 @@ def _emit_row(
     if extra:
         base.update(extra)
     try:
-        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{json.dumps(base, default=str)}", flush=True)
+        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{redacted_json(base, default=str)}", flush=True)
     except Exception:
         pass
     try:

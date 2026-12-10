@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import inspect
 import json
 import time
@@ -247,7 +249,7 @@ def render_pipeline_canary_probe(st: Any, session: dict[str, Any]) -> None:
     state = _pipeline_state(session)
     stages = dict(state.get("stages") or {})
     ctx = diagnostic_context_snapshot(st, session)
-    payload = json.dumps(
+    payload = redacted_json(
         {
             "canary_id": PIPELINE_CANARY_ID,
             "stages": stages,

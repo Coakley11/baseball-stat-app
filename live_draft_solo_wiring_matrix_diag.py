@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import json
 import time
@@ -457,7 +459,7 @@ def try_wiring_matrix_ldr_entry(st: Any, session: dict[str, Any], room: Any) -> 
 def render_wiring_matrix_probe(st: Any, session: dict[str, Any]) -> None:
     meta = dict(session.get(MATRIX_META_KEY) or {})
     log = list(session.get(MATRIX_LOG_KEY) or [])
-    payload = json.dumps({"meta": meta, "log_tail": log[-40:]}, default=str)[:12000]
+    payload = redacted_json({"meta": meta, "log_tail": log[-40:]}, default=str)[:12000]
     b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     cell = str(meta.get("cell") or "")
     key = str(meta.get("widget_key") or "")

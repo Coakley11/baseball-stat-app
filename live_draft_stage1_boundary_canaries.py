@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 from typing import Any
@@ -142,7 +144,7 @@ def _emit(
     if extra:
         row.update(extra)
     try:
-        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{json.dumps(row, default=str)}", flush=True)
+        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{redacted_json(row, default=str)}", flush=True)
     except Exception:
         pass
     note_stage1_event(

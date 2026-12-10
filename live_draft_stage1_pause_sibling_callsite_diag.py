@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import threading
 import time
@@ -99,7 +101,7 @@ def emit_sibling_callsite_marker(
         **q,
     }
     safe = lambda s: str(s or "").replace('"', "'")[:160]
-    blob = json.dumps(payload, default=str)[:8000].replace('"', "'")
+    blob = redacted_json(payload, default=str)[:8000].replace('"', "'")
     st.markdown(
         f'<div id="{CALLSITE_DOM_ID}" '
         f'data-event="SIBLING_CALLSITE_ENTRY" '

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -275,6 +277,6 @@ def render_stage1_fragment_identity_matrix(st: Any, session: dict[str, Any], roo
         st.markdown(
             f'<div id="solo-stage1-recommendation-fragment-identity" '
             f'data-impl-rev="{MATRIX_IDENTITY_IMPL_REV}" '
-            f'data-json="{json.dumps(rec_identity, default=str)[:12000].replace(chr(34), chr(39))}"></div>',
+            f'data-json="{redacted_json(rec_identity, default=str)[:12000].replace(chr(34), chr(39))}"></div>',
             unsafe_allow_html=True,
         )

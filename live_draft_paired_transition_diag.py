@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import hashlib
 import inspect
@@ -296,7 +298,7 @@ def paired_payload_for_session(session: dict[str, Any]) -> dict[str, Any]:
 
 
 def paired_transition_b64_for_session(session: dict[str, Any]) -> str:
-    return base64.b64encode(json.dumps(paired_payload_for_session(session), default=str).encode("utf-8")).decode(
+    return base64.b64encode(redacted_json(paired_payload_for_session(session), default=str).encode("utf-8")).decode(
         "ascii"
     )
 

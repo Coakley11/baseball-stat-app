@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import json
 from typing import Any
@@ -57,7 +59,7 @@ def try_serve_p6_diag_observer(st: Any) -> None:
         st.stop()
         return
     payload = build_observer_payload(run_id)
-    raw_json = json.dumps(payload, default=str)
+    raw_json = redacted_json(payload, default=str)
     if len(raw_json) > 240000:
         raw_json = raw_json[:240000]
     b64 = base64.b64encode(raw_json.encode("utf-8")).decode("ascii")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import hashlib
 import html
 import json
@@ -276,7 +278,7 @@ def render_cloud_runtime_fs_probe(st: Any) -> None:
         for k, v in attrs.items()
         if k != "id"
     )
-    json_blob = html.escape(json.dumps(payload, sort_keys=True, default=str), quote=True)
+    json_blob = html.escape(redacted_json(payload, sort_keys=True, default=str), quote=True)
     st.markdown(
         f"<!-- {PROBE_ELEMENT_ID} -->\n"
         f'<div id="{PROBE_ELEMENT_ID}" {attr_html} data-json="{json_blob}"></div>',
@@ -285,7 +287,7 @@ def render_cloud_runtime_fs_probe(st: Any) -> None:
 
 
 def payload_excludes_secrets(payload: dict[str, Any]) -> bool:
-    blob = json.dumps(payload, default=str).lower()
+    blob = redacted_json(payload, default=str).lower()
     forbidden = (
         "access_token",
         "refresh_token",
