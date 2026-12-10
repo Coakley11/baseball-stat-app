@@ -27,6 +27,9 @@ OPTION_LABELS = {0: "Immediately", 5: "In 5 seconds", 10: "In 10 seconds", 30: "
 # A countdown nobody started (commissioner gone) stops showing after this long past zero.
 STALE_AFTER_SEC = 120.0
 FIRED_KEY = "_shared_start_countdown_fired"
+# The start at zero is one save; if someone else saved first (a guest leaving) it is tried again, a few times only.
+RETRY_AFTER_SEC = 6.0
+MAX_TRIES = 3
 
 
 def countdown_state(room: dict[str, Any] | None, *, now: float | None = None) -> dict[str, Any] | None:
@@ -132,14 +135,27 @@ def cancel_start_countdown(session: dict[str, Any]) -> tuple[bool, str]:
 
 def should_fire_start(session: dict[str, Any], room: dict[str, Any] | None, *, is_host: bool,
                       now: float | None = None) -> bool:
-    """True once per countdown, in the commissioner's session, when it has reached zero."""
+    """True in the commissioner's session when the countdown has reached zero: once, and again every
+    RETRY_AFTER_SEC (MAX_TRIES in all) while the stored room still has not started. The start itself only acts on a
+    ``not_started`` room, so trying again can never start a draft twice."""
     state = countdown_state(room, now=now)
     if not is_host or state is None or not state["expired"]:
         return False
-    if session.get(FIRED_KEY) == state["id"]:
+    now = time.time() if now is None else float(now)
+    fired = session.get(FIRED_KEY)
+    fired = fired if isinstance(fired, dict) and fired.get("id") == state["id"] else {"id": state["id"], "tries": 0, "at": 0.0}
+    if fired["tries"] >= MAX_TRIES or (fired["tries"] and now - fired["at"] < RETRY_AFTER_SEC):
         return False
-    session[FIRED_KEY] = state["id"]
+    session[FIRED_KEY] = {"id": state["id"], "tries": fired["tries"] + 1, "at": now}
     return True
+
+
+def start_gave_up(session: dict[str, Any], room: dict[str, Any] | None, *, now: float | None = None) -> bool:
+    """Every try was used and the room still has not started."""
+    state, fired = countdown_state(room, now=now), session.get(FIRED_KEY)
+    now = time.time() if now is None else float(now)
+    return bool(state and state["expired"] and isinstance(fired, dict) and fired.get("id") == state["id"]
+                and fired["tries"] >= MAX_TRIES and now - fired["at"] >= RETRY_AFTER_SEC)
 
 
 def clear_countdown_on_start(room: dict[str, Any]) -> None:

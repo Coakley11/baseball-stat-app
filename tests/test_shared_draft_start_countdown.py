@@ -93,6 +93,37 @@ class CountdownTests(unittest.TestCase):
         self.assertTrue(cd.should_fire_start(host, room, is_host=True, now=101.0))
         self.assertFalse(cd.should_fire_start(host, room, is_host=True, now=102.0))  # once per countdown
 
+    def test_a_start_that_lost_a_race_is_tried_again_a_few_times_then_given_up(self) -> None:
+        room = {"status": "not_started", cd.COUNTDOWN_KEY: {"id": "c1", "starts_at": 100.0, "seconds": 5}}
+        host: dict = {}
+        fired = [t for t in range(100, 140) if cd.should_fire_start(host, room, is_host=True, now=float(t))]
+        self.assertEqual(fired, [100, 106, 112])
+        self.assertFalse(cd.start_gave_up(host, room, now=113.0))
+        self.assertTrue(cd.start_gave_up(host, room, now=118.0))
+        started = {**room, "status": "in_progress"}
+        self.assertFalse(cd.should_fire_start({}, started, is_host=True, now=120.0))  # never a second start
+        self.assertFalse(cd.start_gave_up(host, started, now=120.0))
+
+    def test_at_zero_the_draft_does_not_start_when_a_manager_has_left(self) -> None:
+        from unittest import mock
+
+        import live_draft_setup_ui as ui
+
+        class Rerun(Exception):
+            pass
+
+        room = {"status": "not_started", cd.COUNTDOWN_KEY: {"id": "c1", "starts_at": 1.0, "seconds": 5}}
+        room[cd.COUNTDOWN_KEY]["starts_at"] = __import__("time").time() - 1
+        st, start, session = mock.Mock(), mock.Mock(), {}
+        st.rerun.side_effect = Rerun
+        with mock.patch.object(ui, "start_button_disabled", return_value=(True, "Waiting for Team C.")), \
+                mock.patch.object(cd, "cancel_start_countdown", return_value=(True, "")) as cancel, \
+                self.assertRaises(Rerun):
+            ui._render_start_countdown(st, session, room, is_host=True, on_start=start)
+        start.assert_not_called()
+        cancel.assert_called_once()
+        self.assertIn("Waiting for Team C.", session["_shared_start_countdown_error"])
+
     def test_refresh_resumes_the_same_countdown(self) -> None:
         room = {"status": "not_started", cd.COUNTDOWN_KEY: {"id": "c1", "starts_at": 100.0, "seconds": 30}}
         # A new session (after refresh) reads the stored room and fires at zero.

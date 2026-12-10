@@ -864,7 +864,13 @@ def _render_start_countdown(st: Any, session: dict[str, Any], room: dict[str, An
                             on_start: Callable[[], None] | None) -> bool:
     """The live countdown, if one is scheduled. True when it was drawn (no Start button then)."""
     try:
-        from shared_draft_start_countdown import countdown_html, countdown_state, should_fire_start
+        from shared_draft_start_countdown import (
+            cancel_start_countdown,
+            countdown_html,
+            countdown_state,
+            should_fire_start,
+            start_gave_up,
+        )
     except ImportError:
         return False
     state = countdown_state(room)
@@ -887,11 +893,39 @@ def _render_start_countdown(st: Any, session: dict[str, Any], room: dict[str, An
             st.caption("The commissioner started the countdown. The draft begins for everyone at zero.")
         _countdown_watch(st, session, room, is_host=is_host, on_start=on_start)
         return True
-    if is_host and on_start is not None and should_fire_start(session, room, is_host=True):
-        on_start()  # the existing Start path, once per countdown
-        st.rerun()
-    st.info("Starting the draft…" if is_host else "Starting the draft — waiting for the commissioner's room…")
+    if is_host and on_start is not None:
+        blocked, why = start_button_disabled(session)
+        if not blocked and start_gave_up(session, room):
+            blocked, why = True, "the room kept changing. Press Start again."
+        if blocked:  # e.g. a manager left during the countdown
+            cancel_start_countdown(session)
+            session["_shared_start_countdown_error"] = f"The draft did not start: {why or 'the room is not ready.'}"
+            st.rerun()
+        if should_fire_start(session, room, is_host=True):
+            on_start()  # the existing Start path
+            st.rerun()
+
+        st.info("Starting the draft…")
+        _retry_start_watch(st, session)
+        return True
+    st.info("Starting the draft — waiting for the commissioner's room…")
     return True
+
+
+def _retry_start_watch(st: Any, session: dict[str, Any]) -> None:
+    """Re-draw the lobby when the next try is due (a start that lost a race to another save)."""
+    from shared_draft_start_countdown import FIRED_KEY, RETRY_AFTER_SEC
+
+    due = float((session.get(FIRED_KEY) or {}).get("at") or 0) + RETRY_AFTER_SEC
+
+    @st.fragment(run_every=1.0)
+    def _tick() -> None:
+        import time as _time
+
+        if _time.time() >= due:
+            st.rerun()
+
+    _tick()
 
 
 def _countdown_watch(st: Any, session: dict[str, Any], room: dict[str, Any], *, is_host: bool,
