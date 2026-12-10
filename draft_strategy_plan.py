@@ -100,6 +100,13 @@ def available_pool(session: dict[str, Any], pool: pd.DataFrame | None, profile: 
     return out.reset_index(drop=True)
 
 
+def whole_pool(pool: pd.DataFrame | None) -> pd.DataFrame:
+    """Every player, best first: a plan for a future draft does not leave out who is on a team in today's league."""
+    if not isinstance(pool, pd.DataFrame) or pool.empty:
+        return pd.DataFrame()
+    return (pool.sort_values(SCORE_COL, ascending=False, kind="mergesort") if SCORE_COL in pool.columns else pool).reset_index(drop=True)
+
+
 def positional_depth(available: pd.DataFrame) -> list[dict[str, Any]]:
     """Per position: how many of the top remaining players play it, and the best one left."""
     if available is None or available.empty or "Primary Position" not in available.columns:

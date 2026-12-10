@@ -149,6 +149,7 @@ _WORKFLOW_KEYS = (
     "draft_queue_adaptive",
     "_draft_strategy_loaded",
     "selected_draft_strategy_id",
+    "ami_voice_notice_seen",
     "draft_archive_teams",
     "active_draft_archive_id",
     "fantasy_league_context_state",

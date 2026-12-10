@@ -451,7 +451,7 @@ def propose_objectives(session: MutableMapping[str, Any], question: str, dataset
         window = ""
     p.objectives = merged.to_prefs()
     p.preview = merged.lines(window)
-    p.before = "; ".join(ln.replace("**", "") for ln in current.lines()) if not current.empty() else ""
+    p.before = "; ".join(f"{title}: {', '.join(items)}" for title, items in current.groups()) if not current.empty() else ""
     p.text = "; ".join(ln.replace("**", "") for ln in new.lines())
     session[PROPOSAL_KEY] = p.to_dict()
     session.pop(RESULT_KEY, None)
@@ -759,7 +759,8 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
             if stored.to_prefs() != want.to_prefs():
                 return done(False, f"Saved to {p.strategy_name}, but reading it back the objectives don't match. "
                                    "Check them on Draft Strategy · PRO.", partial=True)
-            return done(True, f"Saved to {p.strategy_name} and checked: " + " ".join(stored.lines()))
+            return done(True, f"Saved to {p.strategy_name} and checked: " + "; ".join(
+                f"{title}: {', '.join(items)}" for title, items in stored.groups()) + ".")
         if p.kind == QUEUE:
             # Read the saved strategy back and report what is actually stored (2026-12-08: never report every
             # change as saved unless it is).

@@ -103,6 +103,22 @@ class Objectives:
                    places(p.get("obj_positions")), places(p.get("obj_eligible")))
 
     # --------------------------------------------------------------------------------------------- describing
+    def groups(self, window: int = 0) -> list[tuple[str, list[str]]]:
+        """The saved objectives in short groups, without the method behind them (``lines`` has that)."""
+        out = [
+            ("Requirements", [f"Minimum games per season: {v:g}" if k == "G" else f"Minimum individual {k}: {fmt_rate(v)}"
+                              for k, v in self.requirements.items()]
+             + ([f"Positions allowed: {', '.join(self.eligible)}"] if self.eligible else [])),
+            ("Priorities", list(self.prioritize) + [f"Improving {c} production" for c in self.improving]
+             + ([f"Positions: {', '.join(self.positions)}"] if self.positions else [])
+             + (["Reliable playing time"] if self.reliable else [])),
+            ("Maintain reasonable production", list(self.keep)),
+            ("Team objectives", [f"Target {k}: {fmt_rate(v) if k in RATE else f'{v:g}'}" for k, v in self.team_targets.items()]
+             + (["Balanced category production"] if self.team_balance or self.balance else [])),
+            ("Research settings", [f"{window}-season window"] if window else []),
+        ]
+        return [(title, items) for title, items in out if items]
+
     def lines(self, window_phrase: str = "") -> list[str]:
         """One plain line per condition, each saying what it applies to."""
         basis = f" over {window_phrase}" if window_phrase else ""

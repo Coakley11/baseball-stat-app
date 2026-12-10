@@ -183,21 +183,16 @@ def _with_objective_cats(cats: list[str], profile: StrategyProfile) -> list[str]
 
 
 def objectives_line(profile: StrategyProfile) -> str:
-    """Which objectives this answer used, and whether they are saved or temporary."""
-    o = profile.saved_objectives
-    if o is None and profile.floors_source != "coaching":
-        return ""
+    """A temporary condition this answer used instead of the saved one. The saved objectives are not repeated under
+    every answer: the panel shows them once ("Strategy objectives — <name>", owner 2026-12-10)."""
     from ami_assistant import strategy_objectives as so
 
     bits = []
-    if o is not None:
-        bits.append(f"Using **{profile.name}**'s saved objectives: " + "; ".join(
-            ln.replace("**", "") for ln in o.lines()))
     if profile.floors_source == "coaching" and profile.floors:
         temp = ", ".join(f"{'AVG' if k == 'BA' else k} ≥ {so.fmt_rate(v)}" for k, v in profile.floors.items())
         bits.append(f"This conversation's temporary condition ({temp}) is used instead of a saved requirement — "
                     "not saved.")
-    return "_" + " ".join(bits) + "_"
+    return "_" + " ".join(bits) + "_" if bits else ""
 
 
 def team_basis(session: Mapping[str, Any] | None) -> tuple[list[str], str]:
