@@ -65,12 +65,12 @@ class WaitingLobbyReadTests(unittest.TestCase):
 
         session = {ACTIVE_SHARED_ROOM_CODE_KEY: "AB12CD"}
         for _ in range(3):
-            refresh_shared_lobby_authority(session, store=self.store, force_poll=False)
+            refresh_shared_lobby_authority(session, store=self.store, force_poll=True)
         self.assertEqual(self.gets, 1)
         self.row["revision"] = 4
         self.row["shared_room_json"]["participants"]["b"] = {"assigned_team": "Team B"}
         srs._request("PATCH", srs._TABLE, json_body={})  # another manager on this server claims a team
-        doc = refresh_shared_lobby_authority(session, store=self.store, force_poll=False)
+        doc = refresh_shared_lobby_authority(session, store=self.store, force_poll=True)
         self.assertEqual((self.gets, set(doc["participants"])), (2, {"a", "b"}))
 
     def test_a_read_that_a_write_overtook_is_not_kept(self) -> None:
