@@ -651,6 +651,9 @@ def conflict_label(path: tuple[str, ...] | list[str]) -> str:
 # --- in-flight widget edits ----------------------------------------------------------------
 
 _NAV_WIDGET_KEYS = frozenset({"main_sidebar_page", "active_page", "_mobile_quick_nav_select"})
+# The Suite's sign-in, sign-up and password forms. Typing an email and password is not workspace work: kept through a
+# restore it marked the session as holding unsaved changes, and every sign-in rewrote the whole account (QA 2026-12-10).
+_AUTH_WIDGET_PREFIX = "suite_auth_"
 
 
 def widget_edits_this_run() -> dict[str, Any]:
@@ -673,7 +676,7 @@ def widget_edits_this_run() -> dict[str, Any]:
             if meta is None or "trigger" in str(getattr(meta, "value_type", "")):
                 continue
             key = id_to_key.get(wid)
-            if not key or key in _NAV_WIDGET_KEYS or _is_ephemeral_widget_key(key):
+            if not key or key in _NAV_WIDGET_KEYS or key.startswith(_AUTH_WIDGET_PREFIX) or _is_ephemeral_widget_key(key):
                 continue
             if not inner._widget_changed(wid):
                 continue
