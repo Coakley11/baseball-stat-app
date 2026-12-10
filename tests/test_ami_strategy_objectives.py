@@ -83,7 +83,7 @@ class Conversation(_Store):
                 avg = float("0" + line.split(" AVG")[0].split("· ")[-1])
                 self.assertGreaterEqual(avg, 0.26, line)  # the requirement is applied
         r = self.ask("Does José Ramírez fit my strategy?")
-        self.assertRegex(r.answer, r"^\*\*(?:Yes|Mostly|Partly|No) — José Ramírez")  # a direct verdict
+        self.assertRegex(r.answer, r"^\*\*(?:Yes|Mostly|Partly|No) — Jos[eé] Ram[ií]rez")  # a direct verdict
         saved_high = so.Objectives(requirements={"AVG": 0.4})
         work.edit(self.s, "G", v2.set_preferences, {"obj_require": saved_high.to_prefs()["obj_require"]})
         work.save(self.s, "G")
@@ -134,6 +134,31 @@ class QueueIsNotARoster(unittest.TestCase):
         self.assertEqual((players, label), (["Aaron Judge", "Juan Soto"], so.TEAM_DRAFTED))
         with mock.patch("ami_assistant.tools.draft._snapshot", return_value=({}, None)):
             self.assertEqual(sr.team_basis({})[1], so.TEAM_QUEUE)
+
+
+class OwnerSentenceTests(unittest.TestCase):
+    """2026-12-10: lists after one verb, "home runs" without "runs", balanced team production, positions."""
+
+    def got(self, text: str) -> dict:
+        return {k: v for k, v in so.parse(text).to_prefs().items() if v is not None}
+
+    def test_the_whole_set_in_one_sentence(self) -> None:
+        self.assertEqual(self.got(
+            "I want my strategy to only consider players with a batting average of at least .250 and at least 120 games per season, "
+            "prioritize AVG and RBI, keep HR, R, SB and OPS at a reasonable level, prefer players whose home runs are improving, and "
+            "target a team batting average of .275 with balanced team production."),
+            {"obj_require": ["G>=120", "AVG>=0.25"], "obj_prioritize": ["RBI", "AVG"], "obj_keep": ["HR", "R", "SB", "OPS"],
+             "obj_improving": ["HR"], "obj_team": ["AVG>=0.275", "balance"]})
+
+    def test_lists(self) -> None:
+        self.assertEqual(set(self.got("my strategy should prioritize HR, RBI, steals")["obj_prioritize"]), {"HR", "RBI", "SB"})
+        self.assertEqual(self.got("prefer players whose RBI are improving"), {"obj_improving": ["RBI"]})
+
+    def test_positions_allowed_and_wanted(self) -> None:
+        self.assertEqual(self.got("my strategy should prioritize shortstops and first basemen"), {"obj_positions": ["1B", "SS"]})
+        self.assertEqual(self.got("my strategy should only consider first base, second base, shortstop, third base and outfield"),
+                         {"obj_eligible": ["1B", "2B", "3B", "SS", "OF"]})
+        self.assertEqual(self.got("my strategy should prioritize catchers and RBI"), {"obj_positions": ["C"], "obj_prioritize": ["RBI"]})
 
 
 if __name__ == "__main__":

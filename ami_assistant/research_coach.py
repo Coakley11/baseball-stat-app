@@ -32,7 +32,7 @@ _POS = [
     ("2B", r"\bsecond[\s-]*base(?:man|men)?\b|\b2B\b"),
     ("3B", r"\bthird[\s-]*base(?:man|men)?\b|\b3B\b"),
     ("SS", r"\bshort[\s-]*stops?\b|\bSS\b"),
-    ("OF", r"\bout[\s-]*field(?:ers?)?\b|\b(?:left|center|centre|right)[\s-]*field(?:ers?)?\b|\bOFs?\b"),
+    ("OF", r"\bout[\s-]*field(?:ers?)?\b|\b(?:left|center|centre|right)[\s-]*field(?:ers?)?\b|(?-i:\bOFs?\b)"),  # capitals only: "which of these" is no outfielder
     ("DH", r"\bdesignated hitters?\b|\bDHs?\b"),
 ]
 _STAT = [
