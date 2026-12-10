@@ -27,6 +27,10 @@ PHASE_KEY = "_solo_early_bridge_phase"
 
 
 def _qp_flag(st: Any, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     try:
         from live_draft_cloud_diagnostics import _qp_flag as _flag
 

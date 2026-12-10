@@ -9,6 +9,8 @@ import pytest
 
 # Subprocesses that tests start inherit this, so none of them can reach a real sibling Command Center store.
 os.environ["SUITE_STORAGE_ISOLATED"] = "1"
+# The tests of the address-bar diagnostics need them; a hosted app does not set this (url_diagnostics).
+os.environ["BASEBALL_URL_DIAGNOSTICS"] = "1"
 
 
 @pytest.fixture(autouse=True)

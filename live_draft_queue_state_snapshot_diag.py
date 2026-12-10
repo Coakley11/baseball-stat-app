@@ -50,6 +50,10 @@ _LOCK = threading.Lock()
 
 
 def _qp_flag(st: Any, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     try:
         from live_draft_cloud_diagnostics import _qp_flag as _flag
 
@@ -141,6 +145,10 @@ def _truthy_flag(value: Any) -> bool:
 
 def _query_params_raw(st: Any | None, name: str) -> tuple[bool, str]:
     """Read st.query_params only — no st.context.url fallback."""
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return (False, "")
     if st is None:
         return False, ""
     try:
@@ -171,6 +179,10 @@ def _query_params_raw(st: Any | None, name: str) -> tuple[bool, str]:
 
 
 def _context_url_raw(st: Any | None, name: str) -> tuple[bool, str]:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return (False, "")
     if st is None:
         return False, ""
     try:

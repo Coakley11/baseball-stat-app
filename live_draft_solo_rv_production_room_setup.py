@@ -21,6 +21,10 @@ RV1_SETUP_OWNER_KEY = "_solo_rv_rv1_production_setup_owner"
 
 
 def _qp_get(st: Any, key: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(key):
+        return ""
     try:
         from live_draft_solo_rv_binding_ladder import _qp_get as _g
 

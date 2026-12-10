@@ -25,6 +25,10 @@ RV_LEDGER_KEY = "_solo_rv_binding_ladder_ledger"
 
 
 def _qp_get(st: Any, key: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(key):
+        return ""
     try:
         from live_draft_solo_parity_p6_persistent_diag import _qp_get as _g
 

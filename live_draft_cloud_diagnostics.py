@@ -28,6 +28,10 @@ def _qp_from_context_url(st: Any, name: str) -> str:
     Streamlit fragments and suite_sid writes can leave query_params incomplete
     while the browser/iframe URL still carries diagnostic intents.
     """
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     try:
         from urllib.parse import parse_qs, urlparse
 
@@ -48,6 +52,10 @@ def _qp_from_context_url(st: Any, name: str) -> str:
 
 
 def _qp_get(st: Any, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     raw = None
     try:
         raw = getattr(st, "query_params", None)
@@ -76,6 +84,10 @@ def _qp_get(st: Any, name: str) -> str:
 
 
 def _qp_flag(st: Any, name: str) -> bool:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return False
     return _qp_get(st, name).lower() in ("1", "true", "yes", "on")
 
 

@@ -10,6 +10,10 @@ VALID_DIAG_VARIANTS = frozenset({"with_help", "no_help"})
 
 
 def _qp_get(st: Any | None, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     try:
         from live_draft_cloud_diagnostics import _qp_get as _get
 

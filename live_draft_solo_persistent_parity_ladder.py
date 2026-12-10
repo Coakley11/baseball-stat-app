@@ -33,6 +33,10 @@ VALID = frozenset({"P0", "P1", "P2", "P3", "P4", "P5", "P6"})
 
 
 def _qp_get(st: Any | None, name: str) -> str:
+    from url_diagnostics import blocked
+
+    if blocked(name):
+        return ""
     if st is None:
         return ""
     try:

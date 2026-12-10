@@ -1,54 +1,65 @@
-"""Everything in static/ is public once the app serves it, and the repository is public too: what lands there stays published.
+"""Everything in static/ is public, and the repository is public too: what lands there stays published.
 
-Approach from Music's guard (cand/static-dir-guard-20261210). It fails when a file type nobody decided on appears, when a
-served file holds something that looks like a credential or a personal address, and when the folder is missing (a guard that
-checks nothing protects nothing). A new type is added to ALLOWED in the same commit as the file, so it gets reviewed.
+Only the files named in public_static.APPROVED may be there. On top of that their text is checked for credentials, session data
+and personal addresses, so an approved note cannot turn into a leak. Approach from Music's guard
+(cand/static-dir-guard-20261210).
 """
 import re
 from pathlib import Path
 
+import public_static as ps
+import url_diagnostics
+
 ROOT = Path(__file__).resolve().parents[1]
-SERVED = sorted(p for p in (ROOT / "static").rglob("*") if p.is_file() and p.name not in (".gitignore", ".gitkeep"))
-ALLOWED = {".png", ".webp", ".svg", ".md"}
-PROBE = "static/s3_oob/__repo_static_probe_v1.json"  # a fixed test file, read by cloud_runtime_fs_probe
 NEVER = {
     "private key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
     "secret key": r"\bsk-[A-Za-z0-9_-]{20,}|\bsb_secret_[A-Za-z0-9_-]{10,}",
     "GitHub token": r"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}",
     "JWT": r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.",
     "assigned credential": r"(?i)\b(?:api[_-]?key|secret|password|passwd|token)\s*[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+_-]{12,}",
+    "session or account id": r"(?i)\b(?:session_id|suite_sid|user_id|account_id|workspace_id)\b",
     "email address": r"\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org))[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
 }
 
 
-def problems(path: Path) -> list[str]:
-    out = [] if path.suffix.lower() in ALLOWED else [f"type {path.suffix or '(none)'} is not on the allowed list"]
-    if path.suffix.lower() not in {".png", ".webp"}:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        out += [f"looks like it holds a {what}" for what, pattern in NEVER.items() if re.search(pattern, text)]
-    return out
+def private(path: Path) -> list[str]:
+    if path.suffix.lower() == ".png":
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [what for what, pattern in NEVER.items() if re.search(pattern, text)]
 
 
-def test_the_folder_is_really_checked():
-    assert SERVED
+def test_only_approved_files_are_public():
+    assert ps.unexpected() == []
+    assert all((ROOT / f).is_file() for f in ps.APPROVED), "the list names files that are gone"
 
 
-def test_nothing_private_is_served():
-    found = {p.relative_to(ROOT).as_posix(): problems(p) for p in SERVED if p.relative_to(ROOT).as_posix() != PROBE}
-    assert {name: why for name, why in found.items() if why} == {}
+def test_no_approved_file_holds_anything_private():
+    assert {f: private(ROOT / f) for f in ps.APPROVED if private(ROOT / f)} == {}
 
 
 def test_the_guard_catches_what_it_is_for(tmp_path):
-    for name, text in {"a.pem": "x", "b.json": "{}", "c.md": "api_key = abcdefghijkl1234", "d.md": "write to someone@mail.net",
-                       "e.svg": "-----BEGIN RSA PRIVATE KEY-----", "f.md": "eyJ" + "a" * 24 + "." + "b" * 24 + ".c"}.items():
-        (tmp_path / name).write_text(text)
-        assert problems(tmp_path / name), name
+    (tmp_path / "static" / "branding").mkdir(parents=True)
+    bad = {"branding/secrets.toml": "x", "branding/users.csv": "a,b", "export.sql": "insert", "app.log": "x", "logo copy.png": "x",
+           "branding/state.json": "{}", "key.pem": "x", ".env": "x"}
+    for name, text in bad.items():
+        (tmp_path / "static" / name).write_text(text)
+    assert len(ps.unexpected(tmp_path)) == len(bad)
+    for i, text in enumerate(("api_key: AKIA1234567890ABCDEF", "jane.doe@mailhost.net", "-----BEGIN RSA PRIVATE KEY-----",
+                              "eyJ" + "a" * 24 + "." + "b" * 24 + ".c", '{"streamlit": 1, "session_id": "x"}', "sb_secret_abcdefghijkl")):
+        (tmp_path / f"{i}.md").write_text(text)
+        assert private(tmp_path / f"{i}.md"), text
     (tmp_path / "ok.md").write_text("The approved artwork. Questions: team@example.com")
-    assert problems(tmp_path / "ok.md") == []
+    assert private(tmp_path / "ok.md") == []
 
 
-def test_this_app_serves_its_static_folder():
-    assert "enableStaticServing = true" in (ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+def test_old_diagnostic_files_are_removed_and_nothing_else(tmp_path):
+    for name in ("s3_oob/0123456789abcdef.json", "s3_oob/x.json.tmp", "queue_state/some-session.json", "s3_oob/__repo_static_probe_v1.json",
+                 "branding/daniel_ai_suite.png", "branding/other.json"):
+        (tmp_path / "static" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "static" / name).write_text("{}")
+    assert ps.remove_old_diagnostics(tmp_path) == 3
+    assert ps.unexpected(tmp_path) == ["static/branding/other.json"]
 
 
 def test_the_app_writes_no_files_into_the_public_folder():
@@ -56,5 +67,30 @@ def test_the_app_writes_no_files_into_the_public_folder():
     import live_draft_stage1_s3_oob_snapshot as oob
 
     for root in (queue_diag.snapshot_static_root(), oob.oob_snapshot_root()):
-        assert "static" not in root.parts, root
-    assert "repo_static_probe" in (ROOT / PROBE).read_text(encoding="utf-8") and (ROOT / PROBE).stat().st_size < 1000
+        assert ROOT not in root.parents, root
+
+
+def test_a_visitor_cannot_switch_diagnostics_on(monkeypatch):
+    """Through every reader of the address: the parameter and the full address behind it."""
+    import live_draft_cloud_diagnostics as cloud
+    import live_draft_queue_state_snapshot_diag as queue_diag
+    import live_draft_solo_component_diagnostics as solo
+
+    names = ("solo_component_diag", "solo_stage1_parent_boundary", "solo_delivery_diag", "ld_canary")
+    url = "https://app.example.com/?" + "&".join(f"{n}=1" for n in names)
+    st = type("St", (), {"query_params": {n: "1" for n in names} | {"active_page": "Home"}, "context": type("C", (), {"url": url})()})()
+    assert solo.solo_component_diag_enabled(st, {}) and queue_diag.queue_state_snapshot_diag_enabled(st, {})
+    monkeypatch.delenv("BASEBALL_URL_DIAGNOSTICS")
+    assert not solo.solo_component_diag_enabled(st, {})
+    assert not queue_diag.queue_state_snapshot_diag_enabled(st, {})
+    assert not any(cloud._qp_flag(st, n) or cloud._qp_from_context_url(st, n) for n in names)
+    assert cloud._qp_get(st, "active_page") == "Home"
+    assert not url_diagnostics.blocked("solo_expire_token")
+
+
+def test_every_reader_of_the_address_asks_first():
+    """Each diagnostics module has its own small reader; a new one must ask url_diagnostics too."""
+    for path in ROOT.glob("live_draft*.py"):
+        text = path.read_text(encoding="utf-8")
+        for m in re.finditer(r"^def _qp_(?:flag|get|from_context_url)\(.*\n", text, re.M):
+            assert "blocked(" in text[m.end():m.end() + 900], f"{path.name}: {m.group(0).strip()}"
