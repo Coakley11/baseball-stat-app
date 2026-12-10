@@ -6,8 +6,26 @@ from pathlib import Path
 LOGO = Path(__file__).resolve().parent / "static" / "branding" / "daniel_ai_suite.png"
 
 @lru_cache(maxsize=1)
-def suite_logo_uri():
+def _embedded_logo():
     return "data:image/png;base64," + b64encode(LOGO.read_bytes()).decode("ascii")
+
+def _static_files_served():
+    try:
+        import streamlit as st
+
+        return bool(st.get_option("server.enableStaticServing"))
+    except Exception:
+        return False
+
+def suite_logo_uri():
+    """The artwork's address, so the browser loads the file once and the page text stays small.
+
+    Embedded, it put 1.57 million characters into a markdown block that the browser parsed again at every background
+    refresh: a Shared Draft lobby kept the browser fully busy and a click took 12-17 s to show (QA 2026-12-10).
+    Embedded only where the app does not serve its static folder."""
+    if _static_files_served():
+        return "app/static/branding/" + LOGO.name + "?v=" + str(LOGO.stat().st_size)
+    return _embedded_logo()
 
 def render_suite_logo(target, *, placement="sidebar"):
     """Full readable wordmark on a white surface, preserving original proportions."""

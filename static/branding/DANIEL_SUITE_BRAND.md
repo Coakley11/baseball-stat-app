@@ -8,8 +8,10 @@ are separate and must remain intact.
 `daniel_ai_suite_icon.svg` is a small viewport derivative referencing the same
 PNG: it crops the wordmark below the D, tiles, AI badge and star. It does not
 redraw or recompress the approved artwork and avoids a second large bitmap.
-The rendering helper embeds the local PNG for Streamlit; it makes no requests
-to external image hosts. Main login/hub locations use the full wordmark;
+The rendering helper loads the local PNG from the app's own static folder
+(`server.enableStaticServing = true`) and embeds it only where that is off: the
+embedded picture is 1.57 million characters that the browser parses again at
+every refresh. It makes no requests to external image hosts. Main login/hub locations use the full wordmark;
 sidebars use the compact icon with an accessible suite label.
 
 Changes are presentation only. Authentication, database configuration, workspace
