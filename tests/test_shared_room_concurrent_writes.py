@@ -78,7 +78,7 @@ def _doc(pick: int = 0) -> dict:
     return d
 
 
-class ConcurrentWriteTests(unittest.TestCase):
+class _RoomCase(unittest.TestCase):
     def setUp(self) -> None:
         self.table = FakeTable()
         p = mock.patch.object(cloud, "_request", side_effect=self.table.request)
@@ -110,6 +110,8 @@ class ConcurrentWriteTests(unittest.TestCase):
     def _texts(self) -> list[str]:
         return [m["text"] for m in self.store.load(CODE)["chat"]["messages"]]
 
+
+class ConcurrentWriteTests(_RoomCase):
     def test_a_write_that_matched_no_row_is_a_conflict_not_a_success(self) -> None:
         mine = bump_revision(self.store.load(CODE))
         mine["room"]["status"] = "paused"
@@ -151,6 +153,128 @@ class ConcurrentWriteTests(unittest.TestCase):
         before = self.table.full_loads
         self.assertTrue(self.store.save_if_revision(mine, expected_revision=1)[0])
         self.assertEqual(self.table.full_loads, before)
+
+
+class IntendedActionTests(_RoomCase):
+    """After a lost race the action itself still happens once, or the person is told it did not."""
+
+    def _signed_in(self, who="host"):
+        return {"draft_room_participant_id": who, "active_shared_draft_room_code": CODE}
+
+    def _patched_chat(self):
+        return (mock.patch.object(chat, "_active_room_code", return_value=CODE),
+                mock.patch("draft_room_shared_state.get_shared_room_store", return_value=self.store),
+                mock.patch.object(chat, "_is_authenticated_league_session", return_value=True),
+                mock.patch.object(chat, "_resolve_author", return_value=("host", "Host", "A")),
+                mock.patch.object(chat, "_viewer_participant_id", return_value="host"))
+
+    def _post(self, text):
+        ps = self._patched_chat()
+        for p in ps:
+            p.start()
+        try:
+            return chat.append_live_draft_chat_message(self._signed_in(), text)
+        finally:
+            for p in ps:
+                p.stop()
+
+    def test_a_message_whose_reply_was_lost_is_not_posted_twice(self) -> None:
+        real = self.store.save_if_revision
+        calls = []
+
+        def lost_reply(*a, **k):
+            out = real(*a, **k)
+            if not calls:
+                calls.append(1)
+                raise RuntimeError("connection reset")  # it was stored; only the answer got lost
+            return out
+
+        with mock.patch.object(self.store, "save_if_revision", side_effect=lost_reply):
+            ok, err = self._post("once")
+        self.assertTrue(ok, err)
+        self.assertEqual(self._texts(), ["once"])
+
+    def test_a_message_that_cannot_be_saved_is_reported_and_stays_in_the_box(self) -> None:
+        import live_draft_chat_ui as ui
+
+        session = self._signed_in()
+        ps = self._patched_chat()
+        for p in ps:
+            p.start()
+            self.addCleanup(p.stop)
+        with mock.patch.object(self.store, "save_if_revision", side_effect=RuntimeError("down")), \
+                mock.patch.object(chat.time, "sleep"):
+            self.assertFalse(ui._post_message(None, session, "please keep me"))
+        self.assertTrue(session["_live_draft_chat_post_error"])
+        self.assertEqual(session[ui.CHAT_UNSENT_KEY], "please keep me")
+        self.assertEqual(self._texts(), [])
+        self.assertTrue(ui._post_message(None, session, "please keep me"))
+        self.assertNotIn(ui.CHAT_UNSENT_KEY, session)
+        self.assertEqual(self._texts(), ["please keep me"])
+
+    def test_two_managers_picking_at_once_one_wins_and_the_other_is_not_replayed(self) -> None:
+        from draft_room_shared_state import commit_shared_room_pick
+
+        base = self.store.load(CODE)
+        rooms = {}
+        for who, player in (("first", "Judge"), ("second", "Soto")):
+            room = copy.deepcopy(base["room"])
+            room.update(draft_board=[{"Pick": 1, "Team": "A", "fullName": player}], current_pick_index=1)
+            rooms[who] = room
+        sessions = {w: {"active_shared_draft_room_code": CODE} for w in rooms}
+        self.table.before_patch.append(lambda: self.assertTrue(commit_shared_room_pick(
+            sessions["first"], rooms["first"], expected_revision=1, store=self.store)[0]))
+        ok, current = commit_shared_room_pick(sessions["second"], rooms["second"], expected_revision=1, store=self.store)
+        self.assertFalse(ok)
+        stored = self.store.load(CODE)["room"]
+        self.assertEqual([p["fullName"] for p in stored["draft_board"]], ["Judge"])
+        self.assertEqual((stored["current_pick_index"], current["room"]["current_pick_index"]), (1, 1))
+
+    def test_a_guest_leaving_while_the_draft_starts_does_not_undo_the_start(self) -> None:
+        import draft_room_context as ctx
+
+        d = self.store.load(CODE)
+        d["status"] = d["room"]["status"] = "not_started"
+        d["participants"] = {"host": {"assigned_team": "A"}, "guest": {"assigned_team": "B"}}
+        self.store.save(d)
+
+        def start():
+            fresh = self.store.load(CODE)
+            rev = fresh["revision"]
+            fresh = bump_revision(fresh)
+            fresh["status"] = fresh["room"]["status"] = "in_progress"
+            self.assertTrue(self.store.save_if_revision(fresh, expected_revision=rev)[0])
+
+        self.table.before_patch.append(start)
+        session = self._signed_in("guest")
+        with mock.patch.object(ctx, "get_shared_room_store", return_value=self.store), \
+                mock.patch.object(ctx, "load_shared_room", side_effect=lambda c, **_k: self.store.load(c)):
+            ctx.leave_shared_draft_room(session)
+        stored = self.store.load(CODE)
+        self.assertEqual((stored["status"], stored["room"]["status"]), ("in_progress", "in_progress"))
+        self.assertEqual(list(stored["participants"]), ["host"])
+
+    def test_only_one_manager_takes_over_an_expired_clock(self) -> None:
+        import live_draft_timer_authority as auth
+
+        def lease(who):
+            doc = self.store.load(CODE)
+            doc[auth.TIMER_AUTHORITY_KEY] = {"user_id": who, "lease_expires_at": 9e9}
+            return auth._save_authority_sidecar(self.store, doc, expected_revision=1)
+
+        self.table.before_patch.append(lambda: self.assertTrue(lease("guest")[0]))
+        ok, _ = lease("host")
+        self.assertFalse(ok)
+        self.assertEqual(self.store.load(CODE)[auth.TIMER_AUTHORITY_KEY]["user_id"], "guest")
+
+    def test_taking_over_the_clock_survives_a_chat_message(self) -> None:
+        import live_draft_timer_authority as auth
+
+        doc = self.store.load(CODE)
+        doc[auth.TIMER_AUTHORITY_KEY] = {"user_id": "host", "lease_expires_at": 9e9}
+        self.table.before_patch.append(lambda: self._send("hurry up", "guest"))
+        self.assertTrue(auth._save_authority_sidecar(self.store, doc, expected_revision=1)[0])
+        self.assertEqual(self._texts(), ["hurry up"])
 
 
 WRITER = next(n for n, f in vars(chat).items() if callable(f) and getattr(f, "__module__", "") == chat.__name__

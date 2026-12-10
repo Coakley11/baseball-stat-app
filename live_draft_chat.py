@@ -725,6 +725,8 @@ def append_live_draft_chat_message(
             for existing in messages:
                 if str(existing.get("system_key") or "") == str(system_key):
                     return True, "", chat  # idempotent system event
+        if any(str(m.get("id") or "") == new_message["id"] for m in messages):
+            return True, "", chat  # an earlier try was stored and only its answer was lost
         if msg_type == MSG_TYPE_USER and messages:
             last = messages[-1]
             if (

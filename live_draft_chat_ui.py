@@ -407,11 +407,18 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
     return False, err or "Could not send message."
 
 
+CHAT_UNSENT_KEY = "_live_draft_chat_unsent_text"
+
+
 # Back-compat alias used by older call sites / tests.
 def _post_message(st: Any, session: dict[str, Any], text: str) -> bool:
     """State-mutation only — never requests fragment or app reruns."""
     _ = st
     ok, err = post_chat_message(session, text)
+    if not ok and str(text or "").strip():
+        session[CHAT_UNSENT_KEY] = str(text)  # the form clears on submit: put it back on the next draw
+    else:
+        session.pop(CHAT_UNSENT_KEY, None)
     if not ok and err:
         # Caller may surface the error; keep return boolean for tests.
         session["_live_draft_chat_post_error"] = err
@@ -601,6 +608,9 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
     if err:
         st.caption(err)
 
+    unsent = session.pop(CHAT_UNSENT_KEY, "")
+    if unsent:
+        session[f"{form_key}_input"] = unsent
     with st.form(form_key, clear_on_submit=True):
         placeholder = (
             "Type a private reply…"

@@ -1763,10 +1763,14 @@ def leave_shared_draft_room(session: dict[str, Any]) -> None:
     if room_code:
         save_participant_workflow_from_session(session, room_code)
         mark_participant_left_room(session, room_code, participant_id=leave_pid)
-        # Release this participant from the authoritative shared document.
+        # Release this participant from the authoritative shared document: on the newest copy, and again if someone
+        # saved meanwhile (an unconditional save put a draft that had just started back to "not started").
         try:
-            doc = load_shared_room(room_code)
-            if isinstance(doc, dict):
+            for _attempt in range(6):
+                doc = load_shared_room(room_code)
+                if not isinstance(doc, dict):
+                    break
+                base_revision = int(doc.get("revision") or 0)
                 parts = dict(doc.get("participants") or {})
                 leave_meta = parts.get(leave_pid) if isinstance(parts.get(leave_pid), dict) else {}
                 released_team = str((leave_meta or {}).get("assigned_team") or "").strip()
@@ -1805,14 +1809,17 @@ def leave_shared_draft_room(session: dict[str, Any]) -> None:
                     )
                 except ImportError:
                     pass
-                updated = bump_revision(doc)
-                get_shared_room_store().save(updated)
+                saved_ok, _current = get_shared_room_store().save_if_revision(
+                    bump_revision(doc), expected_revision=base_revision
+                )
                 try:
                     from draft_room_shared_state import invalidate_shared_room_document_cache
 
                     invalidate_shared_room_document_cache(session, room_code)
                 except Exception:
                     pass
+                if saved_ok:
+                    break
         except Exception:
             pass
     for key in (
