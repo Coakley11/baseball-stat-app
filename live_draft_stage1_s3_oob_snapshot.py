@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import time
 import uuid
@@ -23,21 +24,10 @@ _MAX_UNROUTED_ROWS = 32
 
 
 def oob_snapshot_root() -> Path:
-    module_root = Path(__file__).resolve().parent
-    candidates = (
-        module_root / "static" / "s3_oob",
-        Path("/mount/src/baseball-stat-app/static/s3_oob"),
-        Path.cwd() / "static" / "s3_oob",
-    )
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
-        except Exception:
-            continue
-    fallback = module_root / "static" / "s3_oob"
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+    # Not under static/: everything there is public.
+    root = Path(tempfile.gettempdir()) / "baseball_diagnostics" / "s3_oob"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def static_url_path_for_token(token: str) -> str:

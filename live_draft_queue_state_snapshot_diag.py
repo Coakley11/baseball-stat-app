@@ -680,21 +680,12 @@ def _append_ledger(session: dict[str, Any], snap: dict[str, Any]) -> None:
 
 
 def snapshot_static_root() -> Path:
-    module_root = Path(__file__).resolve().parent
-    candidates = (
-        module_root / "static" / "queue_state",
-        Path("/mount/src/baseball-stat-app/static/queue_state"),
-        Path.cwd() / "static" / "queue_state",
-    )
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate
-        except Exception:
-            continue
-    fallback = module_root / "static" / "queue_state"
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+    # Not under static/: everything there is public.
+    import tempfile
+
+    root = Path(tempfile.gettempdir()) / "baseball_diagnostics" / "queue_state"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def _persist_sid_snapshot(snap: dict[str, Any]) -> str:
