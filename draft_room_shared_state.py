@@ -1084,6 +1084,12 @@ def peek_shared_room_document_cache(
 
 
 def invalidate_shared_room_document_cache(session: dict[str, Any] | None, room_code: str = "") -> None:
+    try:
+        from draft_room_supabase_store import forget_waiting_rooms
+
+        forget_waiting_rooms()
+    except ImportError:
+        pass
     if not isinstance(session, dict):
         return
     code = str(room_code or "").strip().upper()

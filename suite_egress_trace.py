@@ -117,16 +117,21 @@ def note_egress_kind(kind: str) -> None:
     if kind_s == "full_room":
         caller = _SOURCE.get() or "unknown"
         try:
-            import inspect
+            import sys
 
-            for frame in inspect.stack()[1:8]:
-                mod = str(frame.filename or "").replace("\\", "/")
+            # Not inspect.stack(): it reads source files for every frame (about half a second of a lobby page run).
+            frame = sys._getframe(1)
+            for _ in range(7):
+                if frame is None:
+                    break
+                mod, function = str(frame.f_code.co_filename or "").replace("\\", "/"), frame.f_code.co_name
+                frame = frame.f_back
                 if "suite_egress_trace" in mod or "draft_room_supabase_store" in mod:
                     continue
                 if "site-packages" in mod:
                     continue
                 base = mod.rsplit("/", 1)[-1]
-                caller = f"{base}:{frame.function}"
+                caller = f"{base}:{function}"
                 break
         except Exception:
             pass
