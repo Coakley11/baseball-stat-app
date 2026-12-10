@@ -175,6 +175,21 @@ class LobbyExitTests(unittest.TestCase):
             self.assertEqual(after["draft_archive_teams"], self.archives)
             self.assertNotIn("_shared_lobby_exit_save", who)
 
+    def test_a_guest_released_by_the_cancel_saves_no_room_either(self) -> None:
+        from baseball_persistent_state import build_baseball_disk_state
+        from suite_storage_supabase import _merge_full_session_preserve_richer_draft as merge
+
+        stored = {"active_shared_draft_room_code": self.code, "live_draft_state": {**_room(), "room_code": self.code}}
+        lobby.cancel_waiting_shared_room(self.host)
+        saved: list[dict] = []
+        with mock.patch("baseball_persistent_state.force_save_baseball_state",
+                        side_effect=lambda st, *, reason="": saved.append(build_baseball_disk_state(st))):
+            handle_shared_document_terminal(self.guest, load_shared_room(self.code))
+        self.assertEqual(len(saved), 1)
+        after = merge(stored, saved[0])
+        self.assertEqual((after["active_shared_draft_room_code"], after["live_draft_state"]), ("", {}))
+        self.assertEqual(self.guest["draft_queue"], ["Bobby Witt"])
+
     def test_an_account_left_pointing_at_a_closed_room_is_released(self) -> None:
         stale = copy.deepcopy(self.guest)
         lobby.cancel_waiting_shared_room(self.host)

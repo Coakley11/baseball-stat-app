@@ -96,6 +96,11 @@ def _leave_locally(session: Any, st: Any, *, code: str, draft_id: str, retire: b
     session.pop("_live_draft_controls_locked", None)
     term._clear_query_room_params(st)
     session[term.ENDED_NOTICE_KEY] = {"message": message, "ended_room_code": code, "operation": "lobby_exit"}
+    save_without_room(session, st)
+
+
+def save_without_room(session: Any, st: Any = None) -> None:
+    """Save the account with "no room" written out, so the next sign-in does not bring the old room back."""
     session["_shared_lobby_exit_save"] = True  # only for this save (baseball_persistent_state)
     try:
         from baseball_persistent_state import force_save_baseball_state
