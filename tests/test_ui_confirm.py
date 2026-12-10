@@ -141,7 +141,7 @@ class CallSitesTests(unittest.TestCase):
         sites = {
             "streamlit_app.py": ('key="draft_room_reset_simulator_btn"', 'key="draft_room_delete_live_draft_btn"'),
             "draft_ui_multiplayer.py": ('key="shared_draft_leave_btn"',),
-            "live_draft_setup_ui.py": ('key="live_draft_lobby_cancel_btn"',),
+            "shared_lobby_exit.py": ('key="shared_lobby_cancel"', 'key="shared_lobby_leave"'),
             "live_draft_chat_ui.py": ('key="ld_chat_delete_btn"',),
         }
         for name, keys in sites.items():
