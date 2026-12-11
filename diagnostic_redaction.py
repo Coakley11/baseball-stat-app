@@ -49,7 +49,10 @@ _SECRET_KEY = re.compile(r"(?i)^(?:%s)$" % _NAMES)
 # neutral name such as "session_state_widget_value": blank every *value* field of such a row.
 _VALUE_FIELD = re.compile(r"(?i)value")
 # One fast scan of the finished JSON decides whether the slower structural clean is needed at all.
-_HINTS = ("eyj", "token", "passw", "secret", "bearer", "authori", "apikey", "api_key", "service_role")
+# Only the names secrets actually have: plain "token" is in many ordinary fields (expected_token, solo_expire_token) and
+# sent large diagnostic payloads down the slow path (2-4x slower sign-in with diagnostics on, QA 2026-12-11).
+_HINTS = ("eyj", "access_token", "refresh_token", "provider_token", "id_token", "_suite_auth_tokens", "passw", "secret",
+          "bearer", "authori", "apikey", "api_key", "service_role")
 
 
 def _looks_secret(text: str) -> bool:
