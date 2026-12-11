@@ -225,6 +225,10 @@ def handle(session: MutableMapping[str, Any] | None, question: str, *, dataset: 
     """The coach's answer, or None (another handler's question)."""
     if session is None or dataset is None:
         return None
+    from ami_assistant.strategy_objectives import is_objectives_request
+
+    if is_objectives_request(question):
+        return None  # "I want my … strategy to only consider …": objectives to save, not a research question
     last = conv.turns[-1].intent if conv.turns else ""
     focus = str(getattr(conv, "strategy_focus", "") or "")
     after_list = focus.startswith("next:") and last == INTENT
