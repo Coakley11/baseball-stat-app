@@ -220,6 +220,14 @@ def subject_strategy(session: Any, question: str = "") -> tuple[Any, str]:
 
 # ------------------------------------------------------------------------------------------------ answers
 
+# Routing (browser QA 2026-12-10, compared with Dev): goal statements stay with the strategy builder, and a search with
+# its own stat conditions that names no strategy stays a general search.
+_GOAL = re.compile(r"\b(?:target(?:ing)?|focus(?:ed|ing)?\s+on|prioriti[sz]e|i\s+want|i'?d\s+like|without\s+sacrificing)\b", re.I)
+_NAMES_STRATEGY = re.compile(r"\b(?:strateg(?:y|ies)|plan|draft queue|my queue)\b", re.I)
+_CONDITIONS = re.compile(r"\b(?:at\s+least|or\s+(?:better|more|higher)|no\s+(?:less|fewer)\s+than)\b|\d+\s*\+|"
+                         r"(?<![\w.])\.\d{3}\b|\b\d{1,3}\s*(?:home\s+runs?|homers?|hrs?|steals?|sbs?|rbis?|runs)\b", re.I)
+
+
 def handle(session: MutableMapping[str, Any] | None, question: str, *, dataset: Any, conv: Any, page: str,
            page_players: tuple[str, ...], names: list[str]) -> tuple[Coached, StrategyProfile] | None:
     """The coach's answer, or None (another handler's question)."""
@@ -229,6 +237,12 @@ def handle(session: MutableMapping[str, Any] | None, question: str, *, dataset: 
 
     if is_objectives_request(question):
         return None  # "I want my … strategy to only consider …": objectives to save, not a research question
+    from ami_assistant.strategy_coach import detect_objective
+
+    if _GOAL.search(question) and detect_objective(question):
+        return None  # "For my Power-Hitting plan, target a team OPS of .800": a goal for the strategy builder
+    if not _NAMES_STRATEGY.search(question) and _CONDITIONS.search(question):
+        return None  # "Find me cheap power bats with at least 30 homers": a general search with its own conditions
     last = conv.turns[-1].intent if conv.turns else ""
     focus = str(getattr(conv, "strategy_focus", "") or "")
     after_list = focus.startswith("next:") and last == INTENT
