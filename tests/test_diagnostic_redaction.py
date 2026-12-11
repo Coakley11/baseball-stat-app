@@ -76,6 +76,14 @@ class RedactedJsonTests(unittest.TestCase):
         self.assertEqual(data["auth"]["access_token"], REDACTED)
         self.assertEqual(data["n"], 1)
 
+    def test_value_of_a_password_widget_under_a_neutral_name(self) -> None:
+        row = {"widget_key": "suite_auth_login_password", "session_state_widget_value": repr(FAKE_PASSWORD), "pick": 2}
+        out = redacted_json(row, default=str)
+        self.assertTrue(_no_secret(out), out)
+        self.assertEqual(json.loads(out)["pick"], 2)
+        other = {"widget_key": "fantasy_team_name", "session_state_widget_value": "'Sluggers'"}
+        self.assertEqual(redacted_json(other, default=str), json.dumps(other))
+
     def test_same_output_as_before_without_secrets(self) -> None:
         payload = {"a": [1, 2.5, None, True], "b": {"c": "text"}, "t": (1, 2)}
         self.assertEqual(redacted_json(payload, default=str), json.dumps(payload, default=str))

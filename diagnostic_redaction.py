@@ -43,17 +43,31 @@ def redact(text: Any) -> str:
 
 
 _SECRET_KEY = re.compile(r"(?i)^(?:%s)$" % _NAMES)
+# A row about a sign-in or password widget (its key is named in some field) may record that widget's value under a
+# neutral name such as "session_state_widget_value": blank every *value* field of such a row.
+_VALUE_FIELD = re.compile(r"(?i)value")
+# One fast scan of the finished JSON decides whether the slower structural clean is needed at all.
+_HINTS = ("eyj", "token", "passw", "secret", "bearer", "authori", "apikey", "api_key", "service_role")
+
+
+def _looks_secret(text: str) -> bool:
+    low = text.lower()
+    return any(h in low for h in _HINTS)
 
 
 def _clean(obj: Any, depth: int = 0) -> Any:
     if depth > 40:
         return f"<{type(obj).__name__}>"
     if isinstance(obj, str):
-        return redact(obj)
+        return redact(obj) if _looks_secret(obj) else obj
     if obj is None or isinstance(obj, (bool, int, float)):
         return obj
     if isinstance(obj, dict):
-        return {k: (REDACTED if _SECRET_KEY.match(str(k)) else _clean(v, depth + 1)) for k, v in obj.items()}
+        auth_row = any(isinstance(v, str) and ("suite_auth_" in v or "passw" in v.lower()) for v in obj.values())
+        return {
+            k: (REDACTED if _SECRET_KEY.match(str(k)) or (auth_row and _VALUE_FIELD.search(str(k))) else _clean(v, depth + 1))
+            for k, v in obj.items()
+        }
     if isinstance(obj, (list, tuple)):
         return [_clean(v, depth + 1) for v in obj]
     try:
@@ -65,4 +79,7 @@ def _clean(obj: Any, depth: int = 0) -> Any:
 def redacted_json(obj: Any, **kwargs: Any) -> str:
     """``json.dumps(obj, default=str)`` for diagnostics, with secret values blanked. Output stays valid JSON."""
     kwargs.pop("default", None)
+    text = json.dumps(obj, default=str, **kwargs)  # only returned when nothing in it looks secret
+    if not _looks_secret(text):
+        return text
     return json.dumps(_clean(obj), **kwargs)
