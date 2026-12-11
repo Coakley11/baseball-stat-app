@@ -3989,12 +3989,13 @@ def render_live_draft_completion_panel(
 
             if completed_draft_room_league(session, room):
                 st.button(
-                    "End Draft & Open League Discussion Room",
+                    "Enter League Discussion Room",
                     key=f"{key_prefix}_open_room_btn",
                     use_container_width=True,
                     on_click=_end_session_and_open_room,
                     args=(session, on_end_live_draft_session, completed_draft_room_league(session, room)),
-                    help="Trades, official rosters, standings, rules and league chat — available year-round.",
+                    help="This league's permanent room: trades, official rosters, standings, rules and league chat, "
+                         "year-round. This completed draft stays in your history.",
                 )
         except Exception:
             pass

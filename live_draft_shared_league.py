@@ -161,6 +161,7 @@ def _participant_owner_fields(meta: dict[str, Any], *, participant_id: str = "")
     user_id = str(
         meta.get("account_user_id") or meta.get("user_id") or ""
     ).strip()
+    verified = bool(user_id)  # an account id from the room's own participant record, not a fallback below
     # Prefer suite/local identity keys over bare Auth participant ids when present.
     if not user_id and external:
         user_id = f"user:{external}"
@@ -171,6 +172,7 @@ def _participant_owner_fields(meta: dict[str, Any], *, participant_id: str = "")
         "external_id": external,
         "email": email,
         "display_name": display or email or external or pid,
+        "verified_account": "1" if verified else "",
     }
 
 
@@ -470,11 +472,23 @@ def save_live_draft_shared_league_context(
                 meta["commissioner_user_id"] = commissioner
                 context["metadata"] = meta
                 context = upsert_league_context(session, context)
-            # Non-commissioner Live Draft seats stay reserved/unclaimed until invite Accept.
-            from fantasy_league_team_ownership import reserve_team_for_invite_claim
+            # Owner 2026-12-11: every manager who played this Shared Live Draft with a verified account becomes a member of
+            # its league straight away (no invite, no second claim). Seats without a verified account (none for human
+            # managers; computer teams are never claimed seats) stay reserved for an invite, as before.
+            from fantasy_league_team_ownership import assign_participant_team_owner, reserve_team_for_invite_claim
 
             for team, owner in owner_map.items():
                 if team == my_team:
+                    continue
+                if owner.get("verified_account") and str(owner.get("user_id") or "").strip():
+                    context = assign_participant_team_owner(
+                        context,
+                        team,
+                        user_id=str(owner.get("user_id") or "").strip(),
+                        email=str(owner.get("email") or "").strip(),
+                        display_name=str(owner.get("display_name") or "").strip(),
+                        external_id=str(owner.get("external_id") or "").strip(),
+                    )
                     continue
                 context = reserve_team_for_invite_claim(
                     context,
