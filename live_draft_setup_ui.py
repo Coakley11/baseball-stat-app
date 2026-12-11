@@ -937,7 +937,10 @@ def _countdown_watch(st: Any, session: dict[str, Any], room: dict[str, Any], *, 
         return
     starts_at = float((countdown_state(room) or {}).get("starts_at") or 0)
 
-    @st.fragment(run_every=1.0)
+    # One check when the countdown reaches zero, not one every second: a click on Cancel, Leave or chat that arrived while
+    # a timed fragment run was in flight could be lost (browser QA 2026-12-10/11: Cancel room during a 60 s countdown
+    # did not take, and the room started later). The visible countdown runs in the browser and needs no rerun.
+    @st.fragment(run_every=countdown_check_interval(starts_at))
     def _tick() -> None:
         import time as _time
 
@@ -945,6 +948,17 @@ def _countdown_watch(st: Any, session: dict[str, Any], room: dict[str, Any], *, 
             st.rerun()  # full run: the card above now takes the expired branch
 
     _tick()
+
+
+def countdown_check_interval(starts_at: float, now: float | None = None) -> float:
+    """Seconds until the lobby should check again: at zero (plus a moment), never more often than every 0.5 s, and
+    once a second after zero until the expired branch has taken over."""
+    import time as _time
+
+    remaining = float(starts_at or 0) - (_time.time() if now is None else float(now))
+    if not starts_at or remaining <= 0:
+        return 1.0
+    return max(0.5, remaining + 0.2)
 
 
 def render_solo_draft_ready_card(

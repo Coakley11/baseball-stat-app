@@ -154,3 +154,15 @@ class CountdownTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CountdownCheckInterval(unittest.TestCase):
+    """The lobby checks once, at zero, instead of every second (lost clicks during a countdown, QA 2026-12-11)."""
+
+    def test_once_at_zero(self) -> None:
+        from live_draft_setup_ui import countdown_check_interval
+
+        self.assertAlmostEqual(countdown_check_interval(1060.0, now=1000.0), 60.2)
+        self.assertAlmostEqual(countdown_check_interval(1000.3, now=1000.0), 0.5)
+        self.assertEqual(countdown_check_interval(1000.0, now=1001.0), 1.0)  # after zero: until the start takes over
+        self.assertEqual(countdown_check_interval(0, now=1000.0), 1.0)
