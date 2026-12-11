@@ -407,6 +407,7 @@ def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objec
     """The objectives saved on the strategy open in the editor (or ``strategy_id``), from the stored strategy."""
     if not session:
         return Objectives()
+    sid = str(strategy_id or "")
     try:
         import draft_strategy_work as work
 
@@ -420,5 +421,15 @@ def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objec
             strategy = v2.get_strategy_v2(session, sid)  # unsaved edits don't count as saved objectives
     except Exception:
         strategy = None
+    if strategy is None and sid:
+        # Not open in the editor yet (e.g. right after a refresh, before Draft Strategy loads it): the saved strategy
+        # itself, through the per-session read cache. Without this the panel's "Strategy objectives" section only
+        # appeared once the editor had opened the strategy (browser QA 2026-12-11, ami-abc-5 H2).
+        try:
+            import draft_strategy_v2 as v2
+
+            strategy = v2.get_strategy_v2(session, sid)
+        except Exception:
+            strategy = None
     prefs = strategy.get("preferences") if isinstance(strategy, dict) else None
     return Objectives.from_prefs(prefs)
