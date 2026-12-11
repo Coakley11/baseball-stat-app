@@ -198,6 +198,8 @@ def widget_value_repr(value: Any, key: Any = "", limit: int = 400) -> str:
     """repr() of a widget's value for a diagnostic, or a placeholder for a sign-in or password field."""
     if is_sensitive_key(key):
         return "<sign-in field: not recorded>"
+    if type(value).__name__ in _STATE_TYPES:
+        return NOT_RECORDED_STATE
     return repr(value)[:limit]
 
 

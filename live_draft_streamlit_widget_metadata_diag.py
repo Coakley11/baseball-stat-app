@@ -115,8 +115,10 @@ def snapshot_from_widget_metadata_object(
     args = getattr(metadata, "callback_args", None)
     kwargs = getattr(metadata, "callback_kwargs", None)
     try:
-        out["callback_args_repr"] = repr(args)[:300]
-        out["callback_kwargs_repr"] = repr(kwargs)[:300]
+        # Types only: callbacks are often handed the session itself, whose text holds every key and value (sign-in
+        # values included) and took the whole session's repr on every widget registration.
+        out["callback_args_repr"] = repr([type(a).__name__ for a in (args or ())])[:300]
+        out["callback_kwargs_repr"] = repr({k: type(v).__name__ for k, v in (kwargs or {}).items()})[:300]
     except Exception:
         pass
     out["callback_registered_in_metadata"] = metadata_stores_callback(out)
@@ -445,8 +447,10 @@ def snapshot_widget_metadata(ss: Any, widget_id: str) -> dict[str, Any]:
     args = getattr(metadata, "callback_args", None)
     kwargs = getattr(metadata, "callback_kwargs", None)
     try:
-        out["callback_args_repr"] = repr(args)[:300]
-        out["callback_kwargs_repr"] = repr(kwargs)[:300]
+        # Types only: callbacks are often handed the session itself, whose text holds every key and value (sign-in
+        # values included) and took the whole session's repr on every widget registration.
+        out["callback_args_repr"] = repr([type(a).__name__ for a in (args or ())])[:300]
+        out["callback_kwargs_repr"] = repr({k: type(v).__name__ for k, v in (kwargs or {}).items()})[:300]
     except Exception:
         pass
     try:

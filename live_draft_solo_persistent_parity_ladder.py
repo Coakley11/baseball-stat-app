@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
 
 import base64
 import json
@@ -80,7 +81,7 @@ def _snapshot_session(st: Any, session: dict[str, Any], key: str, label: str) ->
         f"session_snapshot_{label}",
         widget_key=key,
         key_in_session=key in st.session_state,
-        raw_value=repr(st.session_state.get(key))[:400] if key in st.session_state else "",
+        raw_value=widget_value_repr(st.session_state.get(key), key) if key in st.session_state else "",
     )
 
 

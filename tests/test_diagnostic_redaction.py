@@ -228,3 +228,21 @@ class NewSignInValuesAreBlankedOnTheNextLine(unittest.TestCase):
             self.assertNotIn(f"refresh-value-{gen}-abcdef", line)  # including under a neutral field name
             self.assertNotIn(email, line)
             self.assertNotIn("eyJhbGci", line)
+
+
+class WidgetMetadataCallbackArguments(unittest.TestCase):
+    """Callbacks are often handed the session itself: the metadata snapshot records argument types, never their text
+    (it held the sign-in tokens, and built the whole session's repr on every widget registration)."""
+
+    def test_callback_arguments_by_type(self) -> None:
+        from types import SimpleNamespace
+
+        from live_draft_streamlit_widget_metadata_diag import snapshot_from_widget_metadata_object
+
+        SessionStateProxy = type("SessionStateProxy", (StateLike,), {})
+        meta = SimpleNamespace(id="$$ID-1-team_name", value_type="string_value", callback=print,
+                               callback_args=(SessionStateProxy(),), callback_kwargs={"s": SessionStateProxy()})
+        out = snapshot_from_widget_metadata_object(meta, user_key="team_name")
+        text = json.dumps(out, default=str)
+        self.assertTrue(_no_secret(text), text)
+        self.assertIn("SessionStateProxy", out["callback_args_repr"])
