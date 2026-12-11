@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from collections import OrderedDict
 from typing import Any
 
 REDACTED = "[redacted]"
@@ -76,10 +78,110 @@ def _clean(obj: Any, depth: int = 0) -> Any:
         return f"<{type(obj).__name__}>"
 
 
+# --- the actual sign-in values -----------------------------------------------------------------------------------
+# Field names cannot catch everything: a widget's value can be recorded under a neutral name by code that does not know
+# which widget it was (QA 2026-12-10: a typed password as "new_value_repr"). So the values themselves are known here:
+# the typed email and password and the tokens of every session that wrote diagnostics, and they are blanked in any output.
+
+_SENSITIVE_KEY = re.compile(r"(?i)^suite_auth_|passw|^_suite_auth_tokens$|^(?:access|refresh|provider)_token$")
+_SECRETS: "OrderedDict[str, None]" = OrderedDict()
+_SECRETS_LOCK = threading.Lock()
+_MAX_SECRETS = 512
+_MIN_LEN = 6  # shorter values (and booleans, empty fields) are too common to blank everywhere
+
+
+def is_sensitive_key(key: Any) -> bool:
+    """A session key whose value must never be recorded: the Suite's sign-in fields, passwords and tokens."""
+    return bool(_SENSITIVE_KEY.search(str(key or "")))
+
+
+def _strings(value: Any, depth: int = 0) -> list[str]:
+    if isinstance(value, str):
+        return [value] if len(value) >= _MIN_LEN else []
+    if depth < 3 and isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v, depth + 1)]
+    if depth < 3 and isinstance(value, (list, tuple)):
+        return [s for v in value for s in _strings(v, depth + 1)]
+    return []
+
+
+def note_secrets(state: Any) -> None:
+    """Remember the sensitive values held in a session's state (a mapping of key to value)."""
+    try:
+        items = list(state.items())
+    except Exception:
+        return
+    found = [s for k, v in items if is_sensitive_key(k) for s in _strings(v)]
+    if not found:
+        return
+    with _SECRETS_LOCK:
+        for s in found:
+            _SECRETS[s] = None
+            _SECRETS.move_to_end(s)
+        while len(_SECRETS) > _MAX_SECRETS:
+            _SECRETS.popitem(last=False)
+
+
+def _note_current_session() -> None:
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx(suppress_warning=True)
+        if ctx is None:
+            return
+        inner = getattr(ctx.session_state, "_state", None)  # SafeSessionState wraps SessionState
+        if inner is not None and hasattr(inner, "_keys"):
+            keys = [k for k in inner._keys() if is_sensitive_key(k)]
+            note_secrets({k: inner[k] for k in keys if k in inner})
+        else:
+            note_secrets({k: v for k, v in ctx.session_state.filtered_state.items() if is_sensitive_key(k)})
+    except Exception:
+        pass
+
+
+def _blank_known(text: str) -> str:
+    with _SECRETS_LOCK:
+        known = list(_SECRETS)
+    for s in known:
+        if s in text:
+            text = text.replace(s, REDACTED)
+        esc = json.dumps(s)[1:-1]
+        if esc != s and esc in text:
+            text = text.replace(esc, REDACTED)
+    return text
+
+
+def widget_value_repr(value: Any, key: Any = "", limit: int = 400) -> str:
+    """repr() of a widget's value for a diagnostic, or a placeholder for a sign-in or password field."""
+    if is_sensitive_key(key):
+        return "<sign-in field: not recorded>"
+    return repr(value)[:limit]
+
+
+def key_of_widget(widget_id: Any) -> str:
+    """The user key of a widget id, from Streamlit's own mapping when the id does not carry it."""
+    wid = str(widget_id or "")
+    try:
+        from streamlit.runtime.state import get_session_state
+
+        key = get_session_state()._state._key_id_mapper.id_key_mapping.get(wid)
+        if key:
+            return str(key)
+    except Exception:
+        pass
+    try:
+        from streamlit.runtime.state.common import user_key_from_element_id
+
+        return str(user_key_from_element_id(wid) or "")
+    except Exception:
+        return ""
+
+
 def redacted_json(obj: Any, **kwargs: Any) -> str:
     """``json.dumps(obj, default=str)`` for diagnostics, with secret values blanked. Output stays valid JSON."""
     kwargs.pop("default", None)
-    text = json.dumps(obj, default=str, **kwargs)  # only returned when nothing in it looks secret
-    if not _looks_secret(text):
-        return text
-    return json.dumps(_clean(obj), **kwargs)
+    _note_current_session()
+    text = json.dumps(obj, default=str, **kwargs)
+    if _looks_secret(text):
+        text = json.dumps(_clean(obj), **kwargs)
+    return _blank_known(text)

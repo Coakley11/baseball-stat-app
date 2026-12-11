@@ -201,8 +201,8 @@ def _metadata_fields_from_register_widget_args(args: tuple[Any, ...], kwargs: di
         "metadata_object_type": "register_widget_kwargs",
         "metadata_callback_present": cb is not None,
         "metadata_callback_identity": _fn_identity(cb),
-        "callback_args_repr": repr(kwargs.get("args") or ())[:300],
-        "callback_kwargs_repr": repr(kwargs.get("kwargs") or {})[:300],
+        "callback_args_repr": repr([type(a).__name__ for a in (kwargs.get("args") or ())])[:300],
+        "callback_kwargs_repr": repr({k: type(v).__name__ for k, v in (kwargs.get("kwargs") or {}).items()})[:300],
         "value_type": str(kwargs.get("value_type") or ""),
     }
     try:

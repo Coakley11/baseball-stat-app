@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
 
 import base64
 import inspect
@@ -128,7 +129,7 @@ def _widget_probe(session: dict[str, Any], user_key: str) -> dict[str, Any]:
                             "id": wid,
                             "exact_user_key_match": True,
                             "value_type": type(getattr(w, "value", None)).__name__,
-                            "value_repr": repr(getattr(w, "value", None))[:200],
+                            "value_repr": widget_value_repr(getattr(w, "value", None), user_key, 200),
                         }
                     )
                 elif user_key in wid:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import key_of_widget, widget_value_repr
+
 import inspect
 import time
 from typing import Any
@@ -647,8 +649,8 @@ def evaluate_callback_dispatch(
         "metadata_callbacks_present": meta_snap.get("metadata_callbacks_present"),
         "new_state_present": new_present,
         "old_state_present": state_snap.get("in_old_state"),
-        "new_value_repr": repr(new_val)[:400] if new_present else "",
-        "old_value_repr": repr(old_val)[:400] if old_val is not None else "",
+        "new_value_repr": widget_value_repr(new_val, key_of_widget(widget_id)) if new_present else "",
+        "old_value_repr": widget_value_repr(old_val, key_of_widget(widget_id)) if old_val is not None else "",
         "widget_changed_result": changed,
         "callback_selected": callback_selected,
         "callback_identity": callback_identity,

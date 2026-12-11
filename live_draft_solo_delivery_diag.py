@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
 
 import json
 import time
@@ -126,7 +127,7 @@ def note_production_on_change_if_diag(
         registration="live_draft_solo_heartbeat.render_solo_countdown_wake_component",
         widget_key_registered=key,
         widget_key_inspected=key,
-        raw_session_state=repr(st.session_state.get(key))[:800],
+        raw_session_state=widget_value_repr(st.session_state.get(key), key, 800),
     )
     raw = st.session_state.get(key)
     note_delivery_stage(
@@ -152,7 +153,7 @@ def make_traced_on_change(
             registration=registration,
             widget_key_registered=key,
             widget_key_inspected=key,
-            raw_session_state=repr(st.session_state.get(key))[:800],
+            raw_session_state=widget_value_repr(st.session_state.get(key), key, 800),
         )
         raw = st.session_state.get(key)
         note_delivery_stage(

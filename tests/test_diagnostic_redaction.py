@@ -126,3 +126,61 @@ class EveryDiagnosticOutputIsRedacted(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KnownValuesAreBlankedWhateverTheFieldName(unittest.TestCase):
+    """QA 2026-12-10 (diag-combo3): a typed password reached the log as "new_value_repr", in a row that named no
+    sign-in field, so neither key names nor the quick check could see it."""
+
+    def test_a_noted_password_is_blanked_in_a_neutral_field(self) -> None:
+        import diagnostic_redaction as dr
+
+        dr.note_secrets({"suite_auth_login_password": "Neutral-Field-Pw-91", "draft_queue": ["Aaron Judge"]})
+        out = redacted_json({"event": "dispatch", "new_value_repr": "'Neutral-Field-Pw-91'", "pick": 4})
+        self.assertNotIn("Neutral-Field-Pw-91", out)
+        self.assertEqual(json.loads(out)["pick"], 4)
+        self.assertIn("Aaron Judge", redacted_json({"queue": ["Aaron Judge"]}))  # only sensitive keys are noted
+
+    def test_values_typed_in_a_real_session_are_blanked(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        def script() -> None:
+            import streamlit as st
+
+            from diagnostic_redaction import redacted_json
+
+            st.text_input("Password", type="password", key="suite_auth_login_password")
+            st.text_input("Team", key="fantasy_team_name")
+            print("TESTLINE|" + redacted_json({"new_value_repr": repr(st.session_state.get("suite_auth_login_password")),
+                                               "team": st.session_state.get("fantasy_team_name")}), flush=True)
+
+        at = AppTest.from_function(script, default_timeout=30)
+        at.run()
+        at.text_input(key="suite_auth_login_password").set_value("Typed-In-Browser-Pw-7")
+        at.text_input(key="fantasy_team_name").set_value("Sluggers United")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            at.run()
+        lines = [ln for ln in buf.getvalue().splitlines() if ln.startswith("TESTLINE|")]
+        self.assertTrue(lines)
+        self.assertNotIn("Typed-In-Browser-Pw-7", lines[-1])
+        self.assertIn("Sluggers United", lines[-1])
+
+    def test_widget_values_of_sign_in_fields_are_not_collected(self) -> None:
+        from diagnostic_redaction import is_sensitive_key, widget_value_repr
+
+        for key in ("suite_auth_login_password", "suite_auth_login_email", "suite_auth_signup_password", "_suite_auth_tokens"):
+            self.assertTrue(is_sensitive_key(key), key)
+            self.assertNotIn("abc12345", widget_value_repr("abc12345", key))
+        for key in ("fantasy_team_name", "live_draft_start_delay", "solo_expire_token_x"):
+            self.assertFalse(is_sensitive_key(key), key)
+        self.assertEqual(widget_value_repr("Sluggers", "fantasy_team_name"), "'Sluggers'")
+
+    def test_callback_arguments_are_recorded_by_type(self) -> None:
+        from live_draft_streamlit_registration_hooks import _metadata_fields_from_register_widget_args
+
+        state = {"_suite_auth_tokens": {"access_token": FAKE_JWT, "refresh_token": FAKE_REFRESH}}
+        out = _metadata_fields_from_register_widget_args(("$$ID-1-k",), {"args": (state,), "kwargs": {"s": state}})
+        text = json.dumps(out)
+        self.assertTrue(_no_secret(text), text)
+        self.assertIn("dict", out["callback_args_repr"])

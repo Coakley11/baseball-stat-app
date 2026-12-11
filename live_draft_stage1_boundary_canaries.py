@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
 
 import json
 import time
@@ -56,7 +57,7 @@ def _widget_session_state_repr(st: Any | None, widget_key: str) -> str:
         return ""
     try:
         if widget_key in st.session_state:
-            return repr(st.session_state.get(widget_key))[:400]
+            return widget_value_repr(st.session_state.get(widget_key), widget_key)
     except Exception:
         pass
     return "missing"

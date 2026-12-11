@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import widget_value_repr
+
 from typing import Any
 
 from live_draft_solo_persistent_wake import SOLO_PERSISTENT_WAKE_WIDGET_KEY
@@ -121,7 +123,7 @@ def mount_p6_v1_return_value_control(
         session, st=st, widget_key=widget_key, expire_token=expected, raw=raw, control=control
     )
 
-    ss_raw = repr(st.session_state.get(widget_key))[:400] if widget_key in st.session_state else "missing"
+    ss_raw = widget_value_repr(st.session_state.get(widget_key), widget_key) if widget_key in st.session_state else "missing"
     ident = _declaration_identity(session, widget_key=widget_key, control=control)
     record_v1_return_value_observation(
         session,
