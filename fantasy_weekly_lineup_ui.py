@@ -730,7 +730,7 @@ def render_weekly_lineup_section(
                        type="primary" if answer["primary"] == "waivers" else "secondary",
                        on_click=nav_callback("Waiver Wire / Add-Drop Center"))
         else:
-            col.button("Explore Trades", key=f"u3lu_trades_{prefix}_{int(selected_week)}_btn", use_container_width=True, icon=_icons.TRADE,
+            col.button("Explore Trades", key=f"u3lu_trades_{prefix}_{int(selected_week)}_btn", use_container_width=True, icon=_icons.EXPLORE_TRADES,
                        on_click=lambda: session.__setitem__("_lineup_focus_trade_center", True))
     # Owner review 2026-11-08: drops snapped back to the bench. Every move goes through the write-identity
     # check (signed in, owns this team), but the board was still drawn as editable when that check failed,

@@ -88,10 +88,12 @@ def render_league_answer(st: Any, session: Any, context: dict[str, Any] | None,
         ui.answer_card(st, headline, body, kicker="League standings")
     ui.chips(st, [(summary.week_text, ""),
                   (summary.next_action, "warn" if summary.next_action.startswith(("Set", "Finalize")) else "")])
+    import action_icons as _icons  # the same icons as these actions on the Lineup page
+
     ui.action_row(st, [
         ("Set Lineup", go(LINEUP_PAGE, lineup_assistant_tab="Lineup Management",
-                          lineup_assistant_tab_widget="Lineup Management")),
-        ("Check Waivers", go("Waiver Wire / Add-Drop Center")),
-        ("Explore Trades", go(LINEUP_PAGE, _lineup_focus_trade_center=True)),
+                          lineup_assistant_tab_widget="Lineup Management"), _icons.LINEUP),
+        ("Check Waivers", go("Waiver Wire / Add-Drop Center"), _icons.WAIVERS),
+        ("Explore Trades", go(LINEUP_PAGE, _lineup_focus_trade_center=True), _icons.EXPLORE_TRADES),
     ], key="league_next", primary=0)
     return True
