@@ -69,6 +69,7 @@ class SupabaseSharedLeagueStore:
                 _TABLE,
                 params={"select": "league_id", "league_id": f"eq.{lid}", "limit": "1"},
                 prefer="return=representation",
+                use_cache=False,  # "does it exist yet?" must not be answered by a copy from before it did
             )
         except RuntimeError:
             return False
@@ -109,6 +110,7 @@ class SupabaseSharedLeagueStore:
                 _TABLE,
                 params={"select": "*", "league_id": f"eq.{lid}", "limit": "1"},
                 prefer="return=representation",
+                use_cache=False,  # decisions (authorization, create-only) read the stored league, not a cached copy
             )
         except Exception:
             return "error", None
@@ -117,6 +119,21 @@ class SupabaseSharedLeagueStore:
         if not rows:
             return "missing", None
         return "found", row_to_document(rows[0])
+
+    def insert_if_absent(self, document: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
+        """Create only: a plain insert. league_id is the table's primary key, so when another request created the
+        league first the database refuses this one (409) and nothing is written."""
+        league_id = str(document.get("league_id") or "").strip()
+        if not league_id:
+            raise ValueError("shared league document missing league_id")
+        try:
+            _request("POST", _TABLE, json_body=document_to_row(document, created=True), prefer="return=representation")
+        except RuntimeError as exc:
+            if "(409)" in str(exc) or "23505" in str(exc):
+                return False, self.load(league_id)
+            raise
+        saved = self.load(league_id)
+        return True, saved if isinstance(saved, dict) else document
 
     def save(self, document: dict[str, Any]) -> dict[str, Any]:
         league_id = str(document.get("league_id") or "").strip()

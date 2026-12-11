@@ -326,6 +326,19 @@ def save_live_draft_shared_league_context(
         host_error = room_host_creation_error(session, shared_code)
         if host_error:
             raise ValueError(host_error)
+        # Never create this room's league twice: a stale tab, a refreshed or reconnected session, or a second
+        # confirm must not write over the official league (rosters after trades, settings, commissioner).
+        # Checked in the store before anything is saved; the write below is insert-only for the same reason.
+        from fantasy_shared_league_authz import LOAD_ERROR, LOAD_FOUND, checked_load
+        from fantasy_shared_league_store import SharedLeagueAlreadyExists, SharedLeagueCreateUnverified
+        from shared_draft_identity import league_for_room as _league_for_room
+
+        _room_lid = _league_for_room(session, shared_code)
+        _status, _stored = checked_load(_room_lid)
+        if _status == LOAD_FOUND:
+            raise SharedLeagueAlreadyExists(_room_lid)
+        if _status == LOAD_ERROR:
+            raise SharedLeagueCreateUnverified("Could not confirm that this draft's Shared League does not exist yet.")
     if shared_code:
         # This room's own entry (or a new room-<code> entry), never another room's entry with the
         # same picks: that overwrote a different saved draft (QA 2026-11-05).
@@ -524,10 +537,14 @@ def save_live_draft_shared_league_context(
     try:
         from fantasy_shared_league_store import push_league_context_to_shared
 
-        pushed = push_league_context_to_shared(session, context)
+        pushed = push_league_context_to_shared(session, context, create_only=bool(shared_code))
         if not isinstance(pushed, dict):
             shared_push_error = "the shared league store returned nothing"
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
+        from fantasy_shared_league_store import SharedLeagueAlreadyExists, SharedLeagueCreateUnverified
+
+        if isinstance(exc, (SharedLeagueAlreadyExists, SharedLeagueCreateUnverified)):
+            raise  # another request created it first (or it could not be checked): nothing was written to it
         shared_push_error = f"{type(exc).__name__}: {exc}"
 
     context = get_league_context(session, league_context_id) or context

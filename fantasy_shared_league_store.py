@@ -21,6 +21,19 @@ import threading as _threading
 _LOCAL_CAS_LOCK = _threading.RLock()
 
 
+class SharedLeagueAlreadyExists(RuntimeError):
+    """Creating a league whose id is already stored. Creation never writes over an existing league: its official
+    rosters, trades, ownership, settings and commissioner stay as stored (owner requirement 2026-12-11)."""
+
+    def __init__(self, league_id: str) -> None:
+        super().__init__(f"Shared League {league_id} already exists")
+        self.league_id = league_id
+
+
+class SharedLeagueCreateUnverified(RuntimeError):
+    """Could not read the store to confirm the league does not exist yet: nothing is written."""
+
+
 class SharedLeagueConflict(RuntimeError):
     """Another write changed this Shared League first; nothing was saved (compare-and-swap)."""
 
@@ -183,6 +196,8 @@ class SharedLeagueStore(Protocol):
 
     def list_documents(self) -> list[dict[str, Any]]: ...
 
+    def insert_if_absent(self, document: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]: ...
+
 
 class LocalFileSharedLeagueStore:
     """Dev/test backend — one JSON file per canonical league_id."""
@@ -226,6 +241,14 @@ class LocalFileSharedLeagueStore:
         out["updated_at"] = _utc_now_iso()
         self._path(league_id).write_text(json.dumps(out, indent=2), encoding="utf-8")
         return out
+
+    def insert_if_absent(self, document: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
+        """Create only: (True, saved) when no league had this id, else (False, the stored league), nothing written."""
+        league_id = str(document.get("league_id") or "").strip()
+        with _LOCAL_CAS_LOCK:
+            if self._path(league_id).is_file():
+                return False, self.load(league_id)
+            return True, self.save(document)
 
     def save_if_revision(
         self,
@@ -985,12 +1008,25 @@ def push_league_context_to_shared(
     context: dict[str, Any],
     *,
     store: SharedLeagueStore | None = None,
+    create_only: bool = False,
 ) -> dict[str, Any] | None:
+    """Publish a league context. ``create_only`` (creating a league from a completed draft): never write over a stored
+    league — raise SharedLeagueAlreadyExists instead, also when another request creates it first."""
     league_id = resolve_canonical_league_id(context)
     if not league_id or _anonymous_guest():
         return None
     backend = store or get_shared_league_store()
-    existing = backend.load(league_id)
+    if create_only:
+        from fantasy_shared_league_authz import LOAD_ERROR, LOAD_FOUND, checked_load
+
+        status, _stored = checked_load(league_id, store=backend)
+        if status == LOAD_FOUND:
+            raise SharedLeagueAlreadyExists(league_id)
+        if status == LOAD_ERROR:
+            raise SharedLeagueCreateUnverified(f"could not check whether {league_id} already exists")
+        existing = None
+    else:
+        existing = backend.load(league_id)
     base_revision = int(existing.get("revision") or 0) if isinstance(existing, dict) else 0
     revision = max(base_revision + 1, int((context.get("metadata") or {}).get("shared_revision") or 0) + 1)
     document = shared_league_document_from_context(
@@ -1040,7 +1076,16 @@ def push_league_context_to_shared(
         )
     except SharedLeagueWriteRefused:
         return None
-    saved = backend.save(document)
+    if create_only:
+        insert = getattr(backend, "insert_if_absent", None)
+        if not callable(insert):
+            raise SharedLeagueCreateUnverified("this store cannot create a league without overwriting")
+        created, _stored = insert(document)
+        if not created:  # another request created it between the check and this write: nothing was written
+            raise SharedLeagueAlreadyExists(league_id)
+        saved = _stored
+    else:
+        saved = backend.save(document)
     invalidate_shared_league_doc_cache(league_id)
     if isinstance(session, dict):
         session.pop("_shared_ctx_sync_soft", None)

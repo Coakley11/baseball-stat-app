@@ -43,11 +43,10 @@ class _Base(unittest.TestCase):
         ]
         for p in self.patches:
             p.start()
-
-    def tearDown(self) -> None:
-        for p in reversed(self.patches):
-            p.stop()
-        self._tmp.cleanup()
+            # Cleanups, not tearDown: a subclass that patches the same name again (addCleanup) must be undone first,
+            # or the base patch is left installed for every later test file (order-dependent failures, 2026-12-11).
+            self.addCleanup(p.stop)
+        self.addCleanup(self._tmp.cleanup)
 
     def as_(self, who: str) -> ld.RoomAccess:
         self.who = who

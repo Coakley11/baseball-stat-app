@@ -9,6 +9,7 @@ reruns the whole app and never touches Live Draft state.
 from __future__ import annotations
 
 import html
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -739,6 +740,69 @@ def completed_draft_room_league(session: dict[str, Any], room: dict[str, Any] | 
         return ""
     league_id = league_for_room(session, code)
     return league_id if league_id and isinstance(load_shared_league(league_id), dict) else ""
+
+
+ROOM_LEAGUE_WATCH_KEY = "_lgd_room_league_watch"
+ROOM_LEAGUE_WATCH_SEC = 5.0
+ROOM_LEAGUE_WATCH_LIMIT_SEC = 30 * 60
+
+
+def _room_league_id(session: dict[str, Any], room: dict[str, Any] | None) -> str:
+    try:
+        from shared_draft_identity import league_for_room, shared_room_code
+    except ImportError:
+        return ""
+    code = shared_room_code(session, room)
+    return league_for_room(session, code) if code else ""
+
+
+def room_league_stored(session: dict[str, Any], room: dict[str, Any] | None) -> bool:
+    """Whether this Shared draft's league exists in the shared store: reads only its id, not the league."""
+    league_id = _room_league_id(session, room)
+    if not league_id:
+        return False
+    try:
+        from fantasy_shared_league_store import get_shared_league_store
+
+        return bool(get_shared_league_store().exists(league_id))
+    except Exception:
+        return False
+
+
+def _restart_room_league_watch(session: dict[str, Any], league_id: str) -> None:
+    session[ROOM_LEAGUE_WATCH_KEY] = {"league_id": league_id, "since": time.time(), "manual": True}
+
+
+def render_room_league_watch(st: Any, session: dict[str, Any], room: dict[str, Any] | None, *, key_prefix: str) -> None:
+    """On a completed Shared draft whose league does not exist yet: every 5 s check only whether it exists, and redraw
+    the page once when it does (the button "Enter League Discussion Room" then appears). The check runs alone, never the
+    page, so nothing else on the screen is interrupted. After 30 minutes it stops and a button checks on demand."""
+    league_id = _room_league_id(session, room)
+    if not league_id:
+        return
+    watch = session.get(ROOM_LEAGUE_WATCH_KEY)
+    if not isinstance(watch, dict) or watch.get("league_id") != league_id:
+        watch = {"league_id": league_id, "since": time.time()}
+        session[ROOM_LEAGUE_WATCH_KEY] = watch
+    since = float(watch.get("since") or 0)
+    if time.time() - since >= ROOM_LEAGUE_WATCH_LIMIT_SEC:
+        st.caption("When the commissioner creates this draft's Shared League, you become a member automatically.")
+        st.button("Check for the league", key=f"{key_prefix}_check_league_btn", use_container_width=True,
+                  on_click=_restart_room_league_watch, args=(session, league_id),
+                  help="Looks for this draft's Shared League now, then keeps checking for another 30 minutes.")
+        return
+    if watch.get("manual"):
+        st.caption("This draft's Shared League has not been created yet. Checking again automatically.")
+    fragment = getattr(st, "fragment", None)
+    if not callable(fragment):
+        return
+
+    @fragment(run_every=ROOM_LEAGUE_WATCH_SEC)
+    def _watch() -> None:
+        if time.time() - since >= ROOM_LEAGUE_WATCH_LIMIT_SEC or room_league_stored(session, room):
+            st.rerun()  # once: the page now shows the room button (or, after 30 minutes, the manual check)
+
+    _watch()
 
 
 def league_choices(session: dict[str, Any]) -> list[tuple[str, str, str]]:
