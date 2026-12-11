@@ -60,6 +60,18 @@ def _looks_secret(text: str) -> bool:
     return any(h in low for h in _HINTS)
 
 
+# Streamlit's session-state objects print every key and value (megabytes, sign-in values included): never recorded.
+_STATE_TYPES = frozenset({"SafeSessionState", "SessionStateProxy", "SessionState"})
+NOT_RECORDED_STATE = "<session state: not recorded>"
+
+
+def _as_text(obj: Any) -> str:
+    """What json.dumps(default=str) wrote for an unknown object, except a whole session state."""
+    if type(obj).__name__ in _STATE_TYPES:
+        return NOT_RECORDED_STATE
+    return str(obj)
+
+
 def _clean(obj: Any, depth: int = 0) -> Any:
     if depth > 40:
         return f"<{type(obj).__name__}>"
@@ -76,7 +88,7 @@ def _clean(obj: Any, depth: int = 0) -> Any:
     if isinstance(obj, (list, tuple)):
         return [_clean(v, depth + 1) for v in obj]
     try:
-        return redact(str(obj))  # what json.dumps(default=str) would have written, minus the secrets
+        return redact(_as_text(obj))  # what json.dumps(default=str) would have written, minus the secrets
     except Exception:
         return f"<{type(obj).__name__}>"
 
@@ -184,7 +196,7 @@ def redacted_json(obj: Any, **kwargs: Any) -> str:
     """``json.dumps(obj, default=str)`` for diagnostics, with secret values blanked. Output stays valid JSON."""
     kwargs.pop("default", None)
     _note_current_session()
-    text = json.dumps(obj, default=str, **kwargs)
+    text = json.dumps(obj, default=_as_text, **kwargs)
     if _looks_secret(text):
         text = json.dumps(_clean(obj), **kwargs)
     return _blank_known(text)

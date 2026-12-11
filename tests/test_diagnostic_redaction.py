@@ -184,3 +184,13 @@ class KnownValuesAreBlankedWhateverTheFieldName(unittest.TestCase):
         text = json.dumps(out)
         self.assertTrue(_no_secret(text), text)
         self.assertIn("dict", out["callback_args_repr"])
+
+
+class SessionStateIsNeverPrinted(unittest.TestCase):
+    def test_a_session_state_object_becomes_a_placeholder(self) -> None:
+        from diagnostic_redaction import NOT_RECORDED_STATE
+
+        SafeSessionState = type("SafeSessionState", (StateLike,), {})
+        out = json.loads(redacted_json({"session": SafeSessionState(), "pick": 1}, default=str))
+        self.assertEqual(out["session"], NOT_RECORDED_STATE)
+        self.assertEqual(out["pick"], 1)
