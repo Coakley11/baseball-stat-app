@@ -166,6 +166,17 @@ class ConversationTests(unittest.TestCase):
         for _n, name in self.listed(a):
             self.assertTrue({"C", "2B"} & set(places[_resolve(DS, name)]), name)
 
+    def test_a_statement_of_objectives_is_left_to_the_objectives_proposal(self) -> None:
+        # Browser QA 2026-12-10 (ami-abc-2): the coach answered this with "New players for …" and nothing could be saved.
+        q = ("I want my Good balanced lineup strategy to only consider players with a batting average of at least .250 "
+             "and at least 120 games per season, prioritize AVG and RBI, keep HR, R, SB and OPS at a reasonable level, "
+             "prefer players whose home runs are improving, and target a team batting average of .275 with balanced "
+             "team production.")
+        conv = mock.Mock(turns=[], strategy_focus="")
+        self.assertIsNone(rc.handle(self.s, q, dataset=DS, conv=conv, page=STRATEGY_PAGE, page_players=(), names=[]))
+        self.assertIsNotNone(rc.handle(self.s, "Who else should I add to my Good balanced lineup strategy?", dataset=DS,
+                                       conv=conv, page=STRATEGY_PAGE, page_players=(), names=[]))
+
     def test_a_new_list_starts_at_one_and_more_continues_it(self) -> None:
         first = self.listed(self.ask("Who else should I add?"))
         self.assertEqual([n for n, _x in first], [1, 2, 3, 4, 5, 6])
