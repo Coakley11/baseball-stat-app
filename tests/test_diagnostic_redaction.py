@@ -11,6 +11,7 @@ import io
 import json
 import re
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from diagnostic_redaction import REDACTED, redact, redacted_json
@@ -246,3 +247,35 @@ class WidgetMetadataCallbackArguments(unittest.TestCase):
         text = json.dumps(out, default=str)
         self.assertTrue(_no_secret(text), text)
         self.assertIn("SessionStateProxy", out["callback_args_repr"])
+
+
+class RegistrationArgumentsNeverBecomeText(unittest.TestCase):
+    """When the hook wraps the class function, args[0] is the session itself and args[1] the WidgetMetadata; the
+    metadata was taken as the "user key" and its text (callback arguments → the session → sign-in values) recorded
+    as widget_key on every registration row (QA 2026-12-11, 568 rows)."""
+
+    def test_metadata_and_key_with_and_without_the_session_argument(self) -> None:
+        from types import SimpleNamespace
+
+        from live_draft_streamlit_registration_hooks import _metadata_and_user_key
+
+        SessionState = type("SessionState", (StateLike,), {})
+        meta = SimpleNamespace(id="$$ID-1-team_name", callback_args=(SessionState(),))
+        self.assertEqual(_metadata_and_user_key((SessionState(), meta, "team_name"), {}), (meta, "team_name"))
+        self.assertEqual(_metadata_and_user_key((meta, "team_name"), {}), (meta, "team_name"))
+        self.assertEqual(_metadata_and_user_key((SessionState(), meta, meta), {})[1], "")  # never text of an object
+
+    def test_emitted_row_holds_no_session_text(self) -> None:
+        from types import SimpleNamespace
+
+        import live_draft_streamlit_widget_metadata_diag as md
+
+        SessionState = type("SessionState", (StateLike,), {})
+        meta = SimpleNamespace(id="$$ID-1-team_name", value_type="string_value", callback=print, callback_args=(SessionState(),))
+        captured = {}
+        with mock.patch.object(md, "_diag_enabled", return_value=True), \
+             mock.patch.object(md, "_emit", side_effect=lambda *a, **k: captured.update(k) or {}):
+            md.emit_metadata_at_registration(meta, user_key=repr(meta), session={"x": 1})
+        text = json.dumps(captured, default=str)
+        self.assertTrue(_no_secret(text), text)
+        self.assertLessEqual(len(captured.get("widget_key", "")), 160)

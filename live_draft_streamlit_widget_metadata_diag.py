@@ -152,6 +152,9 @@ def emit_metadata_at_registration(
     st: Any | None = None,
 ) -> dict[str, Any]:
     """Emit authoritative metadata from Streamlit register_widget (observability only)."""
+    if not isinstance(user_key, str) or user_key.startswith("WidgetMetadata("):
+        user_key = ""  # never the text of a metadata object (it carries the callback arguments, often the session)
+    user_key = user_key[:160]
     ss = session if isinstance(session, dict) else {}
     if not ss:
         ss = _ledger_session_from_ctx()  # type: ignore[assignment]
@@ -173,7 +176,7 @@ def emit_metadata_at_registration(
     snap["component_callable_identity"] = str(reg_ctx.get("component_callable_identity") or "")[:120]
     snap["active_page"] = str(reg_ctx.get("active_page") or "")[:80]
     snap["capture_boundary"] = "streamlit_register_widget"
-    wkey = str(user_key or snap.get("user_key") or reg_ctx.get("widget_key") or "")
+    wkey = str(user_key or snap.get("user_key") or reg_ctx.get("widget_key") or "")[:160]
     if wkey:
         register_watch_user_key(ss if isinstance(ss, dict) else {}, wkey)
     return _emit(
