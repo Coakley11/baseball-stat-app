@@ -633,7 +633,10 @@ def resolve_account_fantasy_team(
     ``team_name``, lineup cache, or temporary Live Draft aliases.
     """
     ctx = context
-    if ctx is None and isinstance(session, dict):
+    # Any mapping: the running app's session is Streamlit's own SessionStateProxy, not a dict, so this never applied
+    # there and the Lineup page fell back to a temporary Live Draft name ("Team A: set this week's starters" while the
+    # account's league team is "Danny"; browser QA 2026-12-11).
+    if ctx is None and session is not None and hasattr(session, "get"):
         try:
             ctx = get_active_league_context(session)
         except Exception:
