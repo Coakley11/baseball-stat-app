@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import base64
 import hashlib
 import json
@@ -119,7 +121,7 @@ def render_stage1_auth_transition_probe(st: Any, session: dict[str, Any]) -> Non
         return
     from live_draft_stage1_current_auth_state import AUTH_TRANSITION_PROBE_ID
 
-    raw = json.dumps({"rows": rows}, default=str).encode("utf-8")
+    raw = redacted_json({"rows": rows}, default=str).encode("utf-8")
     b64 = base64.b64encode(raw).decode("ascii")
     run_id = ensure_stage1_run_id(session)
     st.markdown(
@@ -375,7 +377,7 @@ def render_stage1_production_ledger_probe(
         "script_run_seq": script_run_seq,
         "rows": rows,
     }
-    raw = json.dumps(payload, default=str)
+    raw = redacted_json(payload, default=str)
     raw_bytes = raw.encode("utf-8")
     json_len = len(raw_bytes)
     b64 = base64.b64encode(raw_bytes).decode("ascii")

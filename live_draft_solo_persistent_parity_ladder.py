@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import base64
 import json
 import time
@@ -78,7 +81,7 @@ def _snapshot_session(st: Any, session: dict[str, Any], key: str, label: str) ->
         f"session_snapshot_{label}",
         widget_key=key,
         key_in_session=key in st.session_state,
-        raw_value=repr(st.session_state.get(key))[:400] if key in st.session_state else "",
+        raw_value=widget_value_repr(st.session_state.get(key), key) if key in st.session_state else "",
     )
 
 
@@ -615,7 +618,7 @@ def try_parity_ladder_ldr_entry(st: Any, session: dict[str, Any], room: Any) -> 
 def render_parity_probe(st: Any, session: dict[str, Any]) -> None:
     meta = dict(session.get(PARITY_META_KEY) or {})
     log = list(session.get(PARITY_LOG_KEY) or [])
-    payload = json.dumps({"meta": meta, "log_tail": log[-50:]}, default=str)[:14000]
+    payload = redacted_json({"meta": meta, "log_tail": log[-50:]}, default=str)[:14000]
     b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     control = str(meta.get("control") or session.get(PARITY_CONTROL_KEY) or "")
     key = str(meta.get("widget_key") or "")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -254,7 +256,7 @@ def render_fragment_callback_ledger_probe(st: Any, session: dict[str, Any]) -> N
     if not _solo_diag_enabled(st, session):
         return
     export = fragment_callback_ledger_export(session)
-    payload = json.dumps(export, default=str)[:16000]
+    payload = redacted_json(export, default=str)[:16000]
     safe = lambda s: str(s or "").replace('"', "'")[:200]
     last = dict(session.get("_live_draft_rec_fragment_callback_ledger_last") or {})
     st.markdown(

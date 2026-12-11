@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import base64
 import json
 import time
@@ -291,7 +294,7 @@ def _ledger_for_run(session: dict[str, Any], run_id: str) -> list[dict[str, Any]
 def _widget_raw(st: Any, widget_key: str) -> str:
     try:
         if widget_key in st.session_state:
-            return repr(st.session_state.get(widget_key))[:400]
+            return widget_value_repr(st.session_state.get(widget_key), widget_key)
     except Exception:
         pass
     return ""
@@ -710,7 +713,7 @@ def render_p6_writer_probe(st: Any, session: dict[str, Any]) -> None:
     if not resolve_p6_run_id(st, session):
         return
     payload = build_writer_probe_payload(st, session)
-    raw_json = json.dumps(payload, default=str)
+    raw_json = redacted_json(payload, default=str)
     if len(raw_json) > 240000:
         raw_json = raw_json[:240000]
     b64 = base64.b64encode(raw_json.encode("utf-8")).decode("ascii")

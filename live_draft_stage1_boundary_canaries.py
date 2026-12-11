@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import json
 import time
 from typing import Any
@@ -54,7 +57,7 @@ def _widget_session_state_repr(st: Any | None, widget_key: str) -> str:
         return ""
     try:
         if widget_key in st.session_state:
-            return repr(st.session_state.get(widget_key))[:400]
+            return widget_value_repr(st.session_state.get(widget_key), widget_key)
     except Exception:
         pass
     return "missing"
@@ -142,7 +145,7 @@ def _emit(
     if extra:
         row.update(extra)
     try:
-        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{json.dumps(row, default=str)}", flush=True)
+        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{redacted_json(row, default=str)}", flush=True)
     except Exception:
         pass
     note_stage1_event(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -410,7 +412,7 @@ def render_rec_queue_render_trace_probe(st: Any, session: dict[str, Any], *, pro
     wk = str(last.get("expected_widget_key") or last.get("widget_key") or "")
     lc = _merge_lifecycle_dom_attrs(session, wk, probe_source=probe_source)
     sha = _render_trace_build_sha() or str(last.get("app_build_sha") or "")
-    payload = json.dumps(
+    payload = redacted_json(
         {
             "registry_len": len(reg),
             "last": last,
@@ -959,7 +961,7 @@ def render_rec_queue_click_trace_probe(st: Any, session: dict[str, Any]) -> None
     except ImportError:
         if not session.get("_solo_component_diag_enabled"):
             return
-    payload = json.dumps(trace_export_payload(session), default=str)[:8000]
+    payload = redacted_json(trace_export_payload(session), default=str)[:8000]
     last = dict(session.get(TRACE_LAST_KEY) or {})
     safe = lambda s: str(s or "").replace('"', "'")[:120]
     st.markdown(

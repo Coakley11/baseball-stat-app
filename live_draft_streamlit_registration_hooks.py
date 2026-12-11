@@ -201,8 +201,8 @@ def _metadata_fields_from_register_widget_args(args: tuple[Any, ...], kwargs: di
         "metadata_object_type": "register_widget_kwargs",
         "metadata_callback_present": cb is not None,
         "metadata_callback_identity": _fn_identity(cb),
-        "callback_args_repr": repr(kwargs.get("args") or ())[:300],
-        "callback_kwargs_repr": repr(kwargs.get("kwargs") or {})[:300],
+        "callback_args_repr": repr([type(a).__name__ for a in (kwargs.get("args") or ())])[:300],
+        "callback_kwargs_repr": repr({k: type(v).__name__ for k, v in (kwargs.get("kwargs") or {}).items()})[:300],
         "value_type": str(kwargs.get("value_type") or ""),
     }
     try:
@@ -212,6 +212,18 @@ def _metadata_fields_from_register_widget_args(args: tuple[Any, ...], kwargs: di
     except Exception:
         out["user_key"] = ""
     return out
+
+
+def _metadata_and_user_key(args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, str]:
+    """(metadata, user_key) of a register_widget call, whether the hook wrapped a bound method or the class function
+    (then args[0] is the session-state object itself). A key that is not a string is never turned into text: it was
+    the WidgetMetadata, whose text includes the callback arguments and, through them, the whole session (QA 2026-12-11)."""
+    a = list(args)
+    if a and type(a[0]).__name__ in ("SessionState", "SafeSessionState", "SessionStateProxy"):
+        a = a[1:]
+    metadata = a[0] if a else kwargs.get("metadata")
+    key = a[1] if len(a) > 1 else kwargs.get("user_key")
+    return metadata, (key if isinstance(key, str) else "")
 
 
 def _wrap_callable(
@@ -229,12 +241,11 @@ def _wrap_callable(
         widget_key = ""
         meta_fields: dict[str, Any] = {}
         if kind == "session_state_metadata":
-            metadata = args[0] if args else None
-            user_key = args[1] if len(args) > 1 else kwargs.get("user_key")
-            meta_fields = snapshot_from_widget_metadata_object(metadata, user_key=str(user_key or ""))
+            metadata, user_key = _metadata_and_user_key(args, kwargs)
+            meta_fields = snapshot_from_widget_metadata_object(metadata, user_key=user_key)
             widget_key = str(meta_fields.get("user_key") or user_key or "")
         elif kind == "register_widget_from_metadata":
-            metadata = args[0] if args else None
+            metadata, _key = _metadata_and_user_key(args, kwargs)
             meta_fields = snapshot_from_widget_metadata_object(metadata, user_key="")
             widget_key = str(meta_fields.get("user_key") or "")
         else:
@@ -264,8 +275,7 @@ def _wrap_callable(
             try:
                 from live_draft_streamlit_widget_metadata_diag import emit_metadata_at_registration
 
-                metadata = args[0]
-                user_key_arg = args[1] if len(args) > 1 else kwargs.get("user_key")
+                metadata, user_key_arg = _metadata_and_user_key(args, kwargs)
                 emit_metadata_at_registration(
                     metadata,
                     user_key=str(user_key_arg or widget_key or ""),

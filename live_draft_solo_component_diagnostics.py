@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 from typing import Any
@@ -298,7 +300,7 @@ def render_solo_component_mount_probe(st: Any, session: dict[str, Any], room: di
         return
     row = dict(session.get(SOLO_MOUNT_DIAG_KEY) or {})
     diag_deadline = dict(session.get(SOLO_DIAG_DEADLINE_KEY) or {})
-    payload = json.dumps(row, default=str)[:3500]
+    payload = redacted_json(row, default=str)[:3500]
     st.markdown(
         f'<div id="solo-component-mount-diag" '
         f'data-mounted="{1 if row.get("mounted") else 0}" '

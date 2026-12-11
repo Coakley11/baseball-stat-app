@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 from typing import Any
@@ -117,7 +119,7 @@ def _note(st: Any | None, session: dict[str, Any], event: str, **extra: Any) -> 
     }
     base.update(extra)
     try:
-        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{json.dumps(base, default=str)}", flush=True)
+        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{redacted_json(base, default=str)}", flush=True)
     except Exception:
         pass
     try:

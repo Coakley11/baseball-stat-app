@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -197,7 +199,7 @@ def _emit_pause_sibling_probes(
 ) -> None:
     export = pause_sibling_export(session)
     safe = lambda s: str(s or "").replace('"', "'")[:160]
-    payload = json.dumps(export, default=str)[:12000]
+    payload = redacted_json(export, default=str)[:12000]
     meta = identity_post.get("widget_metadata") if isinstance(identity_post.get("widget_metadata"), dict) else {}
     st.markdown(
         f'<div id="{PAUSE_SIBLING_LEDGER_DOM_ID}" '
@@ -294,7 +296,7 @@ def _emit_sibling_render_entry(
         **{k: v for k, v in identity.items() if k not in ("streamlit_session_id", "room_id")},
     )
     safe = lambda s: str(s or "").replace('"', "'")[:160]
-    blob = json.dumps(payload, default=str)[:12000].replace('"', "'")
+    blob = redacted_json(payload, default=str)[:12000].replace('"', "'")
     en = evidence.get("solo_diag_enabled_final")
     st.markdown(
         f'<div id="{PAUSE_SIBLING_ENTRY_DOM_ID}" '
@@ -343,7 +345,7 @@ def _emit_sibling_declaration(
         },
     )
     safe = lambda s: str(s or "").replace('"', "'")[:160]
-    blob = json.dumps(payload, default=str)[:8000].replace('"', "'")
+    blob = redacted_json(payload, default=str)[:8000].replace('"', "'")
     reached = 1 if data.get("declaration_reached") else 0
     dom_id = (
         PAUSE_SIBLING_DECL_PRE_DOM_ID
@@ -399,11 +401,11 @@ def _emit_setup_checkpoint(
         },
     )
     try:
-        print(f"SOLO_SIBLING_SETUP_CHECKPOINT {json.dumps(payload, default=str)[:4000]}", flush=True)
+        print(f"SOLO_SIBLING_SETUP_CHECKPOINT {redacted_json(payload, default=str)[:4000]}", flush=True)
     except Exception:
         pass
     safe = lambda s: str(s or "").replace('"', "'")[:160]
-    blob = json.dumps(payload, default=str)[:8000].replace('"', "'")
+    blob = redacted_json(payload, default=str)[:8000].replace('"', "'")
     st.markdown(
         f'<div id="{PAUSE_SIBLING_SETUP_CHECKPOINT_DOM_ID}" '
         f'class="solo-stage1-pause-sibling-setup-checkpoint" '

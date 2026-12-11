@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import html
 import json
 import time
@@ -136,7 +138,7 @@ def collect_p2a_readiness(
         "micro_isolation_active": micro_isolation_active(st, session),
         "active_page_entered": bool(receipt.get("active_page_entered")),
         "creation_success": bool(receipt.get("creation_success")),
-        "creation_receipt_json": json.dumps(receipt, default=str)[:2000],
+        "creation_receipt_json": redacted_json(receipt, default=str)[:2000],
         "post_create_open": post_create_open,
         "start_pending": bool(session.get("_start_live_draft_pending")),
         "start_in_flight": bool(session.get("_live_draft_start_in_flight")),
@@ -196,7 +198,7 @@ def render_p2a_callsite_breadcrumb(
         f'data-lifecycle="{_esc(snap.get("lifecycle"))}" '
         f'data-setup-branch="{1 if snap.get("executing_setup_branch") else 0}" '
         f'data-active-branch="{1 if snap.get("executing_active_room_branch") else 0}" '
-        f'data-snap="{_esc(json.dumps(snap, default=str)[:3500])}"></div>',
+        f'data-snap="{_esc(redacted_json(snap, default=str)[:3500])}"></div>',
         unsafe_allow_html=True,
     )
 
@@ -242,7 +244,7 @@ def render_p2a_fn_entry(
         f'<div id="solo-p2a-fn-entry-diag" '
         f'data-present="1" '
         f'data-decline="{_esc(decline)}" '
-        f'data-snap="{_esc(json.dumps(snap, default=str)[:3500])}"></div>',
+        f'data-snap="{_esc(redacted_json(snap, default=str)[:3500])}"></div>',
         unsafe_allow_html=True,
     )
 
@@ -255,7 +257,7 @@ def render_p2a_decline(st: Any, session: dict[str, Any], reason: str, **fields: 
     st.markdown(
         f'<div id="solo-p2a-decline-diag" '
         f'data-reason="{_esc(reason)}" '
-        f'data-fields="{_esc(json.dumps(fields, default=str)[:1500])}" '
+        f'data-fields="{_esc(redacted_json(fields, default=str)[:1500])}" '
         f'data-ts="{row["ts"]}"></div>',
         unsafe_allow_html=True,
     )

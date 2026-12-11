@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import base64
 import inspect
 import json
@@ -126,7 +129,7 @@ def _widget_probe(session: dict[str, Any], user_key: str) -> dict[str, Any]:
                             "id": wid,
                             "exact_user_key_match": True,
                             "value_type": type(getattr(w, "value", None)).__name__,
-                            "value_repr": repr(getattr(w, "value", None))[:200],
+                            "value_repr": widget_value_repr(getattr(w, "value", None), user_key, 200),
                         }
                     )
                 elif user_key in wid:
@@ -273,7 +276,7 @@ def first_widget_registration_for_key(session_id: str) -> dict[str, Any] | None:
 
 
 def _b64_json(payload: Any) -> str:
-    return base64.b64encode(json.dumps(payload, default=str).encode("utf-8")).decode("ascii")
+    return base64.b64encode(redacted_json(payload, default=str).encode("utf-8")).decode("ascii")
 
 
 def ownership_payload_for_session(session: dict[str, Any]) -> dict[str, Any]:

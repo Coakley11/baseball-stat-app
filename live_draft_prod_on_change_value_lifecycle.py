@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import widget_value_repr
+
 import inspect
 import time
 from typing import Any
@@ -53,7 +55,7 @@ def emit_value_snapshot(
     try:
         key_exists = widget_key in st.session_state
         if key_exists:
-            raw = repr(st.session_state.get(widget_key))[:800]
+            raw = widget_value_repr(st.session_state.get(widget_key), widget_key, 800)
     except Exception:
         raw = "error"
     _emit(
@@ -159,8 +161,8 @@ def trace_session_mutation(
         extra={
             "key": str(key)[:160],
             "mutation_op": mutation_op,
-            "previous_value_repr": repr(previous)[:400],
-            "new_value_repr": repr(new)[:400],
+            "previous_value_repr": widget_value_repr(previous, key),
+            "new_value_repr": widget_value_repr(new, key),
             "reason": reason[:120],
             "callback_invocation_id": callback_invocation_id,
             "source_file": str(caller.f_code.co_filename or "")[-120:] if caller else "",

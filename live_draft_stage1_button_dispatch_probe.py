@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 import uuid
@@ -217,7 +219,7 @@ def _emit_aggregate_dispatch_probe(st: Any, session: dict[str, Any]) -> None:
     export = dispatch_events_export(session)
     safe = lambda s: str(s or "").replace('"', "'")[:200]
     last = dict(export.get("last") or {})
-    payload = json.dumps(export, default=str)[:16000]
+    payload = redacted_json(export, default=str)[:16000]
     st.markdown(
         f'<div id="{DISPATCH_LEDGER_DOM_ID}" '
         f'data-probe-element="{DISPATCH_PROBE_ELEMENT_ID}" '

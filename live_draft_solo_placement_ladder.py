@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 from typing import Any
@@ -149,7 +151,7 @@ def render_placement_probe(
     stages = [str(r.get("stage") or "") for r in log if isinstance(r, dict)]
     chain = "|".join(stages[-80:])
     callbacks = getattr(result, "callbacks", None) or []
-    payload = json.dumps(
+    payload = redacted_json(
         {
             "placement": placement,
             "log": log[-40:],

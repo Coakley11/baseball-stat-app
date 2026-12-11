@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import time
 from typing import Any
@@ -143,7 +145,7 @@ def render_early_bridge_probe(
         f'data-token="{result.token.replace(chr(34), chr(39))}" '
         f'data-stages="{chain.replace(chr(34), chr(39))}" '
         f'data-reruns="{len(reruns)}" '
-        f'data-rerun-log="{json.dumps(reruns, default=str)[:6000].replace(chr(34), chr(39))}" '
+        f'data-rerun-log="{redacted_json(reruns, default=str)[:6000].replace(chr(34), chr(39))}" '
         f'data-complete="{1 if result.delivered else 0}" '
         f'data-on-change="{1 if result.on_change_fired else 0}" '
         f'data-raw-received="{1 if result.raw_received else 0}" '

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+
 import json
 import os
 import tempfile
@@ -43,7 +45,7 @@ def snapshot_path_for_token(token: str) -> Path:
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, default=str), encoding="utf-8")
+    tmp.write_text(redacted_json(payload, default=str), encoding="utf-8")
     os.replace(tmp, path)
 
 

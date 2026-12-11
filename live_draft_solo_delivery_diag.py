@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import json
 import time
 from typing import Any
@@ -124,7 +127,7 @@ def note_production_on_change_if_diag(
         registration="live_draft_solo_heartbeat.render_solo_countdown_wake_component",
         widget_key_registered=key,
         widget_key_inspected=key,
-        raw_session_state=repr(st.session_state.get(key))[:800],
+        raw_session_state=widget_value_repr(st.session_state.get(key), key, 800),
     )
     raw = st.session_state.get(key)
     note_delivery_stage(
@@ -150,7 +153,7 @@ def make_traced_on_change(
             registration=registration,
             widget_key_registered=key,
             widget_key_inspected=key,
-            raw_session_state=repr(st.session_state.get(key))[:800],
+            raw_session_state=widget_value_repr(st.session_state.get(key), key, 800),
         )
         raw = st.session_state.get(key)
         note_delivery_stage(
@@ -237,7 +240,7 @@ def render_delivery_probe(st: Any, session: dict[str, Any], *, case: str, key: s
     meta = dict(session.get(SOLO_DELIVERY_META_KEY) or {})
     stages = [str(r.get("stage") or "") for r in log if isinstance(r, dict)]
     chain = "|".join(stages[-40:])
-    payload = json.dumps({"log": log[-24:], "meta": meta}, default=str)[:5000]
+    payload = redacted_json({"log": log[-24:], "meta": meta}, default=str)[:5000]
     st.markdown(
         f'<div id="solo-delivery-diag" '
         f'data-case="{case}" '
@@ -301,7 +304,7 @@ def render_matrix_probe(
     stages = [str(r.get("stage") or "") for r in log if isinstance(r, dict)]
     chain = "|".join(stages[-80:])
     callbacks = getattr(result, "callbacks", None) or []
-    payload = json.dumps(
+    payload = redacted_json(
         {
             "matrix_cell": matrix_cell,
             "log": log[-40:],
@@ -350,7 +353,7 @@ def render_case_a_app_shell_probe(
     meta = dict(session.get(SOLO_DELIVERY_META_KEY) or {})
     stages = [str(r.get("stage") or "") for r in log if isinstance(r, dict)]
     chain = "|".join(stages[-60:])
-    payload = json.dumps(
+    payload = redacted_json(
         {
             "log": log[-40:],
             "meta": meta,

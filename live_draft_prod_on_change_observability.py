@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from diagnostic_redaction import redacted_json
+from diagnostic_redaction import widget_value_repr
+
 import inspect
 import time
 import uuid
@@ -195,7 +198,7 @@ def _emit_row(
     if extra:
         base.update(extra)
     try:
-        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{json.dumps(base, default=str)}", flush=True)
+        print(f"SOLO_STAGE1_BOUNDARY_CANARY|{redacted_json(base, default=str)}", flush=True)
     except Exception:
         pass
     try:
@@ -363,7 +366,7 @@ def emit_prod_on_change_entered(
     if st is not None and widget_key:
         try:
             key_exists = widget_key in st.session_state
-            ss_repr = repr(st.session_state.get(widget_key))[:400] if key_exists else "missing"
+            ss_repr = widget_value_repr(st.session_state.get(widget_key), widget_key) if key_exists else "missing"
         except Exception:
             ss_repr = "error"
     if not _obs_enabled(st, session):
@@ -408,7 +411,7 @@ def emit_prod_on_change_exited(
     if st is not None and widget_key:
         try:
             key_exists_exit = widget_key in st.session_state
-            ss_repr = repr(st.session_state.get(widget_key))[:400] if key_exists_exit else "missing"
+            ss_repr = widget_value_repr(st.session_state.get(widget_key), widget_key) if key_exists_exit else "missing"
             key_appeared = key_exists_exit and not key_existed_at_entry
         except Exception:
             ss_repr = "error"
@@ -448,7 +451,7 @@ def emit_control_on_change_entered(
     if st is not None and widget_key:
         try:
             key_exists = widget_key in st.session_state
-            ss_repr = repr(st.session_state.get(widget_key))[:400] if key_exists else "missing"
+            ss_repr = widget_value_repr(st.session_state.get(widget_key), widget_key) if key_exists else "missing"
         except Exception:
             ss_repr = "error"
     if not _obs_enabled(st, session):
@@ -488,7 +491,7 @@ def emit_control_on_change_exited(
     if st is not None and widget_key:
         try:
             key_exists_exit = widget_key in st.session_state
-            ss_repr = repr(st.session_state.get(widget_key))[:400] if key_exists_exit else "missing"
+            ss_repr = widget_value_repr(st.session_state.get(widget_key), widget_key) if key_exists_exit else "missing"
             key_appeared = key_exists_exit and not key_existed_at_entry
         except Exception:
             ss_repr = "error"
