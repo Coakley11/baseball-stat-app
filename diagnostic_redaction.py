@@ -52,8 +52,10 @@ _VALUE_FIELD = re.compile(r"(?i)value")
 # One fast scan of the finished JSON decides whether the slower structural clean is needed at all.
 # Only the names secrets actually have: plain "token" is in many ordinary fields (expected_token, solo_expire_token) and
 # sent large diagnostic payloads down the slow path (2-4x slower sign-in with diagnostics on, QA 2026-12-11).
+# "authorization", not "authori": every widget-registration row carries "authoritative_widget_id" and went down the slow
+# path (a quarter of all script time with diagnostics on, sampled profile 2026-12-11).
 _HINTS = ("eyj", "access_token", "refresh_token", "provider_token", "id_token", "_suite_auth_tokens", "passw", "secret",
-          "bearer", "authori", "apikey", "api_key", "service_role")
+          "bearer", "authorization", "apikey", "api_key", "service_role")
 
 
 def _looks_secret(text: str) -> bool:
