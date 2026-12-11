@@ -194,3 +194,37 @@ class SessionStateIsNeverPrinted(unittest.TestCase):
         out = json.loads(redacted_json({"session": SafeSessionState(), "pick": 1}, default=str))
         self.assertEqual(out["session"], NOT_RECORDED_STATE)
         self.assertEqual(out["pick"], 1)
+
+
+class NewSignInValuesAreBlankedOnTheNextLine(unittest.TestCase):
+    """A token refresh or an account switch puts new values in the session: they must be blanked on the very next
+    diagnostic line, not after the once-a-minute full scan."""
+
+    def test_refreshed_tokens_and_a_second_account(self) -> None:
+        from streamlit.testing.v1 import AppTest
+
+        def script() -> None:
+            import streamlit as st
+
+            from diagnostic_redaction import redacted_json
+
+            gen = st.text_input("gen", key="qa_generation")
+            st.session_state["_suite_auth_tokens"] = {"access_token": f"eyJhbGciOiJIUzI1NiJ9.eyJnZW4iOiJ{gen}In0.c2lnbmF0dXJl{gen}",
+                                                      "refresh_token": f"refresh-value-{gen}-abcdef"}
+            st.text_input("Email", key="suite_auth_login_email")
+            print("TESTLINE|" + redacted_json({"tokens_seen": repr(st.session_state["_suite_auth_tokens"]),
+                                               "email_seen": st.session_state.get("suite_auth_login_email"),
+                                               "neutral": "refresh-value-" + gen + "-abcdef"}), flush=True)
+
+        at = AppTest.from_function(script, default_timeout=30)
+        at.run()
+        for gen, email in (("first", "first.account@example.com"), ("second", "second.account@example.com")):
+            at.text_input(key="qa_generation").set_value(gen)
+            at.text_input(key="suite_auth_login_email").set_value(email)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                at.run()
+            line = [ln for ln in buf.getvalue().splitlines() if ln.startswith("TESTLINE|")][-1]
+            self.assertNotIn(f"refresh-value-{gen}-abcdef", line)  # including under a neutral field name
+            self.assertNotIn(email, line)
+            self.assertNotIn("eyJhbGci", line)
