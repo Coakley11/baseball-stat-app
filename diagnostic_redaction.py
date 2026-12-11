@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections import OrderedDict
 from typing import Any
 
@@ -137,6 +138,17 @@ def note_secrets(state: Any) -> None:
             _SECRETS.popitem(last=False)
 
 
+# The Suite's sign-in, sign-up and recovery fields and its token store (suite_auth.py). Looked up directly on every
+# diagnostic line; listing every session key (SessionState._keys() rebuilds three sets over the whole state) is done at
+# most once a minute per session: per line it made sign-in and Solo start ~3x slower with diagnostics on (QA 2026-12-11).
+KNOWN_SENSITIVE_KEYS = (
+    "_suite_auth_tokens", "suite_auth_login_email", "suite_auth_login_password", "suite_auth_signup_email",
+    "suite_auth_signup_password", "suite_auth_reset_email", "suite_auth_recovery_pw1", "suite_auth_recovery_pw2",
+)
+_FULL_SCAN_EVERY_S = 60.0
+_LAST_FULL_SCAN: dict[str, float] = {}
+
+
 def _note_current_session() -> None:
     try:
         from streamlit.runtime.scriptrunner import get_script_run_ctx
@@ -145,11 +157,25 @@ def _note_current_session() -> None:
         if ctx is None:
             return
         inner = getattr(ctx.session_state, "_state", None)  # SafeSessionState wraps SessionState
-        if inner is not None and hasattr(inner, "_keys"):
-            keys = [k for k in inner._keys() if is_sensitive_key(k)]
-            note_secrets({k: inner[k] for k in keys if k in inner})
-        else:
-            note_secrets({k: v for k, v in ctx.session_state.filtered_state.items() if is_sensitive_key(k)})
+        if inner is None:
+            return
+        found: dict[str, Any] = {}
+        for k in KNOWN_SENSITIVE_KEYS:
+            try:
+                found[k] = inner[k]
+            except Exception:
+                continue
+        sid = str(getattr(ctx, "session_id", "") or "")
+        now = time.monotonic()
+        if now - _LAST_FULL_SCAN.get(sid, -_FULL_SCAN_EVERY_S) >= _FULL_SCAN_EVERY_S and hasattr(inner, "_keys"):
+            _LAST_FULL_SCAN[sid] = now
+            for k in inner._keys():
+                if k not in found and is_sensitive_key(k):
+                    try:
+                        found[k] = inner[k]
+                    except Exception:
+                        continue
+        note_secrets(found)
     except Exception:
         pass
 
