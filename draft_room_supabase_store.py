@@ -173,7 +173,8 @@ class SupabaseSharedRoomStore:
                             "room_timer_deadline:shared_room_json->room->timer_deadline,"
                             "legacy_status:shared_room_json->live_room->>status,"
                             "legacy_pick_index:shared_room_json->live_room->current_pick_index,"
-                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline"
+                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline,"
+                            "chat_revision:shared_room_json->chat->chat_revision"  # the chat poll's cheap probe
                         ),
                         "room_code": f"eq.{code}",
                         "limit": "1",
@@ -192,6 +193,7 @@ class SupabaseSharedRoomStore:
             "status": str(row.get("status") or ""),
             "updated_at": str(row.get("updated_at") or ""),
             "write_id": str(row.get("write_id") or ""),
+            "chat_revision": int(row["chat_revision"]) if row.get("chat_revision") is not None else None,
         }
 
     def list_completed_room_heads(self, *, limit: int = 200) -> list[dict[str, Any]]:

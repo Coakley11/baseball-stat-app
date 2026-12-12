@@ -220,7 +220,7 @@ class TestMinimalWriteResponses(unittest.TestCase):
             ok, saved = store.save_if_revision(doc, expected_revision=1)
         self.assertTrue(ok)
         self.assertIsNotNone(saved)
-        self.assertEqual(mock_request.call_count, 2)
+        self.assertEqual(mock_request.call_count, 2)  # still no second full-room GET
         patch_kwargs = mock_request.call_args_list[1].kwargs
         # Two small columns prove a row was written (an empty reply is also what "no row matched" looks like).
         self.assertEqual(patch_kwargs["params"]["select"], "room_code,revision")
