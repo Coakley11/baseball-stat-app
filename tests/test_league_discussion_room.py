@@ -750,3 +750,46 @@ class SignInAfterReloadTests(unittest.TestCase):
             session["_suite_auth_user_id"] = "uid-b"
             ui.ensure_library_leagues(session)
         self.assertEqual(sync.call_count, 2)
+
+
+class RecipientSafetyTests(_Base):
+    """A private message never becomes public because the chosen recipient disappeared (owner 2026-12-12)."""
+
+    def test_a_vanished_recipient_is_cleared_and_send_waits_for_a_new_choice(self) -> None:
+        import league_discussion_ui as ui
+
+        session = {ui.TO_KEY: "suite:ccc", ui.INPUT_KEY: "private trade idea"}
+        self.assertTrue(ui.check_recipient(session, ["", "suite:bbb"]))
+        self.assertEqual(session[ui.TO_KEY], "")
+        with mock.patch.object(ui.ld, "post") as post:
+            ui._send(session)
+        post.assert_not_called()
+        self.assertEqual(session[ui.INPUT_KEY], "private trade idea")  # the text stays; nothing was sent
+        self.assertIn("Nothing was sent", session[ui.ERROR_KEY])
+
+    def test_choosing_again_or_confirming_everyone_lifts_the_hold(self) -> None:
+        import league_discussion_ui as ui
+
+        session = {ui.TO_KEY: "suite:ccc"}
+        ui.check_recipient(session, [""])
+        ui._recipient_confirmed(session)
+        self.assertFalse(ui.check_recipient(session, [""]))
+        with mock.patch.object(ui.ld, "post", return_value=(True, "", {})) as post:
+            session[ui.INPUT_KEY] = "hello all"
+            ui._send(session)
+        self.assertEqual(post.call_args.kwargs["recipient_id"], "")
+
+    def test_a_recipient_still_offered_is_kept(self) -> None:
+        import league_discussion_ui as ui
+
+        session = {ui.TO_KEY: "suite:ccc"}
+        self.assertFalse(ui.check_recipient(session, ["", "suite:bbb", "suite:ccc"]))
+        self.assertEqual(session[ui.TO_KEY], "suite:ccc")
+
+    def test_the_send_button_names_where_the_message_goes(self) -> None:
+        import league_discussion_ui as ui
+
+        access = self.as_("suite:bbb")
+        self.assertEqual(ui.send_label(access, "", False), "Send to everyone")
+        self.assertTrue(ui.send_label(access, "suite:ccc", False).startswith("Send privately to "))
+        self.assertEqual(ui.send_label(access, "", True), "Post announcement to everyone")

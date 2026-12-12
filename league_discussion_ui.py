@@ -19,6 +19,7 @@ import league_discussion as ld
 MODE_KEY = "_league_discussion_open"
 LEAGUE_ID_KEY = "_league_discussion_league_id"  # a specific league (from Draft Complete); else the active one
 TO_KEY = "_league_discussion_to"
+TO_LOST_KEY = "_league_discussion_to_lost"  # a chosen private recipient left the list: Send waits for a new choice
 ANNOUNCE_KEY = "_league_discussion_announce"
 ANNOUNCE_RESET_KEY = "_league_discussion_announce_reset"
 UNSENT_KEY = "_league_discussion_unsent"
@@ -293,9 +294,35 @@ def transcript_html(access: ld.RoomAccess, rows: list[dict[str, Any]]) -> str:
     return "".join(out)
 
 
+def check_recipient(session: dict[str, Any], ids: list[str]) -> bool:
+    """A private recipient who is no longer offered is never quietly replaced by Everyone: the choice is cleared and
+    Send waits until the user chooses again. Returns whether the user must choose."""
+    chosen = str(session.get(TO_KEY) or "")
+    if chosen and chosen not in ids:
+        session[TO_KEY] = ""
+        session[TO_LOST_KEY] = True
+    return bool(session.get(TO_LOST_KEY))
+
+
+def _recipient_confirmed(session: dict[str, Any]) -> None:
+    session.pop(TO_LOST_KEY, None)
+
+
+def send_label(access: ld.RoomAccess, recipient_id: str, announcing: bool) -> str:
+    """The Send button names where the message goes, so a private message is never sent to everyone by mistake."""
+    if announcing:
+        return "Post announcement to everyone"
+    if recipient_id:
+        return f"Send privately to {_label(access, recipient_id)}"
+    return "Send to everyone"
+
+
 def _send(session: dict[str, Any]) -> None:
     text = str(session.get(INPUT_KEY) or "")
     if not text.strip():
+        return
+    if session.get(TO_LOST_KEY) and not session.get(ANNOUNCE_KEY):  # never fall back to Everyone on its own
+        session[ERROR_KEY] = "Choose who this message goes to first. Nothing was sent."
         return
     client_id = str(session.get(CLIENT_ID_KEY) or "") or uuid.uuid4().hex
     session[CLIENT_ID_KEY] = client_id
@@ -477,16 +504,23 @@ def _render_discussion(st: Any, session: dict[str, Any], access: ld.RoomAccess) 
     if access.is_commissioner:
         announcing = bool(st.toggle("📣 Post as announcement", key=ANNOUNCE_KEY,
                                     help="Pinned at the top of the room for every member. Commissioner only."))
+    must_choose = False
     if not announcing:
         ids = [""] + [m["member_id"] for m in access.members if m["member_id"] not in access.viewer_ids]
         labels = {"": "Everyone"} | {mid: f"🔒 {_label(access, mid)} (private)" for mid in ids[1:]}
-        if str(session.get(TO_KEY) or "") not in ids:
-            session[TO_KEY] = ""
+        must_choose = check_recipient(session, ids)
+        if must_choose:
+            st.warning("The manager you chose for a private message is no longer in this league's member list, so "
+                       "the recipient was cleared. Nothing was sent. Choose who this message goes to.")
+            st.button("Send it to everyone instead", key="lgd_to_everyone", on_click=_recipient_confirmed,
+                      args=(session,))
         st.selectbox("Send to", ids, format_func=lambda v: labels.get(v, v), key=TO_KEY,
+                     on_change=_recipient_confirmed, args=(session,),
                      help="Private messages are visible only to you and the member you choose.")
     st.text_area("Message", key=INPUT_KEY, max_chars=1000, height=80, label_visibility="collapsed",
                  placeholder="Message your league…")
-    st.button("Send", key="lgd_send", type="primary", on_click=_send, args=(session,))
+    st.button(send_label(access, "" if announcing else str(session.get(TO_KEY) or ""), announcing), key="lgd_send",
+              type="primary", on_click=_send, args=(session,), disabled=must_choose)
 
 
 def roster_sections(access: ld.RoomAccess, online: set[str]) -> tuple[list[tuple[str, list[str]]], list[tuple[str, list[str]]]]:
