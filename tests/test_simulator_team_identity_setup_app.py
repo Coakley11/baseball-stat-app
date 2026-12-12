@@ -1,0 +1,151 @@
+"""Draft Room Simulator League setup through the real app (AppTest), on the QA account's league shape.
+
+Browser QA 2026-12-12 (qa.other): the Active League is a finished 3-team Shared Live Draft ("Team A/B/C",
+the account owns Team C) converted to a league. The Simulator is set to 4 teams "QA North/South/East/West",
+Your Team "QA North". It then came back as "Team A" after another page, "Team 1"/"Daniel" after a refresh
+or sign-in, and a new 4-team mock read as a "Hypothetical mock draft based on your Live Draft". The setup
+must survive all of that, and a finished Live Draft must not re-seed it. Slow by design (real app).
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from tests.cloud_restore_harness import CloudRestoreHarness, Device
+
+SIM_TEAMS = ["QA North", "QA South", "QA East", "QA West"]
+LIVE_TEAMS = ["Team A", "Team B", "Team C"]
+ROOM_ID = "room-9oaipz"
+LIVE_PICKS = ["Aaron Judge", "Shohei Ohtani", "Juan Soto", "Bobby Witt Jr.", "Jose Ramirez", "Mookie Betts"]
+LEAGUE_KEY = "fantasy_league_context_state"
+
+
+def _live_rows() -> list[dict]:
+    rows, pick = [], 1
+    for rnd in (1, 2):
+        for team in (LIVE_TEAMS if rnd == 1 else list(reversed(LIVE_TEAMS))):
+            name = LIVE_PICKS[pick - 1]
+            rows.append({"Round": rnd, "Pick": pick, "Team": team, "Fantasy Team": team, "Player": name,
+                         "fullName": name})
+            pick += 1
+    return rows
+
+
+def _seed_league(dev: Device) -> Device:
+    """The account's Active League: the finished Live Draft, converted (archive:<room>)."""
+    from fantasy_league_context import migrate_archive_to_league_context
+
+    rows = _live_rows()
+    players = {t: [{"Player": r["Player"], "playerID": r["Player"].lower().replace(" ", ""), "Primary Position": "OF"}
+                   for r in rows if r["Team"] == t] for t in LIVE_TEAMS}
+    entry = {"draft_id": ROOM_ID, "draft_type": "live_draft_room", "draft_name": "QA Shared", "team_name": "Team C",
+             "fantasy_format": "5x5 Roto", "players": players["Team C"], "draft_board": rows,
+             "league_rosters": {t: {"team_name": t, "players": players[t], "is_user_team": t == "Team C"}
+                                for t in LIVE_TEAMS},
+             "league_context_id": f"archive:{ROOM_ID}",
+             "created_at": "2026-12-10T00:00:00+00:00", "updated_at": "2026-12-10T00:00:00+00:00"}
+    dev.at.session_state["draft_archive_teams"] = [entry]
+    dev.at.session_state["active_draft_archive_id"] = ROOM_ID
+    dev.at.session_state[LEAGUE_KEY] = {"active_league_context_id": f"archive:{ROOM_ID}",
+                                        "contexts": {f"archive:{ROOM_ID}": migrate_archive_to_league_context(entry)}}
+    return dev
+
+
+def _finished_live_draft(dev: Device) -> None:
+    """The account's finished Live Draft room comes back into the session (as its saved Live Draft state does),
+    with the handoff record an earlier visit left (an older record: no team list)."""
+    from simulator_board_history import _identity
+
+    user_id, workspace = _identity(dev.state())
+    dev.at.session_state["live_draft_room"] = {
+        "draft_room_id": ROOM_ID, "status": "complete", "teams": list(LIVE_TEAMS), "pool": None, "revision": 7,
+        "config": {"your_team": "Team C", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
+        "draft_board": _live_rows(),
+    }
+    dev.at.session_state["simulator_live_handoff"] = {
+        "user_id": user_id, "workspace_id": workspace, "draft_room_id": ROOM_ID, "status": "complete",
+        "board_signature": "x", "original_picks": {str(i + 1): n for i, n in enumerate(LIVE_PICKS)},
+    }
+
+
+class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
+    def setUp(self) -> None:
+        self.start_cloud()
+
+    def _assert_setup(self, dev: Device, where: str) -> None:
+        self.assertFalse(dev.at.exception, where)
+        self.assertEqual(dev.state().get("active_page"), "Draft Room Simulator", where)
+        self.assertEqual(dev.at.text_area(key="room_team_names").value, "\n".join(SIM_TEAMS), where)
+        self.assertEqual(int(dev.at.number_input(key="room_team_count").value), 4, where)
+        self.assertEqual(list(dev.at.selectbox(key="room_your_team").options), SIM_TEAMS, where)
+        self.assertEqual(dev.at.selectbox(key="room_your_team").value, "QA North", where)
+        board = dev.state().get("draft_room_table")
+        self.assertEqual(list(dict.fromkeys(board["Team"].tolist())), SIM_TEAMS, where)
+        text = " ".join(str(x.value) for x in list(dev.at.warning) + list(dev.at.info))
+        self.assertNotIn("based on your Live Draft", text, where)
+        self.assertNotIn("actual picks from your completed", text, where)
+
+    def test_setup_survives_navigation_refresh_and_sign_in_beside_a_finished_live_draft_league(self) -> None:
+        dell = _seed_league(self.device("dell")).run()
+        self.assertFalse(dell.at.exception)
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        self._assert_setup(dell, "set up")
+
+        # The finished Live Draft must not take the user's board, names, count or Your Team over.
+        _finished_live_draft(dell)
+        dell.run()
+        self._assert_setup(dell, "finished live draft present")
+        # A pick that happens to equal the Live Draft's pick 1 is still the user's own mock.
+        dell.pick("Aaron Judge")
+        self._assert_setup(dell, "after a pick")
+        self.assertIn("Aaron Judge", dell.board())
+
+        # Another page and back (S1 showed "Team A").
+        dell.go("Historical Explorer")
+        self.assertFalse(dell.at.exception)
+        self.assertEqual(dell.state().get("room_team_names"), "\n".join(SIM_TEAMS))
+        dell.go("Draft Room Simulator")
+        self._assert_setup(dell, "back from another page")
+
+        # Draft Assistant with the Simulator override evaluates the Simulator team; without it, the league's.
+        from global_fantasy_settings_state import get_active_fantasy_team
+
+        state = dell.state()
+        self.assertEqual(get_active_fantasy_team({**state, "use_simulator_board_as_fantasy_context": True}),
+                         "QA North")
+        self.assertEqual(state[LEAGUE_KEY]["contexts"][f"archive:{ROOM_ID}"]["my_team_name"], "Team C")
+
+        # Refresh: a new session of this browser, restored from the saved state (showed "Team 1").
+        refreshed = self.device("dell-refresh").run()
+        if refreshed.state().get("active_page") != "Draft Room Simulator":
+            refreshed.go("Draft Room Simulator")
+        self._assert_setup(refreshed, "refresh")
+        self.assertIn("Aaron Judge", refreshed.board())
+
+        # Sign out and in on a fresh phone: only the account's cloud copy (showed "Team 1", later "Daniel").
+        self.wipe_local_disk()
+        phone = self.device("phone").run()
+        if phone.state().get("active_page") != "Draft Room Simulator":
+            phone.go("Draft Room Simulator")
+        self._assert_setup(phone, "sign in on a fresh device")
+
+    def test_another_account_never_adopts_this_accounts_setup(self) -> None:
+        dell = _seed_league(self.device("dell")).run()
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        dell.go("Historical Explorer")
+
+        other = self.device("other", account=f"{self.account}_next").run()
+        self.assertFalse(other.at.exception)
+        if other.state().get("active_page") != "Draft Room Simulator":
+            other.go("Draft Room Simulator")
+        self.assertNotEqual(other.at.text_area(key="room_team_names").value, "\n".join(SIM_TEAMS))
+        self.assertNotIn("QA North", list(other.at.selectbox(key="room_your_team").options))
+        self.assertNotIn("simulator_setup_teams", other.state())
+
+
+if __name__ == "__main__":
+    unittest.main()
