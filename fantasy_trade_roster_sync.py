@@ -167,10 +167,51 @@ def _pre_trade_positions_valid(context: dict[str, Any], proposal: dict[str, Any]
     return True
 
 
+def _proposal_players(proposal: dict[str, Any]) -> set[str]:
+    return {
+        str(p.get("player_name") or "").strip().lower()
+        for key in ("proposer_gives", "proposer_receives")
+        for p in (proposal.get(key) or [])
+        if isinstance(p, dict) and str(p.get("player_name") or "").strip()
+    }
+
+
+def _accepted_order_key(proposal: dict[str, Any]) -> str:
+    return str(
+        proposal.get("accepted_at")
+        or proposal.get("responded_at")
+        or proposal.get("updated_at")
+        or proposal.get("created_at")
+        or ""
+    )
+
+
+def accepted_trade_superseded(context: dict[str, Any], proposal: dict[str, Any]) -> bool:
+    """True when another accepted trade, accepted at the same time or later, moved any of the same
+    players. The rosters then already reflect that later trade, so this one must never be replayed:
+    a trade and its reversal leave the players back in their pre-trade places, which looked like an
+    "unapplied" first trade and swapped them again (QA 2026-12-12: a reversed trade came back)."""
+    own_id = str(proposal.get("proposal_id") or proposal.get("trade_id") or "")
+    players = _proposal_players(proposal)
+    if not players:
+        return False
+    key = _accepted_order_key(proposal)
+    for other in get_trade_proposals(context):
+        other_id = str(other.get("proposal_id") or other.get("trade_id") or "")
+        if other_id == own_id or str(other.get("status") or "").strip() != TRADE_PROPOSAL_STATUS_ACCEPTED:
+            continue
+        if _accepted_order_key(other) >= key and players & _proposal_players(other):
+            return True
+    return False
+
+
 def reconcile_accepted_trades_in_context(
     context: dict[str, Any],
 ) -> tuple[dict[str, Any], bool, list[str]]:
-    """Idempotently apply roster swaps for accepted trades that were not yet applied."""
+    """Idempotently apply roster swaps for accepted trades that were not yet applied.
+
+    A trade whose players a later accepted trade moved again is never replayed (the rosters already
+    reflect the later trade)."""
     out = copy.deepcopy(context)
     out["ownership_map"] = out.get("ownership_map") or {}
     try:
@@ -198,6 +239,9 @@ def reconcile_accepted_trades_in_context(
         if accepted_trade_rosters_applied(out, proposal):
             continue
         proposal_id = str(proposal.get("proposal_id") or proposal.get("trade_id") or idx)
+        if accepted_trade_superseded(out, proposal):
+            traces.append(f"accepted trade {proposal_id} superseded by a later trade (not replayed)")
+            continue
         if not _pre_trade_positions_valid(out, proposal):
             traces.append(f"accepted trade {proposal_id} cannot auto-reconcile (players moved)")
             continue
