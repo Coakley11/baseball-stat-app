@@ -1045,10 +1045,11 @@ def accept_trade_proposal(session: dict[str, Any], proposal_id: str) -> tuple[di
         try:
             from fantasy_trade_roster_sync import (
                 accepted_trade_rosters_applied,
+                accepted_trade_superseded,
                 finalize_trade_roster_persistence,
             )
 
-            if accepted_trade_rosters_applied(context, proposal):
+            if accepted_trade_rosters_applied(context, proposal) or accepted_trade_superseded(context, proposal):
                 return get_trade_proposal(context, proposal_id), ""
             if _execute_roster_swap(context, proposal):
                 finalize_trade_roster_persistence(session, context)
