@@ -41,6 +41,7 @@ _SHARED_WRITE_REFUSAL_MESSAGES = {
     "sign_in_required": "Sign in to make picks in a Shared Draft. Nothing was changed.",
     "not_seated": "Only managers seated in this Shared Draft can make picks. Nothing was changed.",
     "status_host_only": "Only the commissioner can pause, resume or end this draft. Nothing was changed.",
+    "room_closed": "This shared room was cancelled or deleted, so the draft can't continue. Nothing was changed.",
 }
 
 def abort_shared_room_create(

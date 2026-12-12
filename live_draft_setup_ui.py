@@ -185,6 +185,10 @@ def render_shared_multiplayer_setup(
     if not is_shared_multiplayer_intent(session):
         return
 
+    from shared_lobby_exit import release_unusable_room
+
+    if release_unusable_room(session, st=st):
+        st.rerun()
     code = shared_room_code(session)
     show_created = should_render_shared_room_created_card(session)
     if code and not show_created:
@@ -655,99 +659,6 @@ def _is_room_host(session: dict[str, Any]) -> bool:
         return bool(ctx.get("is_room_host"))
     except ImportError:
         return False
-
-
-def render_draft_information_panel(
-    st: Any,
-    session: dict[str, Any],
-    room: dict[str, Any],
-    *,
-    on_clock_team: str = "",
-    pick_label: str = "",
-) -> None:
-    """Compact room summary after shared room creation or during live draft."""
-    code = shared_room_code(session)
-    is_host = _is_room_host(session)
-    # Commissioner team from room meta — ``config.your_team`` is the viewer's own team.
-    host_team = str(
-        (room.get("meta") or {}).get("commissioner_team")
-        or (room.get("config") or {}).get("your_team")
-        or session.get("room_your_team")
-        or ""
-    ).strip()
-    joined, total = count_joined_teams(session, room)
-    waiting = max(0, total - joined)
-    status_txt = _room_status_label(room)
-    mode = "Shared Multiplayer" if is_shared_multiplayer_intent(session, room=room) else "Solo Draft"
-
-    with st.container(border=True):
-        st.markdown("#### Draft Information")
-        st.markdown(f"**Mode:** {mode}")
-        if code:
-            st.markdown("**Shared Draft Room created**")
-            st.markdown(f"**Join code:** `{code}`")
-            if waiting > 0:
-                st.info(f"Waiting for **{waiting}** more participant{'s' if waiting != 1 else ''}")
-        if is_host:
-            st.markdown(f"**Commissioner:** {host_team or 'You'}")
-        elif host_team:
-            st.markdown(f"**Commissioner team:** {host_team}")
-        st.markdown(f"**Teams joined:** {joined} of {total}")
-        st.markdown(f"**Status:** {status_txt}")
-        if pick_label:
-            st.markdown(f"**{pick_label}**")
-        if on_clock_team:
-            st.markdown(f"**On the clock:** {on_clock_team}")
-
-        st.markdown("**Team ownership**")
-        for row in team_claim_rows(session, room):
-            st.markdown(f"- {format_team_claim_status(session, row)}")
-        try:
-            from draft_room_join_trace import render_room_sync_diagnostics
-
-            render_room_sync_diagnostics(st, session)
-        except ImportError:
-            pass
-
-        action_col1, action_col2, action_col3 = st.columns(3)
-        with action_col1:
-            if code and st.button("Copy Join Code", key="live_draft_lobby_copy_code_btn", use_container_width=True, icon=_icons.COPY):
-                session["_live_draft_join_code_copied"] = code
-                st.success(f"Join code **{code}** — select the code above to copy.")
-        with action_col2:
-            if st.button("Refresh Lobby", key="live_draft_lobby_refresh_btn", use_container_width=True, icon=_icons.REFRESH):
-                try:
-                    from draft_room_context import sync_shared_draft_room
-                    from draft_room_shared_state import invalidate_shared_room_document_cache
-
-                    invalidate_shared_room_document_cache(session, code)
-                    sync_shared_draft_room(session, force=True)
-                except ImportError:
-                    pass
-                session["_live_draft_lobby_refresh"] = True
-        with action_col3:
-            from ui_confirm import ICON_CANCEL, confirm_destructive_action
-
-            if is_host and confirm_destructive_action(
-                st,
-                key="live_draft_lobby_cancel_btn",
-                label="Cancel Shared Room",
-                icon=ICON_CANCEL,
-                use_container_width=True,
-                warning="You will leave this shared room and give up your team. Managers who joined stay in it.",
-                confirm_label="Cancel room",
-                target=str(shared_room_code(session) or ""),
-            ):
-                try:
-                    from draft_room_context import leave_shared_draft_room
-
-                    leave_shared_draft_room(session)
-                    session.pop("live_draft_room", None)
-                    session["_live_draft_lobby_left"] = True
-                except ImportError:
-                    pass
-        if session.pop("_live_draft_join_code_copied", None):
-            pass
 
 
 def render_shared_draft_ready_card(

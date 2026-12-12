@@ -1486,6 +1486,10 @@ def commit_shared_room_pick(
         refusal = room_pick_write_refusal(session, current, live_room)
     except ImportError:
         refusal = ""
+    stored_status = str(current.get("status") or "").strip().lower()
+    if stored_status in ("deleted", "ended", "closed") or current.get("deletion_generation"):
+        # A cancelled or deleted room stays closed: no other tab, old countdown or late pick may reopen it.
+        refusal = "room_closed"
     if refusal:
         # One check for every caller (pick, auto-pick, status): nothing is written, and the stored
         # room is handed back as on a conflict so the caller shows the authoritative state.
