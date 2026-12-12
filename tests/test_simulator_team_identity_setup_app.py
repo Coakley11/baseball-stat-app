@@ -51,26 +51,36 @@ def _seed_league(dev: Device) -> Device:
     return dev
 
 
-def _finished_live_draft(dev: Device) -> None:
-    """The account's finished Live Draft room comes back into the session (as its saved Live Draft state does),
-    with the handoff record an earlier visit left (an older record: no team list)."""
+def _finished_live_draft(dev: Device, *, handoff: bool) -> None:
+    """The account's finished Live Draft room comes back into the session (as its saved Live Draft state does).
+    ``handoff``: with the handoff record an earlier visit left (an older record: no team list)."""
     from simulator_board_history import _identity
 
-    user_id, workspace = _identity(dev.state())
     dev.at.session_state["live_draft_room"] = {
         "draft_room_id": ROOM_ID, "status": "complete", "teams": list(LIVE_TEAMS), "pool": None, "revision": 7,
         "config": {"your_team": "Team C", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
         "draft_board": _live_rows(),
     }
-    dev.at.session_state["simulator_live_handoff"] = {
-        "user_id": user_id, "workspace_id": workspace, "draft_room_id": ROOM_ID, "status": "complete",
-        "board_signature": "x", "original_picks": {str(i + 1): n for i, n in enumerate(LIVE_PICKS)},
-    }
+    if handoff:
+        user_id, workspace = _identity(dev.state())
+        dev.at.session_state["simulator_live_handoff"] = {
+            "user_id": user_id, "workspace_id": workspace, "draft_room_id": ROOM_ID, "status": "complete",
+            "board_signature": "x", "original_picks": {str(i + 1): n for i, n in enumerate(LIVE_PICKS)},
+        }
 
 
 class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
     def setUp(self) -> None:
         self.start_cloud()
+
+    def _set_up(self) -> Device:
+        dell = _seed_league(self.device("dell")).run()
+        self.assertFalse(dell.at.exception)
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        self._assert_setup(dell, "set up")
+        return dell
 
     def _assert_setup(self, dev: Device, where: str) -> None:
         self.assertFalse(dev.at.exception, where)
@@ -85,31 +95,25 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self.assertNotIn("based on your Live Draft", text, where)
         self.assertNotIn("actual picks from your completed", text, where)
 
-    def test_setup_survives_navigation_refresh_and_sign_in_beside_a_finished_live_draft_league(self) -> None:
-        dell = _seed_league(self.device("dell")).run()
-        self.assertFalse(dell.at.exception)
-        dell.at.number_input(key="room_team_count").set_value(4).run()
-        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
-        dell.at.selectbox(key="room_your_team").select("QA North").run()
-        self._assert_setup(dell, "set up")
+    def _open_simulator(self, dev: Device) -> Device:
+        self.assertFalse(dev.at.exception)
+        if dev.state().get("active_page") != "Draft Room Simulator":
+            dev.go("Draft Room Simulator")
+        return dev
 
-        # The finished Live Draft must not take the user's board, names, count or Your Team over.
-        _finished_live_draft(dell)
-        dell.run()
-        self._assert_setup(dell, "finished live draft present")
-        # A pick that happens to equal the Live Draft's pick 1 is still the user's own mock.
+    def test_setup_survives_navigation_refresh_and_sign_in(self) -> None:
+        dell = self._set_up()
         dell.pick("Aaron Judge")
         self._assert_setup(dell, "after a pick")
-        self.assertIn("Aaron Judge", dell.board())
 
-        # Another page and back (S1 showed "Team A").
+        # Another page and back (S1 showed "Team A"; on this branch before the fix, "Daniel").
         dell.go("Historical Explorer")
         self.assertFalse(dell.at.exception)
         self.assertEqual(dell.state().get("room_team_names"), "\n".join(SIM_TEAMS))
         dell.go("Draft Room Simulator")
         self._assert_setup(dell, "back from another page")
 
-        # Draft Assistant with the Simulator override evaluates the Simulator team; without it, the league's.
+        # Draft Assistant with the Simulator override evaluates the Simulator team; the league keeps Team C.
         from global_fantasy_settings_state import get_active_fantasy_team
 
         state = dell.state()
@@ -118,24 +122,36 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self.assertEqual(state[LEAGUE_KEY]["contexts"][f"archive:{ROOM_ID}"]["my_team_name"], "Team C")
 
         # Refresh: a new session of this browser, restored from the saved state (showed "Team 1").
-        refreshed = self.device("dell-refresh").run()
-        if refreshed.state().get("active_page") != "Draft Room Simulator":
-            refreshed.go("Draft Room Simulator")
+        refreshed = self._open_simulator(self.device("dell-refresh").run())
         self._assert_setup(refreshed, "refresh")
         self.assertIn("Aaron Judge", refreshed.board())
 
         # Sign out and in on a fresh phone: only the account's cloud copy (showed "Team 1", later "Daniel").
         self.wipe_local_disk()
-        phone = self.device("phone").run()
-        if phone.state().get("active_page") != "Draft Room Simulator":
-            phone.go("Draft Room Simulator")
+        phone = self._open_simulator(self.device("phone").run())
         self._assert_setup(phone, "sign in on a fresh device")
 
+    def test_a_finished_live_draft_does_not_take_over_the_users_setup(self) -> None:
+        # No handoff record on this device: the finished Live Draft used to mirror over the empty board.
+        dell = self._set_up()
+        _finished_live_draft(dell, handoff=False)
+        dell.run()
+        self._assert_setup(dell, "finished live draft present")
+        dell.pick("Aaron Judge")
+        self._assert_setup(dell, "after a pick")
+
+    def test_a_users_board_is_not_labelled_a_version_of_the_live_draft(self) -> None:
+        # An older handoff record for this Live Draft: the user's new 4-team board, whose pick 1 equals the
+        # Live Draft's, read as "Hypothetical mock draft based on your Live Draft — 1 kept, 5 undone".
+        dell = self._set_up()
+        _finished_live_draft(dell, handoff=True)
+        dell.run()
+        dell.pick("Aaron Judge")
+        self._assert_setup(dell, "after a pick")
+        self.assertIn("Aaron Judge", dell.board())
+
     def test_another_account_never_adopts_this_accounts_setup(self) -> None:
-        dell = _seed_league(self.device("dell")).run()
-        dell.at.number_input(key="room_team_count").set_value(4).run()
-        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
-        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        dell = self._set_up()
         dell.go("Historical Explorer")
 
         other = self.device("other", account=f"{self.account}_next").run()
