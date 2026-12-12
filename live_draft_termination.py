@@ -79,6 +79,7 @@ TERMINATION_CLEAR_KEYS = (
     "_live_draft_delete_confirm",
     "_live_draft_end_confirm",
     "_simulator_to_live_show_confirm",
+    "_simulator_to_live_blocked_message",
     "_live_draft_history_view",
     "source_room_code",
     "_source_room_code",
@@ -1004,6 +1005,13 @@ def reset_context_for_new_live_draft(
     except Exception:
         session["draft_queue"] = []
     session["draft_queue"] = []
+    reset_live_runtime_for_new_live_draft(session)
+    return {"ok": True, "pick_index": 0}
+
+
+def reset_live_runtime_for_new_live_draft(session: dict[str, Any]) -> None:
+    """Live-Draft-only part of a new-draft reset: never touches the Simulator board, its queue,
+    the resumable slot or board history (Simulator -> Live Draft conversion keeps all of those)."""
     session.pop(DELETING_STATUS_KEY, None)
     # Must clear — lifecycle nukes every new room while this stays True after End/Delete.
     session.pop("_live_draft_force_setup_after_delete", None)
@@ -1024,7 +1032,6 @@ def reset_context_for_new_live_draft(
     ):
         session.pop(key, None)
     bump_live_draft_page_epoch(session)
-    return {"ok": True, "pick_index": 0}
 
 
 def apply_guest_ended_room_notice(session: dict[str, Any], *, room_code: str = "") -> None:
