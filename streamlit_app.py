@@ -21614,8 +21614,7 @@ elif active_page == "Draft Room Simulator":
             except Exception:
                 pass
             try:
-                # The user built this League setup: automatic re-seeds (a completed Live Draft, the
-                # Active League's size) leave it alone from now on.
+                # The user built this League setup: the Active League's size leaves it alone from now on.
                 from simulator_team_selection import remember_simulator_setup
 
                 remember_simulator_setup(st.session_state)

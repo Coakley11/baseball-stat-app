@@ -24,7 +24,10 @@ import pandas as pd
 PREVIOUS_BOARDS_KEY = "simulator_previous_boards"
 LIVE_HANDOFF_KEY = "simulator_live_handoff"
 RESTORE_GUARD_KEY = "simulator_board_restore_guard"
-HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY)
+# The finished Live Draft the user explicitly moved the board away from (restored a previous board,
+# reset or started a new board, deleted the Live Draft): it never re-takes the board on its own.
+SUPERSEDED_LIVE_KEY = "simulator_superseded_live_draft"
+HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY, SUPERSEDED_LIVE_KEY)
 MAX_PREVIOUS_BOARDS = 3
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
@@ -241,6 +244,58 @@ def _original_picks(table: pd.DataFrame) -> dict[str, str]:
     return out
 
 
+def _live_room_pick_count(room: dict[str, Any]) -> int:
+    return sum(
+        1 for rec in room.get("draft_board") or []
+        if isinstance(rec, dict) and str(rec.get("fullName") or rec.get("Player") or "").strip()
+    )
+
+
+def _live_room_revision(room: dict[str, Any]) -> str:
+    meta = room.get("meta") if isinstance(room.get("meta"), dict) else {}
+    sync = meta.get("sync") if isinstance(meta.get("sync"), dict) else {}
+    return str(sync.get("revision") or room.get("revision") or "").strip()
+
+
+def note_live_draft_superseded(session: dict[str, Any], *, reason: str) -> dict[str, Any] | None:
+    """The user explicitly replaced the working board (restore, reset / new board, Live Draft deleted).
+
+    Records which Live Draft the board came from — the one in the session, else the last handed off —
+    so that Live Draft, once finished, does not take the board back on a rerun, refresh or sign-in.
+    A different Live Draft, or this one with new picks, still mirrors (and clears the record).
+    """
+    room_id, picks, revision = "", 0, ""
+    for raw in (session.get("live_draft_room"), session.get("live_draft_state")):
+        if isinstance(raw, dict) and _room_id(raw):
+            room_id, picks, revision = _room_id(raw), _live_room_pick_count(raw), _live_room_revision(raw)
+            break
+    if not room_id:
+        handoff = _live_handoff(session)
+        if handoff and handoff.get("draft_room_id"):
+            room_id = str(handoff["draft_room_id"])
+            picks = len(handoff.get("original_picks") or {})
+    if not room_id:
+        return None
+    user_id, workspace = _identity(session)
+    record = {"user_id": user_id, "workspace_id": workspace, "draft_room_id": room_id, "pick_count": picks,
+              "revision": revision, "reason": str(reason or ""), "at": _utc_now_iso()}
+    session[SUPERSEDED_LIVE_KEY] = record
+    return record
+
+
+def live_draft_superseded(session: dict[str, Any], room: dict[str, Any]) -> bool:
+    """True when the user moved the board away from this finished Live Draft and it has not changed since."""
+    rec = session.get(SUPERSEDED_LIVE_KEY)
+    if not isinstance(rec, dict) or not isinstance(room, dict):
+        return False
+    if not _room_id(room) or str(rec.get("draft_room_id") or "") != _room_id(room):
+        return False
+    if rec.get("pick_count") and int(rec.get("pick_count") or 0) != _live_room_pick_count(room):
+        return False
+    rev, rec_rev = _live_room_revision(room), str(rec.get("revision") or "")
+    return not (rev and rec_rev and rev != rec_rev)
+
+
 def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> None:
     user_id, workspace = _identity(session)
     table = _board_table(session)
@@ -257,6 +312,8 @@ def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> No
         "at": _utc_now_iso(),
     }
     session.pop(RESTORE_GUARD_KEY, None)
+    # A Live Draft is the current board again: an earlier "moved away" record no longer applies.
+    session.pop(SUPERSEDED_LIVE_KEY, None)
 
 
 def note_mock_pick_beside_finished_live(session: dict[str, Any]) -> None:
@@ -328,6 +385,7 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         set_canonical_draft_meta,
     )
 
+    note_live_draft_superseded(session, reason="restore_previous_board")
     kept = preserve_current_board(session, reason="replaced_by_restore")
     result["kept_current"] = kept is not None
     entries = [e for e in _owned_entries(session) if e.get("entry_id") != entry_id]
@@ -338,6 +396,13 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
             table[col] = ""
     table["Player"] = table["Player"].fillna("").astype(str)
     settings = dict(entry.get("settings") or {})
+    teams = [str(t).strip() for t in (entry.get("teams") or []) if str(t).strip()]
+    if teams and not settings.get("room_team_names"):
+        # Kept while League setup was off-page (its widget keys dropped): the board's own teams and rounds.
+        settings["room_team_names"] = "\n".join(teams)
+        settings["room_team_count"] = len(teams)
+    if not settings.get("room_rounds") and entry.get("rounds"):
+        settings["room_rounds"] = int(entry["rounds"])
     for key, value in settings.items():
         if key in _SETTINGS_KEYS:
             session[key] = value
@@ -393,6 +458,6 @@ def forget_foreign_history(session: dict[str, Any]) -> None:
     raw = session.get(PREVIOUS_BOARDS_KEY)
     if isinstance(raw, list):
         session[PREVIOUS_BOARDS_KEY] = [e for e in raw if _belongs(session, e)]
-    for key in (LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY):
+    for key in (LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY, SUPERSEDED_LIVE_KEY):
         if key in session and not _belongs(session, session.get(key)):
             session.pop(key, None)

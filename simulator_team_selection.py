@@ -151,9 +151,9 @@ def adopt_saved_simulator_team(session: Any, state: dict[str, Any] | None) -> st
 # of every run that does not draw that widget, so on any other page the team names, team count and
 # rounds vanished: the setup then fell back to its defaults ("Daniel", "Team 2", 2 teams) on the way
 # back, the account copy was saved without them, and a refresh or sign-in had nothing to restore.
-# A completed Live Draft (the active league's) also re-seeded an empty Simulator board, team names
-# and count with its own on the next board check. ``SIMULATOR_SETUP_KEY`` records the teams the user
-# last set in League setup, so those automatic re-seeds can leave a user-built setup alone.
+# ``SIMULATOR_SETUP_KEY`` records the teams the user last set in League setup, so the Active League's
+# size (fantasy_settings_context.sync_league_defaults) leaves a user-built setup alone. (Which board
+# is current — a Live Draft's or the user's — is simulator_board_history's superseded-Live-Draft rule.)
 
 SIMULATOR_PAGE = "Draft Room Simulator"
 SIMULATOR_SETUP_KEY = "simulator_setup_teams"
@@ -187,9 +187,3 @@ def user_simulator_setup(session: Any) -> list[str]:
     if not marked or session.get("room_team_names") is None:
         return []
     return marked if simulator_team_names(session) == marked else []
-
-
-def user_setup_differs_from(session: Any, teams: Iterable[Any] | None) -> bool:
-    """True when the Simulator holds a user-built setup whose teams are not ``teams``."""
-    user = user_simulator_setup(session)
-    return bool(user) and user != _clean(teams)

@@ -359,19 +359,19 @@ def ensure_live_draft_synced_to_canonical_board(
         session[LIVE_HANDOFF_SYNC_DIAG_KEY] = diag
         return diag
 
-    # Nor may it take over a League setup the user built on the Simulator for other teams (QA
-    # 2026-12-12: 4 named teams and an empty board turned into the active league's finished 3-team
-    # Live Draft, its team names, count and Your Team). A Live Draft in progress still mirrors.
+    # Nor once the user explicitly moved the board away from this finished Live Draft (restored a
+    # previous board, reset or started a new board, deleted the Live Draft): owner rule 2026-12-12.
+    # Until then the finished Live Draft stays the current board; a new or changed one mirrors again.
     if live_status == "complete":
         try:
-            from simulator_team_selection import user_setup_differs_from
+            from simulator_board_history import live_draft_superseded
 
-            user_setup = user_setup_differs_from(session, room.get("teams") or [])
+            superseded = live_draft_superseded(session, room)
         except ImportError:
-            user_setup = False
-        if user_setup:
+            superseded = False
+        if superseded:
             diag["skipped"] = True
-            diag["skip_reason"] = "live_draft_complete_simulator_user_setup"
+            diag["skip_reason"] = "live_draft_complete_superseded_by_user"
             after = table_pick_count(session.get(DRAFT_ROOM_TABLE_KEY))
             diag["canonical_pick_count_after"] = after
             diag["assistant_roster_source"] = "canonical_draft_board" if after > 0 else "empty"
@@ -1789,8 +1789,19 @@ def reset_canonical_draft_board(session: dict[str, Any]) -> pd.DataFrame:
     return out
 
 
+def _note_board_superseded(session: dict[str, Any], reason: str) -> None:
+    """An explicit user action replaces the working board: a finished Live Draft does not re-take it."""
+    try:
+        from simulator_board_history import note_live_draft_superseded
+
+        note_live_draft_superseded(session, reason=reason)
+    except Exception:
+        pass
+
+
 def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
     """Option B: clear practice board only; Live Draft Room record stays if present."""
+    _note_board_superseded(session, "reset_simulator_board")
     try:
         from workspace_cloud_guard import authorize_explicit_reset
 
@@ -1834,6 +1845,7 @@ def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
 def delete_live_draft_only(session: dict[str, Any]) -> dict[str, Any]:
     """Clear Live Draft Room state only — canonical simulator board and queue stay."""
     trace: dict[str, Any] = {"ok": True, "cleared_live": False}
+    _note_board_superseded(session, "delete_live_draft")
     try:
         from live_draft_state import clear_live_draft_state
 
@@ -1873,6 +1885,7 @@ def delete_active_draft(session: dict[str, Any], *, clear_queue: bool = False) -
         "cleared_board": False,
         "cleared_queue": False,
     }
+    _note_board_superseded(session, "delete_active_draft")
     try:
         from live_draft_state import clear_live_draft_state
 
