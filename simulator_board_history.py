@@ -26,6 +26,7 @@ LIVE_HANDOFF_KEY = "simulator_live_handoff"
 RESTORE_GUARD_KEY = "simulator_board_restore_guard"
 HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY)
 MAX_PREVIOUS_BOARDS = 3
+MAX_PINNED_BOARDS = 3  # Simulator boards kept at conversion to a Live Draft (in addition to the 3 above)
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
 _SETTINGS_KEYS = ("room_your_team", "room_team_count", "room_rounds", "room_format", "room_team_names")
@@ -155,8 +156,35 @@ def snapshot_current_board(session: dict[str, Any], *, reason: str, label: str =
 
 
 def _write_entries(session: dict[str, Any], entries: list[dict[str, Any]]) -> None:
-    # Only this account's records survive a write.
-    session[PREVIOUS_BOARDS_KEY] = [e for e in entries if _belongs(session, e)][:MAX_PREVIOUS_BOARDS]
+    # Only this account's records survive a write. Pinned boards (a Simulator board as it was when it was
+    # converted into a Live Draft) do not count against the limit, so keeping one never drops a kept board.
+    owned = [e for e in entries if _belongs(session, e)]
+    pinned = [e for e in owned if e.get("pinned")][:MAX_PINNED_BOARDS]
+    ordinary = [e for e in owned if not e.get("pinned")][:MAX_PREVIOUS_BOARDS]
+    keep = {id(e) for e in pinned + ordinary}
+    session[PREVIOUS_BOARDS_KEY] = [e for e in owned if id(e) in keep]
+
+
+def snapshot_conversion_source(session: dict[str, Any], *, conversion_key: str) -> dict[str, Any] | None:
+    """The Simulator board as it is now, before a conversion builds anything (nothing is written)."""
+    entry = snapshot_current_board(session, reason="converted_to_live_draft",
+                                   label="Simulator board before conversion to Live Draft")
+    if entry is not None:
+        entry["pinned"] = True
+        entry["conversion_key"] = str(conversion_key or "")
+    return entry
+
+
+def pin_conversion_source(session: dict[str, Any], entry: dict[str, Any] | None, *, draft_room_id: str = "") -> bool:
+    """After a successful conversion: keep the original Simulator board, restorable, without dropping any other
+    kept board. The same conversion confirmed again keeps one copy."""
+    if not isinstance(entry, dict):
+        return False
+    entry = dict(entry, draft_room_id=str(draft_room_id or ""))
+    key = entry.get("conversion_key")
+    entries = [e for e in _owned_entries(session) if not (key and e.get("conversion_key") == key)]
+    _write_entries(session, [entry] + entries)
+    return True
 
 
 def preserve_current_board(session: dict[str, Any], *, reason: str, label: str = "") -> dict[str, Any] | None:
@@ -367,6 +395,8 @@ def describe_entry(entry: dict[str, Any]) -> str:
         "live_draft_board": "Live Draft picks",
         "hypothetical_from_live_draft": "Hypothetical continuation",
     }.get(str(entry.get("origin") or ""), "Board")
+    if entry.get("pinned"):
+        origin = "Kept when converted to a Live Draft"
     label = str(entry.get("label") or "").strip()
     head = f"{label} · {origin}" if label else origin
     return (

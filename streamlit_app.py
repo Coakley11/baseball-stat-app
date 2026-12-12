@@ -24398,11 +24398,21 @@ elif active_page == "Live Draft Room":
             _sim_blocked = False
             _sim_claim = ""
             _sim_owner = ""
+            _sim_source_entry = None
             if _from_simulator and not _skip_pool_build:
                 from simulator_live_conversion import gate_conversion, plan_from_session, success_message
 
                 _sim_plan = plan_from_session(st.session_state)
                 _sim_gate = gate_conversion(st.session_state, _sim_plan)
+                _sim_source_entry = None
+                try:  # the original Simulator board, captured before anything is built; kept only on success
+                    from simulator_board_history import snapshot_conversion_source
+
+                    _sim_source_entry = snapshot_conversion_source(
+                        st.session_state, conversion_key=str(_sim_plan.get("conversion_key") or "")
+                    )
+                except Exception:
+                    _sim_source_entry = None
                 if _sim_gate.get("already"):
                     _skip_pool_build = True
                     _start_handler_ok = True
@@ -25312,6 +25322,18 @@ elif active_page == "Live Draft Room":
                                 )
                                 # The converted Live Draft, not the Simulator board, feeds Draft Assistant.
                                 switch_draft_assistant_to_converted_draft(st.session_state)
+                                # Live picks are mirrored onto the shared board after each pick; the Simulator
+                                # board as it was at conversion stays in Previous Boards (pinned, restorable).
+                                try:
+                                    from simulator_board_history import pin_conversion_source
+
+                                    pin_conversion_source(
+                                        st.session_state,
+                                        _sim_source_entry,
+                                        draft_room_id=str(new_room.get("draft_room_id") or ""),
+                                    )
+                                except Exception:
+                                    pass
                                 st.session_state["_live_draft_start_feedback"] = success_message(
                                     _sim_plan,
                                     attached=_sim_claim == "attached",

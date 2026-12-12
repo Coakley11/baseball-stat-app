@@ -521,3 +521,51 @@ class TestReviewPanel(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConversionSourceKeptInHistory(unittest.TestCase):
+    """Owner 2026-12-12: the original Simulator (and its saved history) is preserved. Live picks are mirrored onto
+    the shared board, so the board as it was at conversion is kept pinned, without dropping any kept board."""
+
+    def _session(self):
+        import pandas as pd
+
+        board = pd.DataFrame([
+            {"Round": 1, "Pick": 1, "Team": "A", "Player": "Aaron Judge"},
+            {"Round": 1, "Pick": 2, "Team": "B", "Player": "Juan Soto"},
+            {"Round": 2, "Pick": 3, "Team": "B", "Player": ""},
+            {"Round": 2, "Pick": 4, "Team": "A", "Player": ""},
+        ])
+        return {"draft_room_table": board, "room_rounds": 2}
+
+    def _kept(self, n):
+        import simulator_board_history as h
+
+        return [{"entry_id": f"old{i}", "user_id": "", "workspace_id": "", "signature": f"s{i}", "pick_count": 1,
+                 "records": []} for i in range(n)]
+
+    def test_pinned_source_does_not_drop_kept_boards_and_is_kept_once(self):
+        import simulator_board_history as h
+
+        session = self._session()
+        with unittest.mock.patch.object(h, "_identity", return_value=("", "")):
+            session[h.PREVIOUS_BOARDS_KEY] = self._kept(3)
+            entry = h.snapshot_conversion_source(session, conversion_key="k1")
+            self.assertIsNotNone(entry)
+            self.assertEqual(session[h.PREVIOUS_BOARDS_KEY], self._kept(3))  # snapshot writes nothing
+            self.assertTrue(h.pin_conversion_source(session, entry, draft_room_id="R1"))
+            self.assertTrue(h.pin_conversion_source(session, entry, draft_room_id="R1"))  # confirmed again
+            kept = session[h.PREVIOUS_BOARDS_KEY]
+        self.assertEqual([e["entry_id"] for e in kept if not e.get("pinned")], ["old0", "old1", "old2"])
+        pinned = [e for e in kept if e.get("pinned")]
+        self.assertEqual(len(pinned), 1)
+        self.assertEqual(pinned[0]["pick_count"], 2)
+        self.assertEqual([r["Player"] for r in pinned[0]["records"]][:2], ["Aaron Judge", "Juan Soto"])
+        self.assertIn("converted to a Live Draft", h.describe_entry(pinned[0]))
+
+    def test_nothing_is_kept_when_no_entry_was_captured(self):
+        import simulator_board_history as h
+
+        session = {}
+        self.assertFalse(h.pin_conversion_source(session, None))
+        self.assertNotIn(h.PREVIOUS_BOARDS_KEY, session)
