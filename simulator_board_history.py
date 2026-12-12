@@ -30,6 +30,9 @@ MAX_PINNED_BOARDS = 3  # Simulator boards kept at conversion to a Live Draft (in
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
 _SETTINGS_KEYS = ("room_your_team", "room_team_count", "room_rounds", "room_format", "room_team_names")
+# Kept with the original Simulator board at conversion (Live picks later remove drafted players from the queue).
+_CONVERSION_LIST_KEYS = ("draft_queue", "workflow_favorite_targets", "draft_assistant_focus_players",
+                         "workflow_recently_viewed")
 
 
 def _utc_now_iso() -> str:
@@ -172,6 +175,8 @@ def snapshot_conversion_source(session: dict[str, Any], *, conversion_key: str) 
     if entry is not None:
         entry["pinned"] = True
         entry["conversion_key"] = str(conversion_key or "")
+        entry["lists"] = {k: [str(x) for x in session.get(k) if str(x).strip()]
+                          for k in _CONVERSION_LIST_KEYS if isinstance(session.get(k), list)}
     return entry
 
 
@@ -365,6 +370,11 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
     set_canonical_draft_meta(session, mode=ACTIVE_DRAFT_MODE_MANUAL, source="restored_previous_board", pick_count=picks)
     if entry.get("saved_mock_draft_id"):
         session["saved_mock_board_draft_id"] = entry["saved_mock_draft_id"]
+    if entry.get("pinned") and isinstance(entry.get("lists"), dict):  # the original Simulator's queue and watchlist
+        for key, value in entry["lists"].items():
+            if key in _CONVERSION_LIST_KEYS and isinstance(value, list):
+                session[key] = list(value)
+        result["restored_lists"] = sorted(entry["lists"])
     _write_entries(session, entries if kept is None else [kept] + [e for e in entries if e.get("entry_id") != kept["entry_id"]])
     user_id, workspace = _identity(session)
     session[RESTORE_GUARD_KEY] = {
@@ -395,8 +405,10 @@ def describe_entry(entry: dict[str, Any]) -> str:
         "live_draft_board": "Live Draft picks",
         "hypothetical_from_live_draft": "Hypothetical continuation",
     }.get(str(entry.get("origin") or ""), "Board")
-    if entry.get("pinned"):
-        origin = "Kept when converted to a Live Draft"
+    if entry.get("pinned"):  # not the Live Draft's board: the Simulator as it was before it was converted
+        teams_n = len(teams)
+        return (f"📌 Original Simulator board (before conversion to Live Draft) — {int(entry.get('pick_count') or 0)} of "
+                f"{int(entry.get('slot_count') or 0)} picks · {teams_n} teams ({team_text}) · with its queue and watchlist")
     label = str(entry.get("label") or "").strip()
     head = f"{label} · {origin}" if label else origin
     return (

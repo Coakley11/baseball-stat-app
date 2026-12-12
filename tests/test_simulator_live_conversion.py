@@ -561,7 +561,41 @@ class ConversionSourceKeptInHistory(unittest.TestCase):
         self.assertEqual(len(pinned), 1)
         self.assertEqual(pinned[0]["pick_count"], 2)
         self.assertEqual([r["Player"] for r in pinned[0]["records"]][:2], ["Aaron Judge", "Juan Soto"])
-        self.assertIn("converted to a Live Draft", h.describe_entry(pinned[0]))
+        self.assertIn("Original Simulator board (before conversion to Live Draft)", h.describe_entry(pinned[0]))
+
+    def test_queue_and_watchlist_are_kept_and_restored_with_the_original_board(self):
+        import simulator_board_history as h
+
+        session = self._session()
+        session.update(draft_queue=["Bobby Witt Jr.", "Corbin Carroll"], workflow_favorite_targets=["Gunnar Henderson"],
+                       draft_assistant_focus_players=["Julio Rodriguez"])
+        with unittest.mock.patch.object(h, "_identity", return_value=("", "")):
+            entry = h.snapshot_conversion_source(session, conversion_key="k1")
+            h.pin_conversion_source(session, entry, draft_room_id="R1")
+            session["draft_queue"] = ["Corbin Carroll"]  # a Live pick took Bobby Witt Jr. off the queue
+            with unittest.mock.patch.object(h, "restore_blocked_reason", return_value=""), \
+                    unittest.mock.patch("draft_room_state.apply_programmatic_board_update", side_effect=lambda s, t, **k: t), \
+                    unittest.mock.patch("draft_room_state.mark_draft_room_board_authority"), \
+                    unittest.mock.patch("draft_room_state.set_canonical_draft_meta"):
+                out = h.restore_previous_board(session, entry["entry_id"])
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(session["draft_queue"], ["Bobby Witt Jr.", "Corbin Carroll"])
+        self.assertEqual(session["workflow_favorite_targets"], ["Gunnar Henderson"])
+        self.assertEqual(session["draft_assistant_focus_players"], ["Julio Rodriguez"])
+
+    def test_restore_is_refused_while_the_converted_live_draft_runs(self):
+        import simulator_board_history as h
+
+        session = self._session()
+        with unittest.mock.patch.object(h, "_identity", return_value=("", "")):
+            entry = h.snapshot_conversion_source(session, conversion_key="k1")
+            h.pin_conversion_source(session, entry, draft_room_id="R1")
+            before = (session["draft_room_table"].copy(), list(session[h.PREVIOUS_BOARDS_KEY]))
+            with unittest.mock.patch.object(h, "restore_blocked_reason", return_value="live_draft_running"):
+                out = h.restore_previous_board(session, entry["entry_id"])
+        self.assertFalse(out["ok"])
+        self.assertTrue(session["draft_room_table"].equals(before[0]))
+        self.assertEqual(session[h.PREVIOUS_BOARDS_KEY], before[1])
 
     def test_nothing_is_kept_when_no_entry_was_captured(self):
         import simulator_board_history as h
