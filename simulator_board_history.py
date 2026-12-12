@@ -360,6 +360,22 @@ def restore_blocked_reason(session: dict[str, Any]) -> str:
     return ""
 
 
+def _forget_board_derived_caches(session: dict[str, Any]) -> None:
+    """Draft Assistant / AMI views built from the replaced board: rebuilt from the restored one this run.
+
+    Their own fingerprints follow pick counts, team names and player names, which a restored board can
+    share with the board it replaces (same teams, same number of picks)."""
+    for module, name in (
+        ("draft_actions", "_clear_ami_draft_cache"),
+        ("fantasy_context_source", "invalidate_fantasy_workflow_descriptor_cache"),
+        ("draft_assistant_board", "invalidate_draft_assistant_board_cache"),
+    ):
+        try:
+            getattr(__import__(module), name)(session)
+        except Exception:
+            pass
+
+
 def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, Any]:
     """Make a kept board the working board again. The board it replaces is kept in turn."""
     result: dict[str, Any] = {"ok": False, "message": "", "kept_current": False}
@@ -410,6 +426,7 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         # Boards kept before the Simulator had its own team key: their room_your_team was the Simulator's.
         session["simulator_your_team"] = settings["room_your_team"]
     out = apply_programmatic_board_update(session, table, reason="restore_previous_board")
+    _forget_board_derived_caches(session)
     picks = _pick_count(out)
     mark_draft_room_board_authority(session, pick_count=picks, reason="restore_previous_board")
     set_canonical_draft_meta(session, mode=ACTIVE_DRAFT_MODE_MANUAL, source="restored_previous_board", pick_count=picks)

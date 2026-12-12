@@ -1124,9 +1124,11 @@ def get_all_drafted_player_names(session: dict[str, Any]) -> list[str]:
     """Names on the richest in-memory board — includes Live Draft Room board."""
     table, _, _ = _resolve_richest_draft_board(session)
     names = list(_drafted_players_from_table(table))
-    # Live shared/solo room board is authoritative while a live draft is active.
+    # Live shared/solo room board is authoritative while a live draft is active. A finished one is
+    # only on the working board when it is the current board (mirrored there); after the user restored
+    # a previous board or started a new one, its picks are free again on that board.
     room = session.get("live_draft_room")
-    if isinstance(room, dict):
+    if isinstance(room, dict) and is_live_draft_runtime_active(session):
         board = room.get("draft_board") or []
         if isinstance(board, list):
             for entry in board:
