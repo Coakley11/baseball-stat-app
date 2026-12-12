@@ -879,6 +879,16 @@ def _resolve_my_team_for_ephemeral(session: dict[str, Any], *, source: FantasyCo
                     return frozen_team
         table = _resolve_simulator_board(session)
         board_teams = _board_team_names(table)
+        # The Simulator's own "Your Team" first: room_your_team is also rewritten by account identity
+        # sync with the official league team.
+        try:
+            from simulator_team_selection import selected_simulator_team
+
+            sim_team = selected_simulator_team(session, board_teams if board_teams else None)
+        except ImportError:
+            sim_team = ""
+        if sim_team:
+            return sim_team
         candidate = str(session.get("room_your_team") or "").strip()
         if candidate and (not board_teams or candidate in board_teams):
             return candidate
@@ -1064,7 +1074,7 @@ def _workflow_descriptor_cache_fingerprint(session: dict[str, Any]) -> str:
     if isinstance(frozen, dict):
         sim_my = str(frozen.get("user_team") or "").strip()
     if not sim_my:
-        sim_my = str(session.get("room_your_team") or "").strip()
+        sim_my = str(session.get("simulator_your_team") or session.get("room_your_team") or "").strip()
 
     live_id = ""
     live_rev = ""

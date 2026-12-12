@@ -32,7 +32,12 @@ def _import_baseball_app():
     raise ImportError(str(last_exc or "streamlit_app/Streamlit_app not found"))
 
 
-def _your_team(session: dict[str, Any], *, live_room: dict[str, Any] | None = None) -> str:
+def _your_team(
+    session: dict[str, Any],
+    *,
+    live_room: dict[str, Any] | None = None,
+    simulator: bool = False,
+) -> str:
     # Streamlit removes page-owned widget keys when leaving the Simulator.
     # A bound local Mock's saved team remains authoritative across those pages.
     if live_room is None and session.get("saved_mock_edit_draft_id"):
@@ -55,6 +60,17 @@ def _your_team(session: dict[str, Any], *, live_room: dict[str, Any] | None = No
         team = str(cfg.get("your_team") or cfg.get("user_team") or "").strip()
         if team:
             return team
+    if simulator and live_room is None:
+        # Simulator board: the Simulator's own "Your Team" (room_your_team is also the account's
+        # league team after identity sync).
+        try:
+            from simulator_team_selection import selected_simulator_team
+
+            sim_team = selected_simulator_team(session)
+        except ImportError:
+            sim_team = ""
+        if sim_team:
+            return sim_team
     return str(session.get("room_your_team") or "").strip()
 
 
@@ -463,7 +479,7 @@ def draft_action_context(session: dict[str, Any]) -> dict[str, Any]:
         ctx["draft_enabled"] = compute_draft_turn_enabled(ctx)
         return ctx
 
-    your_team = _your_team(session)
+    your_team = _your_team(session, simulator=True)
     ctx["your_team"] = your_team
     board = get_canonical_draft_board(session)
     on_clock = _next_on_clock_pick_info(board)

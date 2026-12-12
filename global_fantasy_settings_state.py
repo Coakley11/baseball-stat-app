@@ -165,7 +165,7 @@ def _active_league_team_info(session: dict[str, Any]) -> tuple[str, str] | None:
         if team:
             return team, "Live Draft Room (temporary / unsaved)"
     if src == "draft_room":
-        team = str(session.get(GLOBAL_TEAM_KEY) or "").strip()
+        team = _simulator_selected_team(session) or str(session.get(GLOBAL_TEAM_KEY) or "").strip()
         if team:
             return team, "Draft Room Simulator Board (working board)"
     return None
@@ -234,7 +234,21 @@ def get_active_fantasy_team(session: dict[str, Any]) -> str:
             return team
         # Active Draft is authoritative — never fall through to stale temporary Team X.
         return ""
+    if src == "draft_room":
+        # Simulator board owns the context: its own "Your Team", which identity sync never rewrites.
+        sim_team = _simulator_selected_team(session)
+        if sim_team:
+            return sim_team
     return str(session.get(GLOBAL_TEAM_KEY) or "").strip()
+
+
+def _simulator_selected_team(session: dict[str, Any]) -> str:
+    try:
+        from simulator_team_selection import selected_simulator_team
+
+        return str(selected_simulator_team(session) or "").strip()
+    except ImportError:
+        return ""
 
 
 def sync_active_fantasy_team_to_canonical(session: dict[str, Any]) -> str:
