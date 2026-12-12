@@ -1930,6 +1930,12 @@ def on_open_simulator_convert_panel() -> None:
     record_start_live_draft_diagnostics(st.session_state, convert_simulator_clicked=True)
     seed_sim_convert_settings_from_canonical(st.session_state)
     st.session_state.pop("_simulator_to_live_blocked_message", None)
+    try:  # a freshly opened panel prefills the roster again from the league / saved settings
+        from simulator_live_conversion import clear_panel_roster
+
+        clear_panel_roster(st.session_state)
+    except ImportError:
+        pass
     st.session_state["_simulator_to_live_show_confirm"] = True
 
 
@@ -1961,6 +1967,13 @@ def on_confirm_convert_simulator_to_live() -> None:
             confirm_button_disabled_reason=reason,
         )
         return
+    try:
+        from simulator_live_conversion import confirm_panel_roster
+
+        # The roster shown in the panel (session only; league and saved settings are not written).
+        confirm_panel_roster(session)
+    except ImportError:
+        pass
     copy_sim_convert_settings_to_live(session)
     mark_start_live_draft_clicked(session)
     record_start_live_draft_diagnostics(

@@ -96,6 +96,15 @@ def _session(players: list[str] | None = None, **extra) -> dict:
         "live_slot_of": 1, "live_slot_dh": 1, "live_slot_p": 0, "live_slot_bench": 0,
     }
     session.update(extra)
+    # Phase B: Start plans from the roster confirmed in the panel. These Phase A tests confirm a
+    # Position-based roster equal to the Live setup slots they used before.
+    session.setdefault(slc.CONFIRMED_ROSTER_KEY, {
+        "mode": slc.ROSTER_MODE_POSITIONS,
+        "position_slots": {pos: int(session.get(key) or 0) for pos, key in slc.LIVE_SLOT_KEYS.items()},
+        "source": slc.SOURCE_SAVED,
+        "source_label": slc.SAVED_SETTINGS_LABEL,
+        "mismatch_confirmed": False,
+    })
     return session
 
 
@@ -450,7 +459,7 @@ class TestRosterSlots(_Base):
     def test_slots_and_source_are_reported(self) -> None:
         plan = slc.plan_from_session(_session())
         self.assertEqual(plan["slots_total"], 6)
-        self.assertEqual(plan["slots_source"], slc.LIVE_SETUP_SLOTS_SOURCE)
+        self.assertEqual(plan["slots_source"], slc.SAVED_SETTINGS_LABEL)
         self.assertEqual(slc.describe_slots(plan["slots"]), "C 1, 1B 1, 2B 1, SS 1, OF 1, UTIL 1")
 
 

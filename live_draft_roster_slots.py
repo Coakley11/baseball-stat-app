@@ -56,6 +56,10 @@ def slots_dict_from_session_widgets(session: dict[str, Any] | None) -> dict[str,
 
 def sync_live_slot_widgets_from_config(session: dict[str, Any] | None, config: dict[str, Any] | None) -> None:
     """Mirror persisted room slot config into setup widgets after restore."""
+    if isinstance(config, dict) and config.get("roster_slots_scope") == "this_draft":
+        # A Simulator conversion chose these slots for that draft only; the Live Draft setup
+        # (and the saved draft settings it autosaves) keeps the user's own Roster Settings.
+        return
     slots = get_required_position_counts(config)
     if not any(int(n or 0) > 0 for n in slots.values()):
         return
