@@ -192,7 +192,7 @@ class TestAutosaveHardening(unittest.TestCase):
 
 
 class TestMinimalWriteResponses(unittest.TestCase):
-    def test_save_if_revision_uses_return_minimal(self) -> None:
+    def test_save_if_revision_never_downloads_the_room_body(self) -> None:
         from draft_room_supabase_store import SupabaseSharedRoomStore, document_to_row
 
         store = SupabaseSharedRoomStore()
@@ -215,14 +215,15 @@ class TestMinimalWriteResponses(unittest.TestCase):
         with patch("draft_room_supabase_store._request") as mock_request:
             mock_request.side_effect = [
                 [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": ""}],
-                [],
+                [{"room_code": "ABC123", "revision": 1}],
             ]
             ok, saved = store.save_if_revision(doc, expected_revision=1)
         self.assertTrue(ok)
         self.assertIsNotNone(saved)
         self.assertEqual(mock_request.call_count, 2)
         patch_kwargs = mock_request.call_args_list[1].kwargs
-        self.assertEqual(patch_kwargs.get("prefer"), "return=minimal")
+        # Two small columns prove a row was written (an empty reply is also what "no row matched" looks like).
+        self.assertEqual(patch_kwargs["params"]["select"], "room_code,revision")
         # No third full-room GET after successful minimal write.
         methods = [c.args[0] for c in mock_request.call_args_list]
         self.assertEqual(methods.count("GET"), 1)

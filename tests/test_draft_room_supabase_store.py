@@ -85,14 +85,14 @@ class SupabaseSharedRoomStoreTests(unittest.TestCase):
         with patch("draft_room_supabase_store._request") as mock_request:
             mock_request.side_effect = [
                 [{"room_code": "ABC123", "revision": 1, "status": "", "updated_at": ""}],  # head
-                [],  # PATCH return=minimal
+                [{"room_code": "ABC123", "revision": 1}],  # PATCH: the row was written
             ]
             ok, saved = store.save_if_revision(doc, expected_revision=1)
         self.assertTrue(ok)
         self.assertIsNotNone(saved)
         assert saved is not None
         self.assertEqual(saved["revision"], 1)
-        self.assertEqual(mock_request.call_args_list[1].kwargs.get("prefer"), "return=minimal")
+        self.assertEqual(mock_request.call_args_list[1].kwargs["params"]["select"], "room_code,revision")
 
     def test_exists_and_load(self) -> None:
         store = SupabaseSharedRoomStore()
