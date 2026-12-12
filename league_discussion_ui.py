@@ -31,6 +31,10 @@ INPUT_KEY = "league_discussion_input"
 REFRESH_SEC = 3.0
 PRESENCE_REFRESH_SEC = 15.0
 RULES_REFRESH_SEC = 10.0
+# Completed trades and the official rosters are re-read from the stored league on this cadence, so a manager who
+# keeps the room open sees another manager's accepted trade without clicking anything (QA 2026-12-12, G7: the
+# Trades tab was drawn once per full run and still said "No completed trades yet" minutes after the trade).
+LEAGUE_REFRESH_SEC = 15.0
 
 _CSS = """
 <style>
@@ -427,7 +431,7 @@ def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
     with tab_standings:
         _render_standings(st, access)
     with tab_rosters:
-        _render_rosters(st, access, online)
+        _render_rosters_live(st, session, access, online)
     with tab_trades:
         _render_trades(st, session, access)
     with tab_rules:
@@ -553,6 +557,56 @@ def _render_rosters(st: Any, access: ld.RoomAccess, online: set[str] | None = No
                 st.write(", ".join(players) or "—")
 
 
+def _stored_league_reader(session: dict[str, Any], access: ld.RoomAccess):
+    """For a refreshing fragment: the room as drawn on its first call, then re-resolved against the STORED league on
+    every refresh (membership is checked again each time; nothing comes from this session's copies)."""
+    first = [access]
+
+    def current() -> ld.RoomAccess:
+        return first.pop() if first else ld.resolve_room(session, access.league_id)
+
+    return current
+
+
+def _render_rosters_live(st: Any, session: dict[str, Any], access: ld.RoomAccess, online: set[str] | None = None) -> None:
+    current = _stored_league_reader(session, access)
+
+    @st.fragment(run_every=LEAGUE_REFRESH_SEC)
+    def _rosters() -> None:
+        now = current()
+        if not now.ok:
+            st.info(now.reason)
+            return
+        _render_rosters(st, now, online)
+
+    _rosters()
+
+
+def _draw_completed_trades(st: Any, completed: list[dict[str, Any]]) -> None:
+    st.markdown("**Completed trades**")
+    if not completed:
+        st.caption("No completed trades yet.")
+    for r in completed:
+        st.markdown(f"- {html.escape(_ts(r['when']))}: **{html.escape(r['a'])}** sent "
+                    f"{html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** for "
+                    f"{html.escape(', '.join(r['b_gives']) or '—')}")
+
+
+def _render_completed_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> None:
+    """Completed trades are league news for every member (``ld.trade_summary``), refreshed from the stored league."""
+    current = _stored_league_reader(session, access)
+
+    @st.fragment(run_every=LEAGUE_REFRESH_SEC)
+    def _completed() -> None:
+        now = current()
+        if not now.ok:
+            st.info(now.reason)
+            return
+        _draw_completed_trades(st, ld.trade_summary(now)["completed"])
+
+    _completed()
+
+
 def standings_summary(document: dict | None):
     """(table, finalized weeks) — the league's official standings, the same numbers as League Standings."""
     try:
@@ -669,13 +723,7 @@ def _render_trades(st: Any, session: dict[str, Any], access: ld.RoomAccess) -> N
                                 f"for {html.escape(', '.join(r['b_gives']) or '—')} · waiting for them")
                     st.button("Cancel offer", key=f"lgd_can_{r['proposal_id']}", on_click=_trade_action,
                               args=(session, "cancel", r["proposal_id"]))
-    st.markdown("**Completed trades**")
-    if not summary["completed"]:
-        st.caption("No completed trades yet.")
-    for r in summary["completed"]:
-        st.markdown(f"- {html.escape(_ts(r['when']))}: **{html.escape(r['a'])}** sent "
-                    f"{html.escape(', '.join(r['a_gives']) or '—')} to **{html.escape(r['b'])}** for "
-                    f"{html.escape(', '.join(r['b_gives']) or '—')}")
+    _render_completed_trades(st, session, access)
     st.button("Open the full Trade Center", key="lgd_trades", on_click=_open_trade_center, args=(session,),
               help="Trade analysis, history and commissioner tools.")
 
