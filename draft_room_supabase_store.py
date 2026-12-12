@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,15 +35,61 @@ def _host_user_id() -> str:
         return ""
 
 
+# One page run of a waiting lobby read the same room about ten times, each over a new connection (3-4 of its 6 server
+# seconds, QA 2026-12-10). Reads within WAITING_REUSE_SEC share one copy, for this whole server process, so a write by any
+# manager on it is seen at once. Only a room waiting to start: never a running draft or one that is about to start. Every
+# write still compares the stored revision.
+WAITING_REUSE_SEC = 1.0
+_waiting_lock = threading.Lock()
+_waiting: dict[str, tuple[float, str]] = {}
+_waiting_version = 0
+
+
+def forget_waiting_rooms() -> None:
+    global _waiting_version
+    with _waiting_lock:
+        _waiting_version += 1
+        _waiting.clear()
+
+
+def _reusable(row: dict[str, Any]) -> bool:
+    doc = row.get("shared_room_json")
+    if not isinstance(doc, dict) or str(row.get("status") or "") != "not_started":
+        return False
+    room = doc.get("room") if isinstance(doc.get("room"), dict) else {}
+    starting = any("countdown" in str(k) and v for k, v in [*doc.items(), *room.items()])
+    return str(room.get("status") or "not_started") == "not_started" and not doc.get("termination") and not starting
+
+
+def _room_rows(code: str, params: dict[str, str]) -> Any:
+    with _waiting_lock:
+        version, hit = _waiting_version, _waiting.get(code)
+    if hit is not None and time.monotonic() - hit[0] <= WAITING_REUSE_SEC:
+        return [json.loads(hit[1])]
+    rows = _request("GET", _TABLE, params=params, prefer="return=representation")
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and _reusable(rows[0]):
+        text = json.dumps(rows[0])
+        with _waiting_lock:
+            if version == _waiting_version:  # nothing was written while this read was under way
+                _waiting[code] = (time.monotonic(), text)
+    return rows
+
+
 def _request(method: str, path: str, **kwargs: Any) -> Any:
     from suite_storage_supabase import _invalidate_read_cache_for_table, _request as supabase_request
 
     # Shared rooms are multi-writer — never serve GET from the session read cache.
     kwargs.setdefault("use_cache", False)
+    writes = method.upper() != "GET"
+    if writes:
+        forget_waiting_rooms()
     try:
         result = supabase_request(method, path, **kwargs)
     except RuntimeError as exc:
         raise shared_room_supabase_error_from_runtime(exc) from exc
+    finally:
+        if writes:
+            forget_waiting_rooms()
     if method.upper() != "GET":
         _invalidate_read_cache_for_table(_TABLE)
     return result
@@ -311,16 +360,11 @@ class SupabaseSharedRoomStore:
             if note_egress_kind:
                 note_egress_kind("full_room")
             try:
-                rows = _request(
-                    "GET",
-                    _TABLE,
-                    params={
-                        "select": "room_code,host_user_id,shared_room_json,revision,status,created_at,updated_at",
-                        "room_code": f"eq.{code}",
-                        "limit": "1",
-                    },
-                    prefer="return=representation",
-                )
+                rows = _room_rows(code, {
+                    "select": "room_code,host_user_id,shared_room_json,revision,status,created_at,updated_at",
+                    "room_code": f"eq.{code}",
+                    "limit": "1",
+                })
             except RuntimeError as exc:
                 return {
                     "found": False,

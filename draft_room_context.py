@@ -600,7 +600,8 @@ def sync_shared_draft_room(
         try:
             from draft_room_shared_state import invalidate_shared_room_document_cache
 
-            invalidate_shared_room_document_cache(session, room_code)
+            # the document applied here was read just now: only this session's older copy is out of date
+            invalidate_shared_room_document_cache(session, room_code, session_only=True)
         except ImportError:
             pass
         try:
@@ -702,7 +703,7 @@ def refresh_shared_lobby_authority(
     try:
         from draft_room_shared_state import invalidate_shared_room_document_cache
 
-        invalidate_shared_room_document_cache(session, room_code)
+        invalidate_shared_room_document_cache(session, room_code, session_only=True)
     except ImportError:
         pass
 
@@ -718,7 +719,7 @@ def refresh_shared_lobby_authority(
     try:
         from draft_room_shared_state import invalidate_shared_room_document_cache
 
-        invalidate_shared_room_document_cache(session, room_code)
+        invalidate_shared_room_document_cache(session, room_code, session_only=True)
     except ImportError:
         pass
     document = backend.load(room_code)
