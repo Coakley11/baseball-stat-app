@@ -25518,7 +25518,26 @@ elif active_page == "Live Draft Room":
         st.rerun()
         st.stop()
 
-    if st.session_state.get("_simulator_to_live_show_confirm"):
+    # Part 9: the League Discussion Room opens from ANY Live Draft screen (QA 2026-12-01: a manager with an
+    # unfinished draft could not reach it). While it is open the draft's board and timers aren't drawn —
+    # exactly like visiting another page — and nothing of the draft is read or written; "Back" resumes it.
+    try:
+        from league_discussion_ui import note_draft_render, render_room_entry_compact
+
+        note_draft_render(st.session_state, _live_draft_lifecycle)
+        if _live_draft_lifecycle != LIFECYCLE_SETUP and not st.session_state.get("_league_discussion_open"):
+            render_room_entry_compact(st, st.session_state)
+    except ImportError:
+        pass
+    if st.session_state.get("_league_discussion_open") and _live_draft_lifecycle != LIFECYCLE_DELETING:
+        try:
+            from league_discussion_ui import render_league_discussion_room
+
+            render_league_discussion_room(st, st.session_state)
+        except ImportError:
+            st.session_state.pop("_league_discussion_open", None)
+
+    elif st.session_state.get("_simulator_to_live_show_confirm"):
         from draft_live_start import build_simulator_to_live_summary
         from draft_ui import (
             assess_required_live_settings,
@@ -25645,6 +25664,12 @@ elif active_page == "Live Draft Room":
                 )
 
     elif _live_draft_lifecycle == LIFECYCLE_SETUP:
+        try:
+            from league_discussion_ui import render_entry_choice
+
+            render_entry_choice(st, st.session_state)
+        except ImportError:
+            pass
         try:
             from live_draft_completion import SESSION_ENDED_NOTICE_KEY
 
