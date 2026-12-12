@@ -252,6 +252,8 @@ def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> No
         "board_signature": board_signature(table),
         # The actual Live Draft picks, so hypothetical changes can be told apart pick by pick.
         "original_picks": _original_picks(table),
+        # Its teams: a board for other teams is a different draft, not a version of this one.
+        "teams": _team_order(table),
         "at": _utc_now_iso(),
     }
     session.pop(RESTORE_GUARD_KEY, None)

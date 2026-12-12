@@ -359,6 +359,25 @@ def ensure_live_draft_synced_to_canonical_board(
         session[LIVE_HANDOFF_SYNC_DIAG_KEY] = diag
         return diag
 
+    # Nor may it take over a League setup the user built on the Simulator for other teams (QA
+    # 2026-12-12: 4 named teams and an empty board turned into the active league's finished 3-team
+    # Live Draft, its team names, count and Your Team). A Live Draft in progress still mirrors.
+    if live_status == "complete":
+        try:
+            from simulator_team_selection import user_setup_differs_from
+
+            user_setup = user_setup_differs_from(session, room.get("teams") or [])
+        except ImportError:
+            user_setup = False
+        if user_setup:
+            diag["skipped"] = True
+            diag["skip_reason"] = "live_draft_complete_simulator_user_setup"
+            after = table_pick_count(session.get(DRAFT_ROOM_TABLE_KEY))
+            diag["canonical_pick_count_after"] = after
+            diag["assistant_roster_source"] = "canonical_draft_board" if after > 0 else "empty"
+            session[LIVE_HANDOFF_SYNC_DIAG_KEY] = diag
+            return diag
+
     # Lobby / setup rooms must not mirror into the private Simulator board.
     if live_status not in ("in_progress", "paused", "complete"):
         diag["skipped"] = True
