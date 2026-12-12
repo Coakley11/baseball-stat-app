@@ -9,9 +9,12 @@ and later "Daniel"; Draft Assistant's Simulator override read "Team C"; a new 4-
 Causes, each covered here:
 - Streamlit drops the League setup widget keys on every run off the Simulator page, and
   ``room_team_names`` was not in the account copy, so the setup fell back to its defaults.
-- The finished Live Draft re-seeded an empty Simulator board, its team names, count, rounds and
-  Your Team (``ensure_live_draft_synced_to_canonical_board``); the Active League pushed its size into
-  ``room_team_count`` (``fantasy_settings_context.sync_league_defaults``).
+- The Active League pushed its size into ``room_team_count`` (``sync_league_defaults``).
+- A finished Live Draft could re-take the board after the user explicitly restored a previous board,
+  reset it or deleted the Live Draft, whenever no handoff record vouched for that move
+  (``ensure_live_draft_synced_to_canonical_board``). Owner rules 2026-12-12: a Live Draft in progress
+  mirrors; a finished one stays the current board until such an explicit action.
+- Restoring a board kept while League setup was off-page lost its team names and rounds.
 - ``board_provenance`` matched a board to the Live Draft by pick numbers alone.
 """
 
@@ -29,7 +32,6 @@ from simulator_team_selection import (
     keep_simulator_setup_off_page,
     remember_simulator_setup,
     resolve_simulator_team,
-    user_setup_differs_from,
     user_simulator_setup,
 )
 
@@ -112,58 +114,171 @@ class UserBuiltSetup(unittest.TestCase):
         s = _user_setup_session()
         self.assertEqual(s[SIMULATOR_SETUP_KEY], SIM_TEAMS)
         self.assertEqual(user_simulator_setup(s), SIM_TEAMS)
-        self.assertTrue(user_setup_differs_from(s, LIVE_TEAMS))
-        self.assertFalse(user_setup_differs_from(s, SIM_TEAMS))
 
     def test_a_setup_replaced_by_another_flow_is_no_longer_the_users(self) -> None:
         s = _user_setup_session()
         s["room_team_names"], s["room_team_count"] = "\n".join(LIVE_TEAMS), 3  # e.g. Keep this board / a resume
         self.assertEqual(user_simulator_setup(s), [])
-        self.assertFalse(user_setup_differs_from(s, LIVE_TEAMS))
 
     def test_unknown_setup_is_never_treated_as_the_users(self) -> None:
         self.assertEqual(user_simulator_setup({SIMULATOR_SETUP_KEY: SIM_TEAMS}), [])
         self.assertEqual(user_simulator_setup({"room_team_names": "\n".join(SIM_TEAMS), "room_team_count": 4}), [])
 
 
-class CompletedLiveDraftDoesNotReseed(unittest.TestCase):
+def _board_teams(s: dict) -> list[str]:
+    return list(dict.fromkeys(str(t) for t in s["draft_room_table"]["Team"]))
+
+
+def _board_players(s: dict) -> list[str]:
+    return [str(p) for p in s["draft_room_table"]["Player"] if str(p).strip()]
+
+
+def _persisted(s: dict) -> dict:
+    """What a refresh or sign-in brings back: the saved keys, without this session's run-time markers."""
+    keep = ("simulator_superseded_live_draft", "simulator_live_handoff", "simulator_previous_boards",
+            "room_team_names", "room_team_count", "room_rounds", SIMULATOR_TEAM_KEY, "room_your_team",
+            "draft_room_table", "draft_archive_teams", "fantasy_league_context_state")
+    import copy as _copy
+
+    out = {**_auth(), "live_draft_room": _completed_room()}
+    out.update({k: _copy.deepcopy(s[k]) for k in keep if k in s})
+    return out
+
+
+class FinishedLiveDraftIsTheCurrentBoardUntilTheUserMovesOn(unittest.TestCase):
+    """Owner rules 2026-12-12: a Live Draft in progress mirrors; a finished one stays the current Simulator
+    board; once the user explicitly restores a previous board, resets / starts a new board or deletes the
+    Live Draft, that finished Live Draft never re-takes the board; a new or changed Live Draft mirrors again."""
+
     def _ensure(self, s: dict) -> dict:
         from draft_room_state import ensure_live_draft_synced_to_canonical_board
 
         return ensure_live_draft_synced_to_canonical_board(s, reason="test")
 
-    def test_users_empty_board_keeps_its_teams_when_the_active_league_is_a_finished_live_draft(self) -> None:
-        s = _user_setup_session(live_draft_room=_completed_room())
-        diag = self._ensure(s)
-        self.assertEqual(diag.get("skip_reason"), "live_draft_complete_simulator_user_setup")
+    def _users_mock_then_finished_live_draft(self) -> dict:
+        s = _user_setup_session(draft_archive_teams=[{"draft_id": ROOM_ID, "draft_type": "live_draft_room",
+                                                      "draft_board": _live_rows()}],
+                                fantasy_league_context_state={"active_league_context_id": f"archive:{ROOM_ID}",
+                                                              "contexts": {f"archive:{ROOM_ID}": {
+                                                                  "my_team_name": "Team C"}}})
+        board = s["draft_room_table"].copy()
+        board.loc[board["Pick"] == 1, "Player"] = "Mike Trout"
+        board.loc[board["Pick"] == 2, "Player"] = "Corbin Carroll"
+        s["draft_room_table"] = board
+        s["live_draft_room"] = _completed_room()
+        self._ensure(s)
+        return s
+
+    def test_a_live_draft_in_progress_mirrors(self) -> None:
+        s = _user_setup_session(live_draft_room=_completed_room(status="in_progress"))
+        self._ensure(s)
+        self.assertEqual(_board_teams(s), LIVE_TEAMS)
+        self.assertEqual(s["room_team_names"], "\n".join(LIVE_TEAMS))
+
+    def test_a_finished_live_draft_becomes_and_stays_the_current_board(self) -> None:
+        s = self._users_mock_then_finished_live_draft()
+        self.assertEqual(_board_teams(s), LIVE_TEAMS)
+        self.assertEqual(_board_players(s), LIVE_PICKS)
+        # The user's mock was kept in Previous Boards before the Live Draft took the board.
+        from simulator_board_history import list_previous_boards
+
+        kept = list_previous_boards(s)
+        self.assertEqual(kept[0]["teams"], SIM_TEAMS)
+        # Refresh / sign-in: still the finished Live Draft.
+        again = _persisted(s)
+        self._ensure(again)
+        self.assertEqual(_board_players(again), LIVE_PICKS)
+
+    def test_restored_previous_board_stays_through_refresh_and_sign_in(self) -> None:
+        import copy as _copy
+
+        from simulator_board_history import list_previous_boards, restore_previous_board
+
+        s = self._users_mock_then_finished_live_draft()
+        archive, league = _copy.deepcopy(s["draft_archive_teams"]), _copy.deepcopy(s["fantasy_league_context_state"])
+        s[SIMULATOR_TEAM_KEY] = "Team C"  # what the Live Draft mirror left
+        res = restore_previous_board(s, list_previous_boards(s)[0]["entry_id"])
+        self.assertTrue(res.get("ok"), res)
+        # Picks, teams, rounds, the Simulator team and setup come back.
+        self.assertEqual(_board_players(s), ["Mike Trout", "Corbin Carroll"])
         self.assertEqual(s["room_team_names"], "\n".join(SIM_TEAMS))
         self.assertEqual(s["room_team_count"], 4)
         self.assertEqual(s["room_rounds"], 20)
         self.assertEqual(s[SIMULATOR_TEAM_KEY], "QA North")
-        board = s["draft_room_table"]
-        self.assertEqual(list(dict.fromkeys(board["Team"])), SIM_TEAMS)
         self.assertEqual(resolve_simulator_team(s, SIM_TEAMS), ("QA North", ""))
+        # Refresh / sign-in, with neither the handoff record nor this session's markers to lean on.
+        for drop_handoff in (False, True):
+            again = _persisted(s)
+            if drop_handoff:
+                again.pop("simulator_live_handoff", None)
+            diag = self._ensure(again)
+            if drop_handoff:  # with the handoff record the older guard already keeps the board
+                self.assertEqual(diag.get("skip_reason"), "live_draft_complete_superseded_by_user")
+            self.assertEqual(_board_players(again), ["Mike Trout", "Corbin Carroll"])
+            self.assertEqual(again["room_team_names"], "\n".join(SIM_TEAMS))
+        # The saved Live Draft and the official league are unchanged.
+        self.assertEqual(s["draft_archive_teams"], archive)
+        self.assertEqual(s["fantasy_league_context_state"], league)
 
-    def test_users_board_with_a_pick_matching_the_live_draft_is_kept(self) -> None:
-        s = _user_setup_session(live_draft_room=_completed_room())
-        board = s["draft_room_table"].copy()
-        board.loc[board["Pick"] == 1, "Player"] = "Aaron Judge"  # the Live Draft's own pick 1
-        s["draft_room_table"] = board
-        self._ensure(s)
-        self.assertEqual(list(dict.fromkeys(s["draft_room_table"]["Team"])), SIM_TEAMS)
+    def test_reset_keeps_the_finished_live_draft_off_the_new_board(self) -> None:
+        from draft_room_state import reset_simulator_board_only
+
+        s = self._users_mock_then_finished_live_draft()
+        reset_simulator_board_only(s)
+        self.assertEqual(_board_players(s), [])
+        again = _persisted(s)  # the room comes back with the account's saved Live Draft state
+        again.pop("simulator_live_handoff", None)
+        diag = self._ensure(again)
+        self.assertEqual(diag.get("skip_reason"), "live_draft_complete_superseded_by_user")
+        self.assertEqual(_board_players(again), [])
+
+    def test_deleting_the_live_draft_stops_it_re_taking_the_board(self) -> None:
+        # "Delete Live Draft Room draft" leaves the board as it is (by design); the deleted Live Draft
+        # coming back from saved state must not mirror again.
+        from draft_room_state import delete_live_draft_only
+
+        s = self._users_mock_then_finished_live_draft()
+        delete_live_draft_only(s)
+        self.assertEqual(s["simulator_superseded_live_draft"]["draft_room_id"], ROOM_ID)
+        again = _persisted(s)
+        again.pop("simulator_live_handoff", None)
+        again["draft_room_table"] = build_snake_board(SIM_TEAMS, rounds=20)  # the user then starts drafting
+        diag = self._ensure(again)
+        self.assertEqual(diag.get("skip_reason"), "live_draft_complete_superseded_by_user")
+        self.assertEqual(_board_teams(again), SIM_TEAMS)
+
+    def test_a_new_or_changed_live_draft_mirrors_again_after_a_restore(self) -> None:
+        from simulator_board_history import list_previous_boards, restore_previous_board
+
+        s = self._users_mock_then_finished_live_draft()
+        restore_previous_board(s, list_previous_boards(s)[0]["entry_id"])
+        newer = {**_completed_room(), "draft_room_id": "room-next"}
+        again = _persisted(s)
+        again["live_draft_room"] = newer
+        again.pop("simulator_live_handoff", None)
+        self._ensure(again)
+        self.assertEqual(_board_players(again), LIVE_PICKS)
+        self.assertNotIn("simulator_superseded_live_draft", again)
+        # The same room still drafting mirrors as well.
+        again = _persisted(s)
+        again["live_draft_room"] = _completed_room(status="in_progress")
+        self._ensure(again)
+        self.assertEqual(_board_players(again), LIVE_PICKS)
+
+    def test_restoring_an_older_kept_board_without_saved_setup_uses_its_teams_and_rounds(self) -> None:
+        from simulator_board_history import PREVIOUS_BOARDS_KEY, restore_previous_board
+
+        s = {**_auth(), "room_team_names": "Daniel\nTeam 2", "room_team_count": 2, "room_rounds": 20,
+             "draft_room_table": build_snake_board(["Daniel", "Team 2"], rounds=20)}
+        records = build_snake_board(SIM_TEAMS, rounds=5)
+        records.loc[records["Pick"] == 1, "Player"] = "Mike Trout"
+        s[PREVIOUS_BOARDS_KEY] = [{"entry_id": "e1", "user_id": "user:qa-other", "workspace_id": "qa.other",
+                                   "teams": SIM_TEAMS, "rounds": 5, "pick_count": 1, "settings": {},
+                                   "records": records.to_dict(orient="records"), "signature": "s"}]
+        self.assertTrue(restore_previous_board(s, "e1").get("ok"))
+        self.assertEqual(s["room_team_names"], "\n".join(SIM_TEAMS))
         self.assertEqual(s["room_team_count"], 4)
-
-    def test_without_a_user_setup_the_finished_live_draft_still_fills_an_empty_board(self) -> None:
-        s = {**_auth(), "live_draft_room": _completed_room(), "room_team_names": "Daniel\nTeam 2",
-             "room_team_count": 2, "draft_room_table": build_snake_board(["Daniel", "Team 2"], rounds=20)}
-        self._ensure(s)
-        self.assertEqual(s["room_team_names"], "\n".join(LIVE_TEAMS))
-        self.assertEqual(int(s["room_team_count"]), 3)
-
-    def test_a_live_draft_in_progress_still_mirrors_over_a_user_setup(self) -> None:
-        s = _user_setup_session(live_draft_room=_completed_room(status="in_progress"))
-        self._ensure(s)
-        self.assertEqual(s["room_team_names"], "\n".join(LIVE_TEAMS))
+        self.assertEqual(s["room_rounds"], 5)
 
 
 class ActiveLeagueSizeDoesNotReseed(unittest.TestCase):
@@ -272,6 +387,7 @@ class SetupTravelsWithTheAccountOnly(unittest.TestCase):
             self.assertIn(key, bps._GLOBAL_KEYS)
             self.assertIn(key, bps._DRAFT_ROOM_SETTINGS_GLOBALS)
             self.assertIn(key, PRIVATE_SIMULATOR_RUNTIME_KEYS)
+        self.assertIn("simulator_superseded_live_draft", bps._WORKFLOW_KEYS)
 
     def test_refresh_or_sign_in_restores_names_count_and_your_team(self) -> None:
         for page in ("Historical Explorer", "Draft Room Simulator"):

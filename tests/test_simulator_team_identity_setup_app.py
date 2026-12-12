@@ -4,11 +4,13 @@ Browser QA 2026-12-12 (qa.other): the Active League is a finished 3-team Shared 
 the account owns Team C) converted to a league. The Simulator is set to 4 teams "QA North/South/East/West",
 Your Team "QA North". It then came back as "Team A" after another page, "Team 1"/"Daniel" after a refresh
 or sign-in, and a new 4-team mock read as a "Hypothetical mock draft based on your Live Draft". The setup
-must survive all of that, and a finished Live Draft must not re-seed it. Slow by design (real app).
+must survive all of that. A finished Live Draft is the current board until the user restores a previous
+board (owner rules 2026-12-12), and never re-takes it afterwards. Slow by design (real app).
 """
 
 from __future__ import annotations
 
+import copy
 import unittest
 
 from tests.cloud_restore_harness import CloudRestoreHarness, Device
@@ -131,14 +133,47 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         phone = self._open_simulator(self.device("phone").run())
         self._assert_setup(phone, "sign in on a fresh device")
 
-    def test_a_finished_live_draft_does_not_take_over_the_users_setup(self) -> None:
-        # No handoff record on this device: the finished Live Draft used to mirror over the empty board.
+    def _assert_live_board(self, dev: Device, where: str) -> None:
+        self.assertFalse(dev.at.exception, where)
+        self.assertEqual(dev.board(), LIVE_PICKS, where)
+        board = dev.state().get("draft_room_table")
+        self.assertEqual(list(dict.fromkeys(board["Team"].tolist())), LIVE_TEAMS, where)
+
+    def test_finished_live_draft_stays_current_until_a_previous_board_is_restored(self) -> None:
+        # Owner rules 2026-12-12: the finished Live Draft is the current Simulator board (the user's mock is
+        # kept in Previous Boards); after the user restores that mock, the Live Draft never re-takes it.
         dell = self._set_up()
+        dell.pick("Juan Soto")
         _finished_live_draft(dell, handoff=False)
         dell.run()
-        self._assert_setup(dell, "finished live draft present")
-        dell.pick("Aaron Judge")
-        self._assert_setup(dell, "after a pick")
+        self._assert_live_board(dell, "finished live draft mirrored")
+        dell.go("Historical Explorer")
+        dell.go("Draft Room Simulator")
+        self._assert_live_board(dell, "back from another page")
+        archive = copy.deepcopy(dell.state()["draft_archive_teams"])
+        league = copy.deepcopy(dell.state()[LEAGUE_KEY])
+
+        refreshed = self._open_simulator(self.device("dell-refresh").run())
+        self._assert_live_board(refreshed, "refresh")
+
+        # Restore Previous Mock Draft: picks, teams, rounds and the Simulator team come back.
+        refreshed.at.checkbox(key="sim_restore_confirm").check().run()
+        refreshed.at.button(key="sim_restore_btn").click().run()
+        refreshed.run()
+        self._assert_setup(refreshed, "restored")
+        self.assertEqual(refreshed.board(), ["Juan Soto"])
+
+        again = self._open_simulator(self.device("dell-refresh-2").run())
+        self._assert_setup(again, "refresh after restore")
+        self.assertEqual(again.board(), ["Juan Soto"])
+        self.wipe_local_disk()
+        phone = self._open_simulator(self.device("phone").run())
+        self._assert_setup(phone, "sign in after restore")
+        self.assertEqual(phone.board(), ["Juan Soto"])
+        # The saved Live Draft and the official league are untouched.
+        self.assertEqual(phone.state()["draft_archive_teams"], archive)
+        self.assertEqual(phone.state()[LEAGUE_KEY]["contexts"][f"archive:{ROOM_ID}"]["my_team_name"], "Team C")
+        self.assertEqual(phone.state()[LEAGUE_KEY]["active_league_context_id"], league["active_league_context_id"])
 
     def test_a_users_board_is_not_labelled_a_version_of_the_live_draft(self) -> None:
         # An older handoff record for this Live Draft: the user's new 4-team board, whose pick 1 equals the
