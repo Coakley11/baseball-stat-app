@@ -25317,6 +25317,12 @@ elif active_page == "Live Draft Room":
                                 )
 
                                 st.session_state.pop(BLOCKED_MESSAGE_KEY, None)
+                                try:  # the panel's roster choice was used; the next panel prefills again
+                                    from simulator_live_conversion import clear_panel_roster
+
+                                    clear_panel_roster(st.session_state)
+                                except ImportError:
+                                    pass
                                 refresh_registered_room(
                                     _sim_owner, str(_sim_plan.get("conversion_key") or ""), new_room
                                 )
@@ -25697,10 +25703,23 @@ elif active_page == "Live Draft Room":
     if st.session_state.get("_simulator_to_live_show_confirm"):
         from simulator_live_conversion import (
             BLOCKED_MESSAGE_KEY as _SIM_BLOCKED_KEY,
+            PANEL_MISMATCH_OK_KEY as _PANEL_MISMATCH_OK_KEY,
+            PANEL_MODE_KEY as _PANEL_MODE_KEY,
+            PANEL_SLOT_KEYS as _PANEL_SLOT_KEYS,
+            ROSTER_MODE_FLEXIBLE as _ROSTER_FLEXIBLE,
+            ROSTER_MODE_LABELS as _ROSTER_MODE_LABELS,
+            ROSTER_MODE_POSITIONS as _ROSTER_POSITIONS,
+            SLOT_LABELS as _CONV_SLOT_LABELS,
+            adjust_bench_to_rounds as _adjust_bench_to_rounds,
             carried_lists_summary as _carried_lists_summary,
-            describe_slots as _describe_conv_slots,
+            conversion_preview as _conversion_preview,
+            describe_unfinished as _describe_unfinished,
             gate_conversion as _gate_conversion,
+            panel_roster_choice as _panel_roster_choice,
             plan_from_session as _plan_conversion,
+            required_slot_count as _required_slot_count,
+            seed_panel_roster as _seed_panel_roster,
+            team_status_rows as _team_status_rows,
         )
         from draft_ui import (
             assess_required_live_settings,
@@ -25754,19 +25773,24 @@ elif active_page == "Live Draft Room":
             confirm_button_disabled_reason=_settings_reason if not _settings_complete else "",
         )
         # The same checks the Start handler runs, so Start is disabled while anything would block it.
+        # The roster is the panel's own choice (prefilled from the active league or the saved draft
+        # settings); editing it never changes the league or the saved settings.
+        _seed_panel_roster(st.session_state)
+        _conv_roster = _panel_roster_choice(st.session_state)
         _conv_pool = None
         try:
             with st.spinner("Checking the Simulator picks against the Live Draft player pool…"):
                 _conv_pool = _simulator_conversion_pool()
         except Exception:
             _conv_pool = None
-        _conv_plan = _plan_conversion(st.session_state, pool=_conv_pool)
+        _conv_plan = _plan_conversion(st.session_state, pool=_conv_pool, roster=_conv_roster)
         _conv_gate = _gate_conversion(st.session_state, _conv_plan)
         _conv_problems = list(_conv_gate.get("problems") or [])
         # Reasons the last Start was blocked by checks this panel could not repeat (shown once).
         _conv_start_blocked = [
             str(p) for p in (st.session_state.pop(_SIM_BLOCKED_KEY, None) or []) if str(p) not in _conv_problems
         ]
+        _conv_rounds = int(_conv_plan.get("rounds") or 0)
         with st.container(border=True):
             st.markdown("#### Convert simulator board to live draft")
             st.markdown("**Step 1 — What carries over from the Simulator**")
@@ -25777,53 +25801,25 @@ elif active_page == "Live Draft Room":
             )
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Teams", _conv_plan.get("team_count") or 0)
-            c2.metric("Rounds", _conv_plan.get("rounds") or 0)
+            c2.metric("Rounds", _conv_rounds)
             c3.metric("Completed picks", f"{_conv_plan.get('completed_picks') or 0} of {_conv_plan.get('total_picks') or 0}")
             c4.metric("Next pick", _conv_plan.get("next_pick") or "—")
-            team_list = list(_conv_plan.get("teams") or [])
-            if team_list:
-                st.markdown(
-                    "**Draft order (round 1, snake):** "
-                    + ", ".join(f"{i}. {t}" for i, t in enumerate(team_list, start=1))
-                )
-            if _conv_plan.get("your_team"):
-                st.markdown(f"**Your team:** {_conv_plan['your_team']}")
-            if _conv_plan.get("next_pick"):
-                st.markdown(
-                    f"**On the clock next:** Pick {_conv_plan['next_pick']} "
-                    f"(round {_conv_plan.get('next_round') or '?'}) — {_conv_plan.get('next_team') or '?'}"
-                )
-            st.markdown(
-                f"**Roster slots:** {_describe_conv_slots(_conv_plan.get('slots') or {})} "
-                f"= {_conv_plan.get('slots_total') or 0} · **Source:** {_conv_plan.get('slots_source') or ''}"
-            )
             st.markdown(
                 f"**Queue:** {_sim_summary.get('queue_count', 0)} · "
                 f"**Watchlist:** {_sim_summary.get('watchlist_count', 0)} · "
                 f"**Tracked players:** {_sim_summary.get('tracked_count', 0)} (unchanged)"
             )
-            if not _conv_plan.get("pool_checked"):
-                st.caption("Player matching and roster fit are checked again when you press Start.")
             if _conv_gate.get("already"):
                 st.info(
                     "This Simulator draft is already your Live Draft "
                     f"(Room ID {_conv_gate['already'].get('draft_room_id') or '?'}). "
                     "Start opens it; no second Live Draft is created."
                 )
-            if _conv_problems:
-                st.error(
-                    "**Live Draft cannot be created yet:**\n\n"
-                    + "\n".join(f"- {p}" for p in _conv_problems)
-                )
-            if _conv_start_blocked:
-                st.error(
-                    "**Start was blocked — no Live Draft was created:**\n\n"
-                    + "\n".join(f"- {p}" for p in _conv_start_blocked)
-                )
             if _conv_gate.get("unfinished") and not _conv_gate.get("already"):
                 from draft_ui import on_close_simulator_convert_for_unfinished_draft
                 from live_draft_resumable_slot import on_save_continue_later_click
 
+                st.warning(_describe_unfinished(_conv_gate["unfinished"]))
                 u1, u2 = st.columns(2)
                 with u1:
                     st.button(
@@ -25840,7 +25836,78 @@ elif active_page == "Live Draft Room":
                         icon=_icons.SAVE,
                     )
 
-            st.markdown("**Step 2 — Live draft settings (required before starting)**")
+            st.markdown("**Step 2 — Roster for the Live Draft**")
+            st.radio(
+                "Roster",
+                [_ROSTER_FLEXIBLE, _ROSTER_POSITIONS],
+                format_func=lambda m: _ROSTER_MODE_LABELS.get(m, m),
+                key=_PANEL_MODE_KEY,
+                index=None,
+                horizontal=True,
+                help=(
+                    "Flexible: one roster spot per round and any player fills any spot. "
+                    "Position-based: the roster positions you set below."
+                ),
+            )
+            if _conv_roster.get("mode") == _ROSTER_FLEXIBLE:
+                st.caption(
+                    f"Roster size = {_conv_rounds} (one spot per round). Any player fills any spot "
+                    "(Live Draft bench spots)."
+                )
+            elif _conv_roster.get("mode") == _ROSTER_POSITIONS:
+                st.markdown(f"**Source:** {_conv_roster.get('source_label') or ''}")
+                for _note in _conv_roster.get("notes") or []:
+                    st.caption(_note)
+                st.caption(
+                    "Changes here apply to this converted draft only. Your active league's settings and "
+                    "the saved draft settings are not changed. Pitchers use the general P slot."
+                )
+                _slot_cols = st.columns(len(_PANEL_SLOT_KEYS))
+                for _col, (_pos, _key) in zip(_slot_cols, _PANEL_SLOT_KEYS.items()):
+                    with _col:
+                        st.number_input(
+                            _CONV_SLOT_LABELS.get(_pos, _pos),
+                            min_value=0,
+                            max_value=60,
+                            step=1,
+                            value=None,
+                            key=_key,
+                        )
+                _panel_slots = _conv_roster.get("position_slots")
+                if not isinstance(_panel_slots, dict):
+                    st.warning(
+                        "Enter every roster slot (0 for none): "
+                        + ", ".join(_conv_roster.get("missing") or [])
+                    )
+                else:
+                    _panel_total = sum(int(v or 0) for v in _panel_slots.values())
+                    st.markdown(f"**Total:** {_panel_total} slots · **Rounds:** {_conv_rounds}")
+                    if _conv_rounds and _panel_total != _conv_rounds:
+                        _diff = _panel_total - _conv_rounds
+                        _bn_after = int(_panel_slots.get("BN") or 0) - _diff
+                        st.warning(
+                            f"The roster slots ({_panel_total}) do not match the rounds ({_conv_rounds}). "
+                            + (
+                                f"{-_diff} pick(s) per team would have no roster spot — adjust the slots."
+                                if _diff < 0
+                                else f"Every team would finish the draft with {_diff} open slot(s) — adjust "
+                                "the slots, or confirm."
+                            )
+                        )
+                        if _bn_after >= 0:
+                            st.button(
+                                f"Adjust: set BN to {_bn_after} so the slots total {_conv_rounds}",
+                                key="live_draft_sim_convert_adjust_bench",
+                                on_click=_adjust_bench_to_rounds,
+                                args=(st.session_state, _conv_rounds),
+                            )
+                        if _diff > 0 and _required_slot_count(_panel_slots) <= _conv_rounds:
+                            st.checkbox(
+                                f"Confirm: keep {_panel_total} slots — every team finishes with {_diff} open slot(s)",
+                                key=_PANEL_MISMATCH_OK_KEY,
+                            )
+
+            st.markdown("**Step 3 — Live draft settings (required before starting)**")
             st.caption(
                 "Timer, projection window, and rebalancing style are live-draft-only — they are **not** imported "
                 "from the simulator."
@@ -25874,6 +25941,44 @@ elif active_page == "Live Draft Room":
             st.markdown("**Not imported from simulator:** timer, projection window, rebalancing style, auto-pick rule.")
             if _settings_missing:
                 st.warning(f"Complete required settings before starting: **{', '.join(_settings_missing)}**")
+
+            st.markdown("**Step 4 — Review before Start**")
+            st.markdown(
+                "\n".join(
+                    f"- **{_label}:** {_value}"
+                    for _label, _value in _conversion_preview(_conv_plan, st.session_state)
+                )
+            )
+            _team_rows = _team_status_rows(_conv_plan)
+            if _team_rows:
+                _status_counts = {}
+                for _t in _conv_plan.get("team_status") or []:
+                    _status_counts[_t.get("status")] = _status_counts.get(_t.get("status"), 0) + 1
+                st.markdown(
+                    "**Teams against the roster:** "
+                    f"{_status_counts.get('compatible', 0)} compatible · "
+                    f"{_status_counts.get('incomplete', 0)} incomplete · "
+                    f"{_status_counts.get('impossible', 0)} impossible"
+                )
+                st.dataframe(pd.DataFrame(_team_rows), hide_index=True, use_container_width=True)
+            elif not _conv_plan.get("pool_checked"):
+                st.caption(
+                    "Player matching and the per-team roster check need the Live Draft player pool; "
+                    "they run again when you press Start."
+                )
+            elif _conv_plan.get("roster_mode"):
+                st.caption("The per-team roster check runs once the roster slots are complete.")
+            if _conv_problems:
+                st.error(
+                    "**Live Draft cannot be created yet:**\n\n"
+                    + "\n".join(f"- {p}" for p in _conv_problems)
+                )
+            if _conv_start_blocked:
+                st.error(
+                    "**Start was blocked — no Live Draft was created:**\n\n"
+                    + "\n".join(f"- {p}" for p in _conv_start_blocked)
+                )
+            st.caption("Cancel closes this panel and changes nothing: no Live Draft, league, saved settings or board change.")
             confirm_col, cancel_col = st.columns(2)
             with confirm_col:
                 st.button(
