@@ -280,9 +280,10 @@ def tool_directory(st: Any, groups: Sequence[tuple[str, str, Sequence[str]]], *,
                                        on_click=open_page(feat.page), use_container_width=True, type="secondary")
 
 
-def action_row(st: Any, actions: Sequence[tuple[str, Callable[[], None]]], *, key: str, primary: int | None = 0) -> None:
-    """2–4 next-step buttons. Each action runs its callback via ``on_click`` (survives reruns);
-    callbacks should only schedule navigation or set state — never save or execute a move."""
+def action_row(st: Any, actions: Sequence[tuple[Any, ...]], *, key: str, primary: int | None = 0) -> None:
+    """2–4 next-step buttons: ``(label, callback)`` or ``(label, callback, icon)``; the icon is drawn left of the label.
+    Each action runs its callback via ``on_click`` (survives reruns); callbacks should only schedule navigation or set
+    state — never save or execute a move."""
     if not actions:
         return
     try:
@@ -293,8 +294,10 @@ def action_row(st: Any, actions: Sequence[tuple[str, Callable[[], None]]], *, ke
         wrap = st.container()
     with wrap:
         cols = st.columns(len(actions))
-    for i, ((label, callback), col) in enumerate(zip(actions, cols)):
-        col.button(label, key=f"u1_action_{key}_{i}", on_click=callback, use_container_width=True,
+    for i, (action, col) in enumerate(zip(actions, cols)):
+        label, callback = action[0], action[1]
+        icon = action[2] if len(action) > 2 and action[2] else None
+        col.button(label, key=f"u1_action_{key}_{i}", on_click=callback, use_container_width=True, icon=icon,
                    type="primary" if primary is not None and i == primary else "secondary")
 
 
