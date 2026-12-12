@@ -282,10 +282,14 @@ class SetupTravelsWithTheAccountOnly(unittest.TestCase):
             self.assertEqual(resolve_simulator_team(s, SIM_TEAMS), ("QA North", ""), page)
 
     def test_a_foreign_accounts_setup_is_never_adopted(self) -> None:
-        s = self._apply({**_auth("user:qa-next", "qa.next"), "page_filter_state": {}}, self._saved(), owned=False)
-        self.assertNotEqual(s.get("room_team_names"), "\n".join(SIM_TEAMS))
-        self.assertNotIn(SIMULATOR_SETUP_KEY, s)
-        self.assertNotEqual(s.get(SIMULATOR_TEAM_KEY), "QA North")
+        # Also when the foreign copy reopens on the Simulator, whose widgets restore from its page block.
+        for page in ("Historical Explorer", "Draft Room Simulator"):
+            s = self._apply({**_auth("user:qa-next", "qa.next"), "page_filter_state": {}}, self._saved(page),
+                            owned=False)
+            self.assertNotEqual(s.get("room_team_names"), "\n".join(SIM_TEAMS), page)
+            self.assertNotEqual(s.get("room_team_count"), 4, page)
+            self.assertNotIn(SIMULATOR_SETUP_KEY, s)
+            self.assertNotEqual(s.get(SIMULATOR_TEAM_KEY), "QA North", page)
 
     def test_sign_out_clears_the_setup(self) -> None:
         from baseball_persistent_state import clear_baseball_account_workspace

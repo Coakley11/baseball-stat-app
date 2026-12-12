@@ -816,6 +816,12 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
             pf_live = ss["page_filter_state"].get("Live Draft Room")
             if isinstance(pf_live, dict):
                 pf_live.pop("live_draft_room", None)
+            # Nor its Simulator League setup: reopening on the Simulator restores that page's widgets
+            # from this block.
+            pf_sim = ss["page_filter_state"].get("Draft Room Simulator")
+            if isinstance(pf_sim, dict):
+                for key in _FOREIGN_GLOBAL_KEYS:
+                    pf_sim.pop(key, None)
     else:
         ss.setdefault("page_filter_state", {})
 
