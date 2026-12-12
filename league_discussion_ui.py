@@ -764,7 +764,11 @@ def room_league_stored(session: dict[str, Any], room: dict[str, Any] | None) -> 
     try:
         from fantasy_shared_league_store import get_shared_league_store
 
-        return bool(get_shared_league_store().exists(league_id))
+        store = get_shared_league_store()
+        try:
+            return bool(store.exists(league_id, fresh=True))
+        except TypeError:  # a store without the fresh option
+            return bool(store.exists(league_id))
     except Exception:
         return False
 

@@ -209,10 +209,10 @@ class LocalFileSharedLeagueStore:
         safe = str(league_id or "").strip().replace(":", "_").replace("/", "_")
         return self.root / f"{safe}.json"
 
-    def exists(self, league_id: str) -> bool:
+    def exists(self, league_id: str, *, fresh: bool = False) -> bool:
         return self._path(league_id).is_file()
 
-    def load_checked(self, league_id: str) -> tuple[str, dict[str, Any] | None]:
+    def load_checked(self, league_id: str, *, fresh: bool = False) -> tuple[str, dict[str, Any] | None]:
         path = self._path(league_id)
         if not path.is_file():
             return "missing", None
@@ -1019,7 +1019,7 @@ def push_league_context_to_shared(
     if create_only:
         from fantasy_shared_league_authz import LOAD_ERROR, LOAD_FOUND, checked_load
 
-        status, _stored = checked_load(league_id, store=backend)
+        status, _stored = checked_load(league_id, store=backend, fresh=True)
         if status == LOAD_FOUND:
             raise SharedLeagueAlreadyExists(league_id)
         if status == LOAD_ERROR:

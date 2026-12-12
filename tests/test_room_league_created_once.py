@@ -195,9 +195,42 @@ class InsertOnly(unittest.TestCase):
 
         with mock.patch.object(sb, "_request", side_effect=fake_request), \
                 mock.patch("suite_storage_supabase.get_cloud_config", return_value=object()):
+            sb.SupabaseSharedLeagueStore().exists(LID, fresh=True)
+            sb.SupabaseSharedLeagueStore().load_checked(LID, fresh=True)
+            # Everything else keeps the session cache: the library's visibility pass reads every league on each run,
+            # and uncached it held a page run for ~18 s on QA (Start Live Draft then timed out, mps-f2-5/6).
             sb.SupabaseSharedLeagueStore().exists(LID)
             sb.SupabaseSharedLeagueStore().load_checked(LID)
-        self.assertEqual(seen, [False, False])
+        self.assertEqual(seen, [False, False, True, True])
+
+    def test_only_creation_and_the_watch_ask_for_a_fresh_read(self):
+        import fantasy_shared_league_authz as authz
+
+        calls: list[bool] = []
+
+        class Store:
+            def load_checked(self, lid, *, fresh=False):
+                calls.append(fresh)
+                return "missing", None
+
+            def exists(self, lid, *, fresh=False):
+                calls.append(fresh)
+                return False
+
+        authz.checked_load(LID, store=Store())
+        authz.checked_load(LID, store=Store(), fresh=True)
+
+        class Legacy:  # a store without the option still works
+            def load_checked(self, lid):
+                calls.append("legacy")
+                return "missing", None
+
+        self.assertEqual(authz.checked_load(LID, store=Legacy(), fresh=True), ("missing", None))
+        import league_discussion_ui as ldu
+
+        with mock.patch("fantasy_shared_league_store.get_shared_league_store", return_value=Store()):
+            ldu.room_league_stored({"active_shared_draft_room_code": CODE}, _shared_room())  # the completed-screen watch
+        self.assertEqual(calls, [False, True, "legacy", True])
 
 
 class _RecordingSt:

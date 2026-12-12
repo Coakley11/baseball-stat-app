@@ -334,7 +334,7 @@ def save_live_draft_shared_league_context(
         from shared_draft_identity import league_for_room as _league_for_room
 
         _room_lid = _league_for_room(session, shared_code)
-        _status, _stored = checked_load(_room_lid)
+        _status, _stored = checked_load(_room_lid, fresh=True)
         if _status == LOAD_FOUND:
             raise SharedLeagueAlreadyExists(_room_lid)
         if _status == LOAD_ERROR:
