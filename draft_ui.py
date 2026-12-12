@@ -1929,6 +1929,7 @@ def on_open_simulator_convert_panel() -> None:
 
     record_start_live_draft_diagnostics(st.session_state, convert_simulator_clicked=True)
     seed_sim_convert_settings_from_canonical(st.session_state)
+    st.session_state.pop("_simulator_to_live_blocked_message", None)
     st.session_state["_simulator_to_live_show_confirm"] = True
 
 
@@ -1936,6 +1937,15 @@ def on_cancel_simulator_convert_panel() -> None:
     import streamlit as st
 
     st.session_state.pop("_simulator_to_live_show_confirm", None)
+    st.session_state.pop("_simulator_to_live_blocked_message", None)
+
+
+def on_close_simulator_convert_for_unfinished_draft() -> None:
+    """Close the convert panel so the unfinished Live Draft shows again (it is not changed)."""
+    import streamlit as st
+
+    st.session_state.pop("_simulator_to_live_show_confirm", None)
+    st.session_state.pop("_simulator_to_live_blocked_message", None)
 
 
 def on_confirm_convert_simulator_to_live() -> None:

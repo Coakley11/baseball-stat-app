@@ -300,6 +300,15 @@ class TestSimulatorPreserved(_Base):
             self.assertEqual(out["status"], "created")
             self.assertEqual(_sim_snapshot(session), before)
 
+    def test_handler_never_resets_simulator_for_a_conversion(self) -> None:
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+        start = src.index("A Simulator conversion")
+        block = src[start: start + 900]
+        self.assertIn("if _from_simulator:\n                                reset_live_runtime_for_new_live_draft", block)
+        self.assertNotIn("replay_simulator_board_on_live_room", src)
+
 
 class TestIdempotency(_Base):
     def test_same_session_second_confirm_is_already_converted(self) -> None:

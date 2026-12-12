@@ -9852,17 +9852,55 @@ def _find_live_pool_row(available, player_name: str):
     return find_live_pool_row(available, player_name)
 
 
-def replay_simulator_board_on_live_room(room, board_df) -> dict:
-    """Promote filled simulator board picks onto a fresh live draft room."""
-    from draft_live_start import replay_simulator_board_on_live_room as _replay
+def _simulator_conversion_pool():
+    """The player pool a Simulator -> Live Draft conversion builds its room from.
 
-    return _replay(
-        room,
-        board_df,
-        make_pick_fn=live_draft_make_pick,
-        current_slot_fn=live_draft_current_slot,
-        available_fn=live_draft_get_available,
+    Same arguments as the Start handler's (non-fast) pool build, so the review panel's check and
+    Start share one cached pool. The panel's live settings are read before Start copies them over.
+    """
+    ss = st.session_state
+    try:
+        window = int(ss.get("sim_convert_live_draft_proj_window") or 0)
+    except (TypeError, ValueError):
+        window = 0
+    if not window:
+        try:
+            from user_page_preferences import live_draft_setup_number_default
+
+            window = int(live_draft_setup_number_default(ss, "live_draft_proj_window", 3))
+        except ImportError:
+            window = 3
+    style = str(ss.get("sim_convert_live_draft_proj_style") or ss.get("live_draft_proj_style") or "Balanced")
+    scoring = str(ss.get("live_draft_scoring") or "Roto (5x5)")
+    fantasy_format = "5x5 Roto" if "Roto" in scoring else "Points League"
+    return get_cached_unified_projection_pool(
+        int(ss.get("_lahman_max_year", year_max)),
+        int(window),
+        str(fantasy_format),
+        str(style),
+        bool(ss.get("draft_use_ml_blend", False)),
+        float(ss.get("draft_ml_blend_weight", 0.12) or 0),
+        int(ss.get("draft_ml_min_games_signal", 50) or 50),
     )
+
+
+def _block_simulator_conversion(problems) -> str:
+    """Simulator -> Live Draft was blocked: create nothing, re-open the review panel with the reasons."""
+    from simulator_live_conversion import BLOCKED_MESSAGE_KEY
+
+    items = [str(p) for p in (problems or []) if str(p).strip()] or [
+        "The Simulator draft could not be converted."
+    ]
+    st.session_state[BLOCKED_MESSAGE_KEY] = items
+    st.session_state["_simulator_to_live_show_confirm"] = True
+    message = "Live Draft not created. " + " ".join(items)
+    try:
+        from draft_ui import record_start_live_draft_diagnostics
+
+        record_start_live_draft_diagnostics(st.session_state, start_live_draft_error=message[:500])
+    except Exception:
+        pass
+    return message
 
 
 def live_draft_make_pick(
@@ -24272,12 +24310,7 @@ elif active_page == "Live Draft Room":
             pass
         try:
             # Minimal create: do not flush setup persist / cloud on the critical path.
-            from draft_live_start import (
-                build_simulator_to_live_summary,
-                clear_stale_live_draft_for_simulator_start,
-                format_simulator_to_live_success_message,
-                resolve_simulator_board_for_live_start,
-            )
+            from draft_live_start import clear_stale_live_draft_for_simulator_start
             from draft_ui import record_start_live_draft_diagnostics
 
             _start_mode = str(st.session_state.pop("_start_live_draft_mode", "new") or "new")
@@ -24359,14 +24392,38 @@ elif active_page == "Live Draft Room":
                                 )
                 except ImportError:
                     pass
-            if not _skip_pool_build:
-                clear_stale_live_draft_for_simulator_start(st.session_state)
-                try:
-                    from draft_room_state import sync_draft_room_session_before_save
+            # Simulator -> Live Draft: the whole draft is validated before anything is created,
+            # cleared or saved (simulator_live_conversion). Nothing below runs while it is blocked.
+            _sim_plan = None
+            _sim_blocked = False
+            _sim_claim = ""
+            _sim_owner = ""
+            if _from_simulator and not _skip_pool_build:
+                from simulator_live_conversion import gate_conversion, plan_from_session, success_message
 
-                    sync_draft_room_session_before_save(st.session_state)
-                except Exception:
-                    pass
+                _sim_plan = plan_from_session(st.session_state)
+                _sim_gate = gate_conversion(st.session_state, _sim_plan)
+                if _sim_gate.get("already"):
+                    _skip_pool_build = True
+                    _start_handler_ok = True
+                    st.session_state["_live_draft_start_feedback"] = success_message(
+                        _sim_plan,
+                        attached=True,
+                        draft_room_id=str(_sim_gate["already"].get("draft_room_id") or ""),
+                    )
+                    st.success(st.session_state["_live_draft_start_feedback"])
+                elif not _sim_gate.get("ok"):
+                    _skip_pool_build = True
+                    _start_handler_err = _block_simulator_conversion(_sim_gate.get("problems") or [])
+            if not _skip_pool_build:
+                if not _from_simulator:
+                    clear_stale_live_draft_for_simulator_start(st.session_state)
+                    try:
+                        from draft_room_state import sync_draft_room_session_before_save
+
+                        sync_draft_room_session_before_save(st.session_state)
+                    except Exception:
+                        pass
                 record_start_live_draft_diagnostics(
                     st.session_state,
                     start_live_draft_clicked=True,
@@ -24426,6 +24483,10 @@ elif active_page == "Live Draft Room":
                     live_num_teams = _num("live_draft_team_count", 2)
                     live_picks_per_team = _num("live_draft_picks_per_team", 14)
                 live_league_name = str(st.session_state.get("live_draft_league_name") or "My Fantasy League")
+                if _sim_plan is not None:
+                    # Conversion: teams, order and rounds are the Simulator's, never the Live setup's.
+                    live_num_teams = int(_sim_plan["team_count"])
+                    live_picks_per_team = int(_sim_plan["rounds"])
                 default_teams = _live_draft_default_teams(live_num_teams)
                 team_names = [
                     str(st.session_state.get(f"live_draft_team_name_{i}") or default_teams[i]).strip() or default_teams[i]
@@ -24467,6 +24528,10 @@ elif active_page == "Live Draft Room":
                     "SS": slot_ss, "OF": slot_of, "DH": slot_dh, "P": slot_p,
                     "BN": slot_bench,
                 }
+                if _sim_plan is not None:
+                    # The slots the conversion validated (shown in the review panel with their source).
+                    _setup_slots = dict(_sim_plan["slots"])
+                    team_names = list(_sim_plan["teams"])
                 store_setup_validation_error = None
                 clear_setup_validation_error = None
                 record_start_path_diagnostics = None
@@ -24541,6 +24606,15 @@ elif active_page == "Live Draft Room":
                             "slots_for_room": dict(_setup_slots),
                             "required_starting_positions": 0,
                         }
+                if _sim_plan is not None:
+                    # The conversion checked its own slots: they must equal the Simulator's rounds
+                    # exactly, and no bench slots are ever added for it.
+                    _setup_check = {
+                        "ok": True,
+                        "error": "",
+                        "slots_for_room": dict(_sim_plan["slots"]),
+                        "required_starting_positions": 0,
+                    }
                 if not _setup_check.get("ok"):
                     _start_handler_err = str(
                         _setup_check.get("error") or LIVE_DRAFT_SETUP_ERROR
@@ -24692,10 +24766,30 @@ elif active_page == "Live Draft Room":
                 if pool_live is not None:
                     record_start_live_draft_diagnostics(st.session_state, pool_live_count=len(pool_live))
                 try:
-                    if _from_simulator:
-                        sim_board, sim_pick_count, sim_board_source, sim_teams = resolve_simulator_board_for_live_start(
-                            st.session_state
-                        )
+                    if _sim_plan is not None:
+                        # Full plan with the Live Draft pool: every pick resolved to one player and
+                        # every team's picks fit the roster slots, or nothing is created.
+                        from simulator_live_conversion import gate_conversion, plan_from_session
+
+                        if pool_live is not None and not pool_live.empty:
+                            _sim_plan = plan_from_session(st.session_state, pool=pool_live)
+                            _sim_gate = gate_conversion(st.session_state, _sim_plan)
+                            if not _sim_gate.get("ok") or _sim_gate.get("already"):
+                                _sim_blocked = True
+                                _start_handler_err = _block_simulator_conversion(
+                                    _sim_gate.get("problems")
+                                    or ["This Simulator draft was already converted to the Live Draft open in this session."]
+                                )
+                            else:
+                                _setup_slots = dict(_sim_plan["slots"])
+                                _setup_check["slots_for_room"] = dict(_sim_plan["slots"])
+                                live_num_teams = int(_sim_plan["team_count"])
+                                live_picks_per_team = int(_sim_plan["rounds"])
+                                total_picks = int(_sim_plan["total_picks"])
+                        sim_board = None
+                        sim_pick_count = int(_sim_plan.get("completed_picks") or 0)
+                        sim_board_source = "simulator_live_conversion"
+                        sim_teams = list(_sim_plan.get("teams") or [])
                     else:
                         sim_board, sim_pick_count, sim_board_source, sim_teams = None, 0, "skipped_new_draft", []
                 except Exception as exc:
@@ -24703,11 +24797,17 @@ elif active_page == "Live Draft Room":
                     sim_teams = []
                     sim_pick_count = 0
                     sim_board_source = "error"
+                    if _sim_plan is not None:
+                        # Fail closed: a conversion that could not be fully checked creates nothing.
+                        _sim_blocked = True
+                        _start_handler_err = _block_simulator_conversion(
+                            [f"The Simulator picks could not be checked ({type(exc).__name__}). Try again."]
+                        )
                     record_start_live_draft_diagnostics(
                         st.session_state,
                         start_live_draft_error=f"simulator_board_load:{exc}",
                     )
-                if sim_pick_count <= 0:
+                if sim_pick_count <= 0 and _sim_plan is None:
                     sim_pick_count = int(st.session_state.get("session_pick_count") or 0)
                 record_start_live_draft_diagnostics(
                     st.session_state,
@@ -24731,6 +24831,8 @@ elif active_page == "Live Draft Room":
                             user_team = host_pick
                 except ImportError:
                     pass
+                if _sim_plan is not None:
+                    user_team = str(_sim_plan.get("your_team") or user_team)
                 if pool_live is None:
                     pass
                 elif pool_live.empty:
@@ -24748,6 +24850,8 @@ elif active_page == "Live Draft Room":
                         store_setup_validation_error(st.session_state, _start_handler_err)
                     st.error(_start_handler_err)
                 elif not _setup_check.get("ok"):
+                    pass
+                elif _sim_blocked:
                     pass
                 else:
                     if record_start_path_diagnostics:
@@ -24812,7 +24916,34 @@ elif active_page == "Live Draft Room":
                     except ImportError:
                         pass
                     try:
-                        new_room = live_draft_init_room(config, pool_live)
+                        if _sim_plan is not None:
+                            # One converted Live Draft per Simulator draft: a repeated confirmation
+                            # (this tab or another tab of this account) gets the same room back.
+                            from simulator_live_conversion import (
+                                build_converted_room,
+                                claim_conversion,
+                                conversion_owner,
+                                retired_draft_ids,
+                            )
+
+                            _sim_owner = conversion_owner(st.session_state)
+                            _sim_retired = retired_draft_ids(st.session_state)
+                            _sim_plan_final = _sim_plan
+                            _sim_config = dict(config)
+                            _sim_pool = pool_live
+                            _sim_claim, new_room = claim_conversion(
+                                _sim_owner,
+                                str(_sim_plan_final["conversion_key"]),
+                                lambda: build_converted_room(
+                                    _sim_plan_final,
+                                    _sim_config,
+                                    _sim_pool,
+                                    init_room_fn=live_draft_init_room,
+                                ),
+                                retired_ids=_sim_retired,
+                            )
+                        else:
+                            new_room = live_draft_init_room(config, pool_live)
                     except Exception as _room_exc:
                         try:
                             if emit_room_creation_exited is not None:
@@ -24881,10 +25012,15 @@ elif active_page == "Live Draft Room":
                             )
                     except Exception:
                         pass
-                    promote: dict = {"ok": True, "applied": 0, "skipped": 0, "error": ""}
-                    if _from_simulator and sim_pick_count > 0 and sim_board is not None:
-                        promote = replay_simulator_board_on_live_room(new_room, sim_board)
-                    promote_ok = bool(promote.get("ok")) or int(promote.get("applied") or 0) > 0
+                    # Simulator picks were written at their own pick numbers when the room was built
+                    # (simulator_live_conversion.write_plan_onto_room) — nothing is replayed here.
+                    promote: dict = {
+                        "ok": True,
+                        "applied": len(new_room.get("draft_board") or []) if _sim_plan is not None else 0,
+                        "skipped": 0,
+                        "error": "",
+                    }
+                    promote_ok = bool(promote.get("ok"))
                     record_start_live_draft_diagnostics(
                         st.session_state,
                         replayed_pick_count=int(promote.get("applied") or 0),
@@ -24910,14 +25046,21 @@ elif active_page == "Live Draft Room":
                             SETUP_MODE_SOLO,
                         )
 
-                        # Brand-new draft (not simulator promote): wipe prior temporary board → Pick 1.
-                        if not (_from_simulator and sim_pick_count > 0):
-                            try:
-                                from live_draft_termination import reset_context_for_new_live_draft
+                        # Brand-new draft: wipe prior temporary board → Pick 1. A Simulator conversion
+                        # (any number of picks, including 0) keeps the Simulator board, its queue, the
+                        # saved-for-later draft and board history: only Live-Draft runtime flags reset.
+                        try:
+                            from live_draft_termination import (
+                                reset_context_for_new_live_draft,
+                                reset_live_runtime_for_new_live_draft,
+                            )
 
+                            if _from_simulator:
+                                reset_live_runtime_for_new_live_draft(st.session_state)
+                            else:
                                 reset_context_for_new_live_draft(st.session_state)
-                            except ImportError:
-                                pass
+                        except ImportError:
+                            pass
 
                         stamp_room_setup_mode(new_room, st.session_state)
                         # A new Solo draft leaves any Shared room (a leftover ended code made the
@@ -25052,7 +25195,9 @@ elif active_page == "Live Draft Room":
                             # Brand-new Solo: leave not_started until Start Draft (full Pick 1 clock).
                             _arm_clock_now = bool(_from_simulator and sim_pick_count > 0)
                             if _arm_clock_now:
-                                live_draft_start(new_room)
+                                if str(new_room.get("status") or "") != "in_progress":
+                                    # An attached (already converted) room keeps its running clock.
+                                    live_draft_start(new_room)
                             else:
                                 try:
                                     from live_draft_timer_logic import live_draft_clear_timer
@@ -25153,15 +25298,24 @@ elif active_page == "Live Draft Room":
                                     st.session_state,
                                     start_live_draft_error=f"post_start_meta:{exc}",
                                 )
-                            if _from_simulator:
-                                _sim_summary = build_simulator_to_live_summary(st.session_state)
-                                _promoted = int(promote.get("applied") or 0)
-                                st.session_state["_live_draft_start_feedback"] = (
-                                    format_simulator_to_live_success_message(
-                                        _sim_summary,
-                                        promoted=_promoted,
-                                        user_team=user_team,
-                                    )
+                            if _sim_plan is not None:
+                                from simulator_live_conversion import (
+                                    BLOCKED_MESSAGE_KEY,
+                                    refresh_registered_room,
+                                    success_message,
+                                    switch_draft_assistant_to_converted_draft,
+                                )
+
+                                st.session_state.pop(BLOCKED_MESSAGE_KEY, None)
+                                refresh_registered_room(
+                                    _sim_owner, str(_sim_plan.get("conversion_key") or ""), new_room
+                                )
+                                # The converted Live Draft, not the Simulator board, feeds Draft Assistant.
+                                switch_draft_assistant_to_converted_draft(st.session_state)
+                                st.session_state["_live_draft_start_feedback"] = success_message(
+                                    _sim_plan,
+                                    attached=_sim_claim == "attached",
+                                    draft_room_id=str(new_room.get("draft_room_id") or ""),
                                 )
                             elif _arm_clock_now:
                                 st.session_state["_live_draft_start_feedback"] = (
@@ -25519,7 +25673,13 @@ elif active_page == "Live Draft Room":
         st.stop()
 
     if st.session_state.get("_simulator_to_live_show_confirm"):
-        from draft_live_start import build_simulator_to_live_summary
+        from simulator_live_conversion import (
+            BLOCKED_MESSAGE_KEY as _SIM_BLOCKED_KEY,
+            carried_lists_summary as _carried_lists_summary,
+            describe_slots as _describe_conv_slots,
+            gate_conversion as _gate_conversion,
+            plan_from_session as _plan_conversion,
+        )
         from draft_ui import (
             assess_required_live_settings,
             on_cancel_simulator_convert_panel,
@@ -25532,7 +25692,7 @@ elif active_page == "Live Draft Room":
         record_start_live_draft_diagnostics(st.session_state, convert_confirmation_rendered=True)
         seed_sim_convert_settings_from_canonical(st.session_state)
         _canonical_proj_window, _canonical_proj_style = sim_convert_canonical_defaults(st.session_state)
-        _sim_summary = build_simulator_to_live_summary(st.session_state)
+        _sim_summary = _carried_lists_summary(st.session_state)
         _allow_short_timers = False
         try:
             _allow_short_timers = str(st.query_params.get("accept_short_timer") or "").strip().lower() in (
@@ -25571,27 +25731,92 @@ elif active_page == "Live Draft Room":
             required_live_settings_complete=_settings_complete,
             confirm_button_disabled_reason=_settings_reason if not _settings_complete else "",
         )
+        # The same checks the Start handler runs, so Start is disabled while anything would block it.
+        _conv_pool = None
+        try:
+            with st.spinner("Checking the Simulator picks against the Live Draft player pool…"):
+                _conv_pool = _simulator_conversion_pool()
+        except Exception:
+            _conv_pool = None
+        _conv_plan = _plan_conversion(st.session_state, pool=_conv_pool)
+        _conv_gate = _gate_conversion(st.session_state, _conv_plan)
+        _conv_problems = list(_conv_gate.get("problems") or [])
+        # Reasons the last Start was blocked by checks this panel could not repeat (shown once).
+        _conv_start_blocked = [
+            str(p) for p in (st.session_state.pop(_SIM_BLOCKED_KEY, None) or []) if str(p) not in _conv_problems
+        ]
         with st.container(border=True):
             st.markdown("#### Convert simulator board to live draft")
-            st.markdown("**Step 1 — Simulator summary (imported automatically)**")
+            st.markdown("**Step 1 — What carries over from the Simulator**")
             st.caption(
-                "Teams, snake draft order, existing picks, current pick, queue, watchlist, and tracked players "
-                "carry over from the Draft Room Simulator."
+                "Every Simulator pick keeps its pick number and its team. Teams, their order, your team, "
+                "rounds and snake order come from the Simulator board. The Simulator board, queue, "
+                "watchlist and saved history are not changed."
             )
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Team count", _sim_summary.get("team_count") or 0)
-            c2.metric("Existing picks", _sim_summary.get("pick_count") or 0)
-            c3.metric("Current pick", _sim_summary.get("current_pick") or 1)
-            team_list = _sim_summary.get("teams") or []
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Teams", _conv_plan.get("team_count") or 0)
+            c2.metric("Rounds", _conv_plan.get("rounds") or 0)
+            c3.metric("Completed picks", f"{_conv_plan.get('completed_picks') or 0} of {_conv_plan.get('total_picks') or 0}")
+            c4.metric("Next pick", _conv_plan.get("next_pick") or "—")
+            team_list = list(_conv_plan.get("teams") or [])
             if team_list:
-                st.markdown(f"**Team names:** {', '.join(str(t) for t in team_list[:12])}")
+                st.markdown(
+                    "**Draft order (round 1, snake):** "
+                    + ", ".join(f"{i}. {t}" for i, t in enumerate(team_list, start=1))
+                )
+            if _conv_plan.get("your_team"):
+                st.markdown(f"**Your team:** {_conv_plan['your_team']}")
+            if _conv_plan.get("next_pick"):
+                st.markdown(
+                    f"**On the clock next:** Pick {_conv_plan['next_pick']} "
+                    f"(round {_conv_plan.get('next_round') or '?'}) — {_conv_plan.get('next_team') or '?'}"
+                )
+            st.markdown(
+                f"**Roster slots:** {_describe_conv_slots(_conv_plan.get('slots') or {})} "
+                f"= {_conv_plan.get('slots_total') or 0} · **Source:** {_conv_plan.get('slots_source') or ''}"
+            )
             st.markdown(
                 f"**Queue:** {_sim_summary.get('queue_count', 0)} · "
                 f"**Watchlist:** {_sim_summary.get('watchlist_count', 0)} · "
-                f"**Tracked players:** {_sim_summary.get('tracked_count', 0)}"
+                f"**Tracked players:** {_sim_summary.get('tracked_count', 0)} (unchanged)"
             )
-            if _sim_summary.get("your_team"):
-                st.markdown(f"**Your team:** {_sim_summary['your_team']}")
+            if not _conv_plan.get("pool_checked"):
+                st.caption("Player matching and roster fit are checked again when you press Start.")
+            if _conv_gate.get("already"):
+                st.info(
+                    "This Simulator draft is already your Live Draft "
+                    f"(Room ID {_conv_gate['already'].get('draft_room_id') or '?'}). "
+                    "Start opens it; no second Live Draft is created."
+                )
+            if _conv_problems:
+                st.error(
+                    "**Live Draft cannot be created yet:**\n\n"
+                    + "\n".join(f"- {p}" for p in _conv_problems)
+                )
+            if _conv_start_blocked:
+                st.error(
+                    "**Start was blocked — no Live Draft was created:**\n\n"
+                    + "\n".join(f"- {p}" for p in _conv_start_blocked)
+                )
+            if _conv_gate.get("unfinished") and not _conv_gate.get("already"):
+                from draft_ui import on_close_simulator_convert_for_unfinished_draft
+                from live_draft_resumable_slot import on_save_continue_later_click
+
+                u1, u2 = st.columns(2)
+                with u1:
+                    st.button(
+                        "Resume my unfinished Live Draft",
+                        key="live_draft_sim_convert_resume_unfinished",
+                        on_click=on_close_simulator_convert_for_unfinished_draft,
+                        icon=_icons.RESUME,
+                    )
+                with u2:
+                    st.button(
+                        "Save it for later",
+                        key="live_draft_sim_convert_park_unfinished",
+                        on_click=on_save_continue_later_click,
+                        icon=_icons.SAVE,
+                    )
 
             st.markdown("**Step 2 — Live draft settings (required before starting)**")
             st.caption(
@@ -25633,7 +25858,7 @@ elif active_page == "Live Draft Room":
                     "Start Live Draft",
                     type="primary",
                     key="live_draft_confirm_sim_start",
-                    disabled=not _settings_complete,
+                    disabled=(not _settings_complete) or bool(_conv_problems),
                     on_click=on_confirm_convert_simulator_to_live,
                     icon=_icons.START,
                 )

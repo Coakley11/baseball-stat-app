@@ -272,6 +272,7 @@ _PAGE_STATE_SKIP_KEYS = frozenset({
     "_draft_import_block_entered",
     "_draft_import_just_staged",
     "_simulator_to_live_show_confirm",
+    "_simulator_to_live_blocked_message",
     "_start_live_draft_pending",
     "_start_live_draft_mode",
     "_live_draft_start_feedback",
