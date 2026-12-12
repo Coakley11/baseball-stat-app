@@ -235,6 +235,8 @@ PRIVATE_SIMULATOR_RUNTIME_KEYS: tuple[str, ...] = (
     "draft_room_state",
     "room_your_team",
     "room_team_count",
+    "room_team_names",
+    "simulator_setup_teams",
     "room_rounds",
     "room_format",
     "room_window",

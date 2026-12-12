@@ -39,6 +39,8 @@ _DRAFT_ROOM_SETTINGS_GLOBALS = frozenset(
         "room_rounds",
         "room_your_team",
         "simulator_your_team",
+        "room_team_names",
+        "simulator_setup_teams",
         "room_window",
         "fantasy_draft_projection_style",
         "draft_shared_settings",
@@ -78,6 +80,9 @@ _GLOBAL_KEYS = (
     "room_your_team",
     # The Simulator's own "Your Team" (simulator_team_selection); identity sync never writes it.
     "simulator_your_team",
+    # The Simulator's League setup team names, and the teams the user set there (simulator_team_selection).
+    "room_team_names",
+    "simulator_setup_teams",
     "room_team_count",
     "room_rounds",
     "room_format",
@@ -773,6 +778,8 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
         {
             "room_your_team",
             "simulator_your_team",
+            "room_team_names",
+            "simulator_setup_teams",
             "room_format",
             "room_team_count",
             "room_rounds",

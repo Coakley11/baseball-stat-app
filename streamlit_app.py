@@ -15281,6 +15281,15 @@ try:
 except ImportError:
     pass
 
+# Draft Room Simulator League setup (team names, count, rounds) must outlive runs on other pages,
+# where Streamlit would drop the widget keys (simulator_team_selection).
+try:
+    from simulator_team_selection import keep_simulator_setup_off_page
+
+    keep_simulator_setup_off_page(st.session_state, active_page)
+except ImportError:
+    pass
+
 # Save filters when leaving a page; restore when returning via left sidebar (not contextual transfer).
 pg_state.handle_sidebar_page_state(
     st.session_state,
@@ -21603,6 +21612,14 @@ elif active_page == "Draft Room Simulator":
                 from draft_room_state import mark_draft_room_local_edit
                 mark_draft_room_local_edit(st.session_state)
             except Exception:
+                pass
+            try:
+                # The user built this League setup: automatic re-seeds (a completed Live Draft, the
+                # Active League's size) leave it alone from now on.
+                from simulator_team_selection import remember_simulator_setup
+
+                remember_simulator_setup(st.session_state)
+            except ImportError:
                 pass
             try:
                 from global_fantasy_settings_state import write_canonical_global_fantasy_settings

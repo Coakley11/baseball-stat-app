@@ -143,3 +143,53 @@ def adopt_saved_simulator_team(session: Any, state: dict[str, Any] | None) -> st
             session[SIMULATOR_TEAM_KEY] = team
             return team
     return ""
+
+
+# ── The Simulator's own League setup ─────────────────────────────────────────────────────────────
+#
+# Draft Room Simulator League setup lives in widget keys. Streamlit drops a widget's key at the end
+# of every run that does not draw that widget, so on any other page the team names, team count and
+# rounds vanished: the setup then fell back to its defaults ("Daniel", "Team 2", 2 teams) on the way
+# back, the account copy was saved without them, and a refresh or sign-in had nothing to restore.
+# A completed Live Draft (the active league's) also re-seeded an empty Simulator board, team names
+# and count with its own on the next board check. ``SIMULATOR_SETUP_KEY`` records the teams the user
+# last set in League setup, so those automatic re-seeds can leave a user-built setup alone.
+
+SIMULATOR_PAGE = "Draft Room Simulator"
+SIMULATOR_SETUP_KEY = "simulator_setup_teams"
+SETUP_WIDGET_KEYS = ("room_team_names", "room_team_count", "room_rounds")
+
+
+def keep_simulator_setup_off_page(session: Any, active_page: Any) -> None:
+    """Keep League setup values through runs that do not draw the Simulator.
+
+    Re-storing a widget's value through Session State on such a run turns it into a plain session
+    value, which Streamlit keeps (the documented way to carry widget values across pages). Not done on
+    the Simulator page itself, where the widgets own the values for that run.
+    """
+    if str(active_page or "") == SIMULATOR_PAGE:
+        return
+    for key in SETUP_WIDGET_KEYS:
+        if key in session:
+            session[key] = session[key]
+
+
+def remember_simulator_setup(session: Any) -> list[str]:
+    """The user changed League setup on the Simulator (a Simulator action, never a sync)."""
+    teams = simulator_team_names(session)
+    session[SIMULATOR_SETUP_KEY] = list(teams)
+    return teams
+
+
+def user_simulator_setup(session: Any) -> list[str]:
+    """Teams of the League setup the user built, while that setup is still the Simulator's; else []."""
+    marked = _clean(session.get(SIMULATOR_SETUP_KEY) or [])
+    if not marked or session.get("room_team_names") is None:
+        return []
+    return marked if simulator_team_names(session) == marked else []
+
+
+def user_setup_differs_from(session: Any, teams: Iterable[Any] | None) -> bool:
+    """True when the Simulator holds a user-built setup whose teams are not ``teams``."""
+    user = user_simulator_setup(session)
+    return bool(user) and user != _clean(teams)
