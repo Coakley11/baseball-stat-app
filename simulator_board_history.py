@@ -28,7 +28,14 @@ HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY
 MAX_PREVIOUS_BOARDS = 3
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
-_SETTINGS_KEYS = ("room_your_team", "room_team_count", "room_rounds", "room_format", "room_team_names")
+_SETTINGS_KEYS = (
+    "room_your_team",
+    "simulator_your_team",
+    "room_team_count",
+    "room_rounds",
+    "room_format",
+    "room_team_names",
+)
 
 
 def _utc_now_iso() -> str:
@@ -328,9 +335,13 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         if col not in table.columns:
             table[col] = ""
     table["Player"] = table["Player"].fillna("").astype(str)
-    for key, value in dict(entry.get("settings") or {}).items():
+    settings = dict(entry.get("settings") or {})
+    for key, value in settings.items():
         if key in _SETTINGS_KEYS:
             session[key] = value
+    if settings.get("room_your_team") and not settings.get("simulator_your_team"):
+        # Boards kept before the Simulator had its own team key: their room_your_team was the Simulator's.
+        session["simulator_your_team"] = settings["room_your_team"]
     out = apply_programmatic_board_update(session, table, reason="restore_previous_board")
     picks = _pick_count(out)
     mark_draft_room_board_authority(session, pick_count=picks, reason="restore_previous_board")

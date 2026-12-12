@@ -21720,13 +21720,26 @@ elif active_page == "Draft Room Simulator":
             room_team_names += [f"Team {i}" for i in range(len(room_team_names) + 1, int(room_team_count) + 1)]
         room_team_names = room_team_names[:int(room_team_count)]
 
-        ensure_select_in_options("room_your_team", room_team_names, room_team_names[0] if room_team_names else "")
         try:
             from global_fantasy_settings_state import active_fantasy_team_source, active_fantasy_team_label
 
             _live_owns_team = active_fantasy_team_source(st.session_state) == "live_draft"
         except ImportError:
             _live_owns_team = False
+        _sim_team_note = ""
+        if not _live_owns_team:
+            # The Simulator keeps its own "Your Team" (owner decision 2026-12-12): room_your_team is also
+            # the app-wide team that identity / Active League sync rewrite, so put the Simulator's choice
+            # back before the selectbox renders. A choice no longer in the setup falls to a Simulator team.
+            try:
+                from simulator_team_selection import resolve_simulator_team
+
+                _sim_team, _sim_team_note = resolve_simulator_team(st.session_state, room_team_names)
+                if _sim_team:
+                    st.session_state["room_your_team"] = _sim_team
+            except ImportError:
+                pass
+        ensure_select_in_options("room_your_team", room_team_names, room_team_names[0] if room_team_names else "")
         if _live_owns_team:
             st.caption(
                 f"**Your team:** {active_fantasy_team_label(st.session_state)}. "
@@ -21734,10 +21747,21 @@ elif active_page == "Draft Room Simulator":
             )
             your_team = st.session_state.get("room_your_team", room_team_names[0] if room_team_names else "")
         else:
+            def _simulator_team_changed():
+                try:
+                    from simulator_team_selection import remember_simulator_team
+
+                    remember_simulator_team(st.session_state, st.session_state.get("room_your_team"))
+                except ImportError:
+                    pass
+                _draft_room_settings_changed()
+
             your_team = st.selectbox(
                 "Your Team", room_team_names, key="room_your_team",
-                on_change=_draft_room_settings_changed,
+                on_change=_simulator_team_changed,
             )
+            if _sim_team_note:
+                st.caption(_sim_team_note)
 
         st.caption(
             "Upload and validate draft files in the **Import existing draft** section above the tabs."

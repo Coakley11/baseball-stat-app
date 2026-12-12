@@ -38,6 +38,7 @@ _DRAFT_ROOM_SETTINGS_GLOBALS = frozenset(
         "room_team_count",
         "room_rounds",
         "room_your_team",
+        "simulator_your_team",
         "room_window",
         "fantasy_draft_projection_style",
         "draft_shared_settings",
@@ -75,6 +76,8 @@ _GLOBAL_KEYS = (
     "comparison_user_team",
     "draft_room_table",
     "room_your_team",
+    # The Simulator's own "Your Team" (simulator_team_selection); identity sync never writes it.
+    "simulator_your_team",
     "room_team_count",
     "room_rounds",
     "room_format",
@@ -769,6 +772,7 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
     _FOREIGN_GLOBAL_KEYS = frozenset(
         {
             "room_your_team",
+            "simulator_your_team",
             "room_format",
             "room_team_count",
             "room_rounds",
@@ -1509,6 +1513,16 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
         hydrate_draft_lab_results_state(ss, state)
     except ImportError:
         pass
+
+    if not foreign_blob and not multiplayer_restore and not skip_draft_room:
+        # Older saves keep the Simulator's "Your Team" only in room_your_team, which the identity
+        # sync below rewrites with the league team: carry it into the Simulator's own key first.
+        try:
+            from simulator_team_selection import adopt_saved_simulator_team
+
+            adopt_saved_simulator_team(ss, state)
+        except ImportError:
+            pass
 
     try:
         from suite_identity_guard import enforce_identity_after_state_apply

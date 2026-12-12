@@ -41,6 +41,8 @@ def _developer_ui_visible(st: Any) -> bool:
 
 DRAFT_ROOM_SETTINGS_KEYS = (
     "room_your_team",
+    # The Simulator's own "Your Team" (simulator_team_selection): saved with the board's setup.
+    "simulator_your_team",
     "room_team_count",
     "room_rounds",
     "room_format",
@@ -2302,8 +2304,11 @@ def sync_live_draft_room_to_canonical_board(session: dict[str, Any], room: Any) 
 
             if not is_multiplayer_draft_active(session):
                 session["room_your_team"] = your_team
+                # The board's setup now comes from this live draft: its user team is the Simulator's.
+                session["simulator_your_team"] = your_team
         except ImportError:
             session["room_your_team"] = your_team
+            session["simulator_your_team"] = your_team
     if cfg.get("scoring_type"):
         session["room_format"] = str(cfg.get("scoring_type"))
 

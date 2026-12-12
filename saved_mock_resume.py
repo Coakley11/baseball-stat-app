@@ -101,7 +101,8 @@ def apply_pending_saved_mock_resume(session: dict[str, Any]) -> dict[str, Any]:
     session["_simulator_library_draft_name"] = entry["draft_name"]
     rounds = int(board["Round"].max()) if "Round" in board else max(1, len(board) // len(teams))
     session.update(room_team_names="\n".join(teams), room_team_count=len(teams), room_rounds=rounds,
-                   room_your_team=entry["team_name"], room_format=entry.get("fantasy_format") or "5x5 Roto")
+                   room_your_team=entry["team_name"], simulator_your_team=entry["team_name"],
+                   room_format=entry.get("fantasy_format") or "5x5 Roto")
     config = dict(entry.get("projection_settings") or {})
     config.update(teams=teams, team_count=len(teams), num_teams=len(teams), rounds=rounds,
                   picks_per_team=rounds, fantasy_format=session["room_format"],
