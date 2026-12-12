@@ -418,3 +418,83 @@ class SetupTravelsWithTheAccountOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DraftAssistantReadsTheRestoredBoardAtOnce(unittest.TestCase):
+    """Restore → the Draft Assistant (Simulator override on) reads the restored board in the same run: its team,
+    rosters, the players still available and positional needs; nothing cached from the replaced board."""
+
+    POOL = pd.DataFrame([
+        {"fullName": "Aaron Judge", "playerID": "judgeaa01", "Primary Position": "OF", "Position": "OF"},
+        {"fullName": "Shohei Ohtani", "playerID": "ohtansh01", "Primary Position": "DH", "Position": "DH"},
+        {"fullName": "Juan Soto", "playerID": "sotoju01", "Primary Position": "OF", "Position": "OF"},
+        {"fullName": "Bobby Witt Jr.", "playerID": "wittbo02", "Primary Position": "SS", "Position": "SS"},
+        {"fullName": "Jose Ramirez", "playerID": "ramirjo01", "Primary Position": "3B", "Position": "3B"},
+        {"fullName": "Mookie Betts", "playerID": "bettsmo01", "Primary Position": "SS", "Position": "SS"},
+        {"fullName": "Mike Trout", "playerID": "troutmi01", "Primary Position": "OF", "Position": "OF"},
+        {"fullName": "Corbin Carroll", "playerID": "carroco02", "Primary Position": "OF", "Position": "OF"},
+        {"fullName": "Freddie Freeman", "playerID": "freemfr01", "Primary Position": "1B", "Position": "1B"},
+    ])
+
+    SLOTS = {"slots": {"C": 1, "1B": 1, "2B": 1, "3B": 1, "SS": 1, "OF": 3, "UTIL": 1}}
+
+    def _read(self, s: dict) -> dict:
+        from active_team_context import resolve_active_team_context
+        from draft_ami_helpers import infer_draft_assistant_needs
+        from draft_assistant_board import effective_source_board
+        from fantasy_context_source import (
+            get_effective_fantasy_context,
+            resolve_fantasy_workflow_source_descriptor,
+        )
+        from fantasy_waiver_wire import my_team_roster_dataframe
+
+        ctx = resolve_active_team_context(s, pool_df=self.POOL)
+        league = get_effective_fantasy_context(s) or {}
+        board = effective_source_board(s)
+        roster = my_team_roster_dataframe(league) if league else pd.DataFrame()
+        name_col = next((c for c in ("player_name", "Player", "fullName", "Name") if c in roster.columns), None)
+        if name_col and "Primary Position" not in roster.columns:
+            pos = dict(zip(self.POOL["fullName"], self.POOL["Primary Position"]))
+            roster = roster.assign(**{"Primary Position": roster[name_col].map(pos).fillna("")})
+        needs, _ = infer_draft_assistant_needs(roster, self.POOL, config=self.SLOTS)
+        desc = resolve_fantasy_workflow_source_descriptor(s)
+        return {
+            "team": ctx.active_team,
+            "drafted": sorted(ctx.drafted_names),
+            "available": sorted(ctx.available_pool(self.POOL)["fullName"]),
+            "league_teams": sorted((league.get("league_rosters") or {}).keys()),
+            "league_my_team": league.get("my_team_name"),
+            "my_roster": sorted(roster[name_col].astype(str)) if name_col else [],
+            "position_needs": list(needs),
+            "board_players": sorted(str(p) for p in board.get("Player", []) if str(p).strip()),
+            "descriptor": {k: desc.get(k) for k in ("my_team_name", "team_names", "board_pick_count", "source_kind")},
+        }
+
+    def test_restore_is_read_immediately_with_no_stale_cache(self) -> None:
+        import copy as _copy
+
+        from simulator_board_history import list_previous_boards, restore_previous_board
+
+        s = FinishedLiveDraftIsTheCurrentBoardUntilTheUserMovesOn()._users_mock_then_finished_live_draft()
+        s["use_simulator_board_as_fantasy_context"] = True
+        before = self._read(s)  # warms every cache on the Live Draft board
+        self.assertEqual(before["board_players"], sorted(LIVE_PICKS))
+        self.assertEqual(before["team"], "Team C")
+
+        self.assertTrue(restore_previous_board(s, list_previous_boards(s)[0]["entry_id"]).get("ok"))
+        after = self._read(s)  # same run, no refresh
+        self.assertEqual(after["team"], "QA North")
+        self.assertEqual(after["board_players"], ["Corbin Carroll", "Mike Trout"])
+        self.assertEqual(after["drafted"], ["Corbin Carroll", "Mike Trout"])
+        self.assertEqual(after["my_roster"], ["Mike Trout"])  # QA North's pick 1
+        self.assertNotEqual(after["position_needs"], before["position_needs"])
+        self.assertIn("SS", after["position_needs"])  # Team C had its SS; QA North (an OF only) does not
+        self.assertEqual(after["descriptor"]["my_team_name"], "QA North")
+        self.assertEqual(after["descriptor"]["board_pick_count"], 2)
+        self.assertEqual(after["league_teams"], sorted(SIM_TEAMS))
+        self.assertEqual(after["league_my_team"], "QA North")
+        self.assertNotIn("Mike Trout", after["available"])
+        self.assertIn("Aaron Judge", after["available"])  # a Live Draft pick, free again on this board
+        # Identical to a fresh read of the restored state (nothing kept from the Live Draft board).
+        fresh = {k: _copy.deepcopy(v) for k, v in s.items() if not k.startswith("_") or k.startswith("_suite")}
+        self.assertEqual(after, self._read(fresh))
