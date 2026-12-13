@@ -318,6 +318,14 @@ def _render_objectives(st: Any, ss: Any) -> None:
         from ami_assistant.strategy_context import strategy_profile
 
         profile = strategy_profile(ss)
+        if not profile.has_strategy:
+            # After a refresh nothing is open in the editor: the strategy AMI answers about (the account's selected
+            # one, restored at sign-in), read only (browser QA 2026-12-13, ami-ab H2).
+            from ami_assistant.research_coach import subject_strategy
+
+            view, _name = subject_strategy(ss)
+            if view is not ss:
+                profile = strategy_profile(view)
         if not profile.has_strategy or profile.saved_objectives is None:
             return
         groups = profile.saved_objectives.groups(int(ami_settings(ss).window))
