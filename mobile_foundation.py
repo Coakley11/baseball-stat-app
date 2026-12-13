@@ -165,6 +165,11 @@ def mobile_foundation_css() -> str:
     [data-testid="stTabs"] [role="tablist"] {{ overflow-x: auto; scrollbar-width: none; }}
 }}
 
+/* 5b. Every popover fits the window at any size (QA 2026-12-11: at 1400x950 the Trend table's player-actions
+       popover opened upward past the top edge, so its player selector could not be reached, even by scrolling).
+       Capped below half the window, it always fits on the side of its button with more room; the rest scrolls. */
+[data-testid="stPopoverBody"] {{ max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }}
+
 /* 6. Rows made only of st.metric tiles go 2-up on phones instead of one per line.
       Values wrap (not ellipsis) so no metric text is hidden. */
 {media_phone()} {{
