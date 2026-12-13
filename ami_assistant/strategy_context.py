@@ -3,9 +3,10 @@
 Owner testing 2026-12-07: the context line showed "Strategy: Good balanced lineup" but answers ignored it.
 This module is the one place answers get the *working* strategy from, so every handler sees the same thing:
 
-* ``selected`` — the Pro strategy open in the Draft Strategy editor (``draft_strategy_work``): id, name,
-  approach, category priorities. Read from this session's editor state only (no storage call, never written).
-  Switching strategies in the editor changes it on the next question — nothing stale is cached here.
+* ``selected`` — the account's selected Pro strategy (``draft_strategy_work.selected_id``): id, name, approach,
+  category priorities. Its editor working copy when open in this session, else the saved strategy (read only, never
+  written). Opening or editing another strategy in the editor does not change it (owner 2026-12-13); with none
+  selected, the strategy open in the editor is used.
 * ``objectives`` — what the strategy is *for*: the temporary coaching objective if one is active
   (``strategy_coach``), otherwise inferred from the selected strategy's name / approach / categories
   ("Good balanced lineup" → balanced). Inferred objectives are labelled as such.
@@ -58,19 +59,37 @@ class StrategyProfile:
         return f"your goal ({self.objective_names.lower()})"
 
 
-def selected_strategy(session: Mapping[str, Any] | None) -> dict[str, Any]:
-    """{id, name, approach, categories, unsaved, never_saved} of the strategy open in the editor, or {}."""
+def selected_record(session: Mapping[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """(id, working-copy record) of the strategy the app evaluates: the account's selected strategy
+    (``draft_strategy_work.selected_id``), never simply the one open in the editor (owner 2026-12-13). Its working
+    copy when this session has one (unsaved edits included, as the user sees it), else the saved strategy through the
+    per-session read cache. With none selected (or the selected one gone), the strategy open in the editor."""
     if not session:
-        return {}
-    try:
-        import draft_strategy_work as work
+        return "", {}
+    import draft_strategy_work as work
 
-        open_key, work_key = work.OPEN_KEY, work.WORK_KEY
-    except Exception:
-        open_key, work_key = "_draft_strategy_open_id", "_draft_strategy_work"
-    open_id = session.get(open_key)
-    recs = session.get(work_key)
-    rec = recs.get(open_id) if isinstance(recs, dict) and open_id else None
+    recs = session.get(work.WORK_KEY)
+    recs = recs if isinstance(recs, dict) else {}
+    chosen = str(session.get(work.SELECTED_KEY) or "")
+    for sid in dict.fromkeys(s for s in (chosen, str(session.get(work.OPEN_KEY) or "")) if s):
+        rec = recs.get(sid)
+        if isinstance(rec, dict) and isinstance(rec.get("strategy"), dict):
+            return sid, rec
+        if sid == chosen:
+            try:
+                import draft_strategy_v2 as v2
+
+                return sid, {"strategy": v2.get_strategy_v2(session, sid)}  # type: ignore[arg-type]
+            except Exception as exc:
+                if "no longer exists" in str(exc):
+                    continue  # the selected strategy was deleted: the editor's strategy, as with none selected
+                return "", {}  # signed out or storage unavailable: no strategy rather than another one
+    return "", {}
+
+
+def selected_strategy(session: Mapping[str, Any] | None) -> dict[str, Any]:
+    """{id, name, approach, categories, unsaved, never_saved} of the selected strategy (``selected_record``), or {}."""
+    open_id, rec = selected_record(session)
     strategy = rec.get("strategy") if isinstance(rec, dict) else None
     if not isinstance(strategy, dict) or not clean_text(strategy.get("name"), 60):
         return {}

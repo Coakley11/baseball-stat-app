@@ -132,7 +132,10 @@ def _render_chooser(st: Any, session: dict[str, Any], saved: list[dict[str, Any]
         session[_PICK_KEY] = nxt
     open_id = session.get(work.OPEN_KEY)
     if open_id not in ids:
-        open_id = ids[0]
+        # Nothing open: the strategy selected for the app, else the most recently updated one (owner 2026-12-13).
+        # Opening a strategy never selects it.
+        chosen = str(session.get(work.SELECTED_KEY) or "")
+        open_id = chosen if chosen in ids else ids[0]
         session[work.OPEN_KEY] = open_id
     if session.get(_PICK_KEY) not in ids:
         session[_PICK_KEY] = open_id
@@ -147,6 +150,39 @@ def _render_chooser(st: Any, session: dict[str, Any], saved: list[dict[str, Any]
         others = ", ".join(names.get(i, i) for i in dirty if i != session[work.OPEN_KEY])
         st.caption(f"Unsaved changes also in: {others}.")
     return str(session[work.OPEN_KEY])
+
+
+def selection_caption(session: dict[str, Any], saved: list[dict[str, Any]], open_id: str) -> str:
+    """Which strategy is being edited and which one the app evaluates (they can differ)."""
+    names = {str(s["id"]): str(s["name"]) for s in saved}
+    editing = names.get(str(open_id), "")
+    chosen = str(session.get(work.SELECTED_KEY) or "")
+    if chosen == str(open_id):
+        return f"Editing: **{editing}** · this is also the strategy selected for the app"
+    if chosen in names:
+        return f"Editing: **{editing}** · Selected for the app: **{names[chosen]}**"
+    return f"Editing: **{editing}** · No strategy selected for the app yet, so AMI and the fit indicators use this one"
+
+
+def _select(session: dict[str, Any], strategy_id: str) -> None:
+    """"Make this my selected strategy": the only way the selection changes. Saved with the account at the end of
+    the run (draft_queue_modes.flush_personal_changes)."""
+    work.select(session, strategy_id)
+    try:
+        from draft_queue_modes import mark_personal_change
+
+        mark_personal_change(session)
+    except ImportError:
+        pass
+
+
+def _render_selection(st: Any, session: dict[str, Any], saved: list[dict[str, Any]], sid: str) -> None:
+    st.caption(selection_caption(session, saved, sid))
+    if str(session.get(work.SELECTED_KEY) or "") != str(sid):
+        st.button("Make this my selected strategy", key=f"dsp_{sid}_select_btn", icon=_icons.SET_ACTIVE,
+                  on_click=_select, args=(session, sid),
+                  help="AMI, the ★ fit indicators on research pages, Recommended targets and the default “Add to a "
+                       "saved strategy” use the selected strategy. Opening, editing or saving a strategy never changes it.")
 
 
 # --- the editor --------------------------------------------------------------------------------
@@ -597,6 +633,7 @@ def render_pro_strategies(st: Any, session: dict[str, Any], *, pool: Any = None)
         return
     sid = _render_chooser(st, session, saved)
     if sid:
+        _render_selection(st, session, saved, sid)
         rec = _try(st, work.open_strategy, session, sid)
         if rec:
             with st.container(border=True):

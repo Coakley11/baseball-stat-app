@@ -78,10 +78,14 @@ def _work_records(session: Mapping[str, Any]) -> dict[str, Any]:
     return recs if isinstance(recs, dict) else {}
 
 
-def _open_id(session: Mapping[str, Any]) -> str:
+def _open_id(session: Mapping[str, Any], strategies: list[dict[str, Any]] | None = None) -> str:
+    """The strategy AMI calls "selected": the account's selected one (``draft_strategy_work.selected_id``), not simply
+    the one open in the editor (owner 2026-12-13). Given ``strategies``, a selection that no longer exists falls back
+    to the editor's."""
     import draft_strategy_work as work
 
-    return str(session.get(work.OPEN_KEY) or "")
+    live = {str(s.get("id")) for s in strategies} if strategies is not None else None
+    return work.selected_id(session, live)
 
 
 def _access_error(session: Mapping[str, Any], tool_name: str) -> ToolResult | None:
@@ -191,7 +195,7 @@ def _pick(session: Mapping[str, Any], strategies: list[dict[str, Any]], name: st
           ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any], ToolResult | None]:
     """(saved strategy or None, unsaved working copy or None, how it was chosen, failure)."""
     recs = _work_records(session)
-    open_id = _open_id(session)
+    open_id = _open_id(session, strategies)
     live_ids = {str(s["id"]) for s in strategies}
     open_rec = recs.get(open_id) if isinstance(recs.get(open_id), dict) else None
     open_new = bool(open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict))
@@ -261,7 +265,7 @@ def list_my_strategies(*, session: Mapping[str, Any]) -> ToolResult:
         return failure
     from activity_time import format_display_date
 
-    open_id = _open_id(session)
+    open_id = _open_id(session, strategies)
     recs = _work_records(session)
     rows = [{"name": clean_text(s.get("name"), NAME_LIMIT), "players": len(s.get("queue") or []),
              "selected": str(s["id"]) == open_id,

@@ -404,7 +404,8 @@ def improvement(ds: Any, player_ids: Iterable[str], stat: str, window: int) -> d
 
 
 def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objectives:
-    """The objectives saved on the strategy open in the editor (or ``strategy_id``), from the stored strategy."""
+    """The objectives saved on the selected strategy (``draft_strategy_work.selected_id``) or ``strategy_id``, from the
+    stored strategy."""
     if not session:
         return Objectives()
     sid = str(strategy_id or "")
@@ -412,7 +413,7 @@ def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objec
         import draft_strategy_work as work
 
         recs = session.get(work.WORK_KEY)
-        sid = strategy_id or str(session.get(work.OPEN_KEY) or "")
+        sid = strategy_id or work.selected_id(session)
         rec = recs.get(sid) if isinstance(recs, dict) and sid else None
         strategy = rec.get("strategy") if isinstance(rec, dict) else None
         if isinstance(rec, dict) and rec.get("dirty") and not rec.get("new"):

@@ -30,6 +30,24 @@ from draft_strategy_store import StrategyError
 WORK_KEY = "_draft_strategy_work"     # {strategy_id: {"strategy", "base_revision", "base_updated_at", "dirty", "new"}}
 OPEN_KEY = "_draft_strategy_open_id"  # the strategy shown in the editor
 SESSION_KEYS = (WORK_KEY, OPEN_KEY)
+# The strategy the whole app evaluates (AMI, ★ fit indicators, Recommended targets, the default "Add to" target).
+# Saved with the account (baseball_persistent_state._WORKFLOW_KEYS). Only ``select`` changes it: opening, editing or
+# saving another strategy in the editor never does (owner 2026-12-13).
+SELECTED_KEY = "selected_draft_strategy_id"
+
+
+def selected_id(session: Any, live_ids: Any = None) -> str:
+    """The selected strategy's id. With none selected (or, given ``live_ids``, one that no longer exists), the strategy
+    open in the editor, as before there was a separate selection; "" when neither."""
+    sid = str(session.get(SELECTED_KEY) or "")
+    if sid and (live_ids is None or sid in live_ids):
+        return sid
+    return str(session.get(OPEN_KEY) or "")
+
+
+def select(session: Any, strategy_id: str) -> None:
+    """The explicit choice of the strategy the app evaluates."""
+    session[SELECTED_KEY] = str(strategy_id)
 
 
 def _work(session: dict[str, Any]) -> dict[str, dict[str, Any]]:

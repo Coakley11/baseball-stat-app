@@ -248,6 +248,9 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
         # 2026-12-08: "Add a note … because he's balanced" with no strategies answered "I can't add a waiver player").
         return StrategyRequest("no_strategies", None, "")
     live_ids = {str(s.get("id")) for s in strategies}
+    from ami_assistant.tools import strategy as ts
+
+    selected = str(ts._open_id(session, strategies) or "")  # a deleted selection falls back to the editor's strategy
     if selected and selected not in live_ids:
         return None  # the open strategy was deleted elsewhere or never saved: the existing reader labels that
     # While coaching, its own follow-ups ("add the top five", "show me more candidates", "status") stay with it.

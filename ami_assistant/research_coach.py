@@ -167,11 +167,11 @@ def understand(question: str, *, strategy_name: str = "", names: list[str] | tup
 
 # ------------------------------------------------------------------------------------------------ which strategy
 
-SELECTED_KEY = "selected_draft_strategy_id"  # saved with the account (baseball_persistent_state)
+SELECTED_KEY = "selected_draft_strategy_id"  # saved with the account (draft_strategy_work.SELECTED_KEY)
 
 
 class _View:
-    """The session as seen when another saved strategy is the subject: reads only, the editor's selection is untouched."""
+    """The session as seen when another saved strategy is the subject: reads only, the selection and the editor are untouched."""
 
     def __init__(self, session: Any, extra: dict[str, Any]) -> None:
         self._s, self._x = session, extra
@@ -190,32 +190,34 @@ class _View:
 
 
 def subject_strategy(session: Any, question: str = "") -> tuple[Any, str]:
-    """(session view, strategy name): the strategy named in the question, else the selected one, else the one this
-    account selected last (a reload forgets the editor), else its only one."""
+    """(session view, strategy name): the strategy named in the question, else the account's selected one (open in the
+    editor or not; the editor's open strategy only when none is selected), else its only one. Opening another strategy
+    in the editor does not change it (owner 2026-12-13)."""
     import draft_strategy_v2 as v2
     import draft_strategy_work as work
     from ami_assistant import strategy_intent as si
 
-    selected = str(session.get(work.OPEN_KEY) or "")
     recs = session.get(work.WORK_KEY) if isinstance(session.get(work.WORK_KEY), dict) else {}
-    open_name = str(((recs.get(selected) or {}).get("strategy") or {}).get("name") or "") if selected else ""
     strategies, _why = si._strategies(session)
     if not strategies:
-        return session, open_name
+        selected = work.selected_id(session)
+        return session, str(((recs.get(selected) or {}).get("strategy") or {}).get("name") or "") if selected else ""
+    by_id = {str(s.get("id")): s for s in strategies}
+    selected = work.selected_id(session, by_id)
+    sel_name = str(((recs.get(selected) or {}).get("strategy") or {}).get("name") or "") if selected else ""
     match = si.match_strategy_name(question, strategies) if question else None
     chosen = match.strategy if match is not None and match.sure else None
     if chosen is None:
-        if open_name:
-            return session, open_name
-        by_id = {str(s.get("id")): s for s in strategies}
-        chosen = by_id.get(str(session.get(SELECTED_KEY) or "")) or (strategies[0] if len(strategies) == 1 else None)
+        if sel_name:
+            return session, sel_name
+        chosen = by_id.get(selected) or (strategies[0] if len(strategies) == 1 else None)
     if chosen is None:
         return session, ""
     sid = str(chosen["id"])
-    if sid == selected and open_name:
-        return session, open_name
+    if sid == selected and sel_name:
+        return session, sel_name
     rec = recs.get(sid) or work._record(v2.upgrade(dict(chosen)))
-    return _View(session, {work.OPEN_KEY: sid, work.WORK_KEY: {**recs, sid: rec}}), str(chosen.get("name") or "")
+    return _View(session, {work.SELECTED_KEY: sid, work.WORK_KEY: {**recs, sid: rec}}), str(chosen.get("name") or "")
 
 
 # ------------------------------------------------------------------------------------------------ answers

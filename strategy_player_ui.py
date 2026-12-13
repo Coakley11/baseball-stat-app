@@ -16,7 +16,7 @@ import draft_strategy_store as store
 import draft_strategy_v2 as v2
 import draft_strategy_work as work
 
-SELECTED_KEY = "selected_draft_strategy_id"  # saved with the account
+SELECTED_KEY = work.SELECTED_KEY  # saved with the account
 RESULT_KEY = "_strategy_add_result"
 LISTED = 6
 
@@ -30,13 +30,14 @@ def strategies(session: Any) -> list[dict[str, Any]]:
 
 
 def selected(session: Any, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The strategy being developed: open in the editor, else the last one selected, else the only one. With the editor's
-    unsaved changes, so an indicator always matches what the user sees there."""
+    """The account's selected strategy (``draft_strategy_work.selected_id``: the editor's open one only when none is
+    selected), else the only one. Opening or editing another strategy does not change it (owner 2026-12-13). With its
+    unsaved changes when it is open in the editor, so an indicator matches what the user sees there."""
     by_id = {str(s["id"]): s for s in rows}
-    for sid in (str(session.get(work.OPEN_KEY) or ""), str(session.get(SELECTED_KEY) or "")):
-        if sid in by_id:
-            rec = (session.get(work.WORK_KEY) or {}).get(sid)
-            return rec["strategy"] if isinstance(rec, dict) and rec.get("strategy") else by_id[sid]
+    sid = work.selected_id(session, by_id)
+    if sid in by_id:
+        rec = (session.get(work.WORK_KEY) or {}).get(sid)
+        return rec["strategy"] if isinstance(rec, dict) and rec.get("strategy") else by_id[sid]
     return rows[0] if len(rows) == 1 else None
 
 
@@ -51,7 +52,7 @@ class Judge:
         sid = str(strategy["id"])
         self.name = str(strategy["name"])
         self.ds = dataset_from_yearly(yearly) if yearly is not None else load_standalone_dataset()
-        self.profile = strategy_profile({work.OPEN_KEY: sid, work.WORK_KEY: {sid: {"strategy": strategy}}})
+        self.profile = strategy_profile({work.SELECTED_KEY: sid, work.WORK_KEY: {sid: {"strategy": strategy}}})
         self.queue = [str(e.get("name") or "") for e in strategy.get("queue") or [] if e.get("name")]
         self.settings = ami_settings(session)
 

@@ -144,15 +144,11 @@ def _resolve(ds: Any, name: str) -> str | None:
 
 def queue_names(session: Mapping[str, Any]) -> list[str]:
     """The selected strategy's ranked queue (editor state: what the user sees, saved or not)."""
-    sel = selected_strategy(session)
-    if not sel:
-        return []
-    try:
-        import draft_strategy_work as work
+    from ami_assistant.strategy_context import selected_record
 
-        rec = (session.get(work.WORK_KEY) or {}).get(sel["id"]) or {}
-    except Exception:
-        rec = (session.get("_draft_strategy_work") or {}).get(sel["id"]) or {}
+    if not selected_strategy(session):
+        return []
+    _sid, rec = selected_record(session)  # the selected strategy, open in the editor or not (owner 2026-12-13)
     strategy = rec.get("strategy") if isinstance(rec, dict) else None
     queue = (strategy or {}).get("queue") or (strategy or {}).get("players") or []
     return [str(e.get("name") or "").strip() for e in queue if isinstance(e, dict) and e.get("name")]

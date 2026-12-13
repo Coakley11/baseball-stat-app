@@ -471,8 +471,8 @@ def _strategy_note(session: MutableMapping[str, Any], st: CoachState) -> str:
     if not st.strategy_name:
         import draft_strategy_work as work
 
-        open_id = str(session.get(work.OPEN_KEY) or "")
-        selected = next((r for r in rows or [] if str(r.get("id")) == open_id), None)
+        chosen_id = work.selected_id(session, {str(r.get("id")) for r in rows or []})
+        selected = next((r for r in rows or [] if str(r.get("id")) == chosen_id), None)
         if selected is not None:
             st.strategy_name = str(selected.get("name") or "")
             save_coach(session, st)

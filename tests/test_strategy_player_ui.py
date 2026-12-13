@@ -119,6 +119,10 @@ class FitOnPagesTests(_Base):
         self.assertIsNone(self.judge(), "two strategies, none chosen: no guess")
         self.assertEqual(self.judge(**{ui.SELECTED_KEY: "gc"}).name, "Good catchers")
         work.open_strategy(self.s, "gbl")
+        # Owner 2026-12-13: the strategy open in the editor does not replace the selected one ...
+        self.assertEqual(self.judge().name, "Good catchers")
+        # ... it is used only when none is selected.
+        self.s.pop(ui.SELECTED_KEY)
         self.assertEqual(self.judge().name, "Good balanced lineup")
 
     def test_the_indicator_and_ami_agree(self) -> None:
