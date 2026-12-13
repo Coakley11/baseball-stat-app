@@ -24183,6 +24183,14 @@ elif active_page == "Live Draft Room":
     _live_start_feedback = st.session_state.pop("_live_draft_start_feedback", None)
     if _live_start_feedback:
         st.success(_live_start_feedback)
+    try:  # a Cancel/Leave Shared Room refused in its click (the draft had started): shown on whichever page is next
+        from shared_lobby_exit import take_exit_error
+
+        _lobby_exit_error = take_exit_error(st.session_state)
+        if _lobby_exit_error:
+            st.error(_lobby_exit_error)
+    except ImportError:
+        pass
 
     _start_handler_ok = False
     _start_handler_err = ""

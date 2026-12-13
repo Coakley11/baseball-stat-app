@@ -216,6 +216,158 @@ class LobbyExitTests(unittest.TestCase):
         self.assertEqual(stranger["active_shared_draft_room_code"], self.code)
 
 
+class _Rerun(Exception):
+    pass
+
+
+class _FakeSt:
+    """Just enough Streamlit for the lobby's countdown and exit buttons; clicks are replayed as Streamlit does, by calling
+    the button's on_click before the next run."""
+
+    def __init__(self, session: dict) -> None:
+        self.session_state = session
+        self.buttons: dict[str, tuple] = {}
+        self.errors: list[str] = []
+
+    def button(self, label, *, key=None, on_click=None, args=(), **_kw):
+        self.buttons[key] = (on_click, tuple(args or ()))
+        return False
+
+    def click(self, key: str) -> None:
+        on_click, args = self.buttons.pop(key)
+        on_click(*args)
+
+    def columns(self, n):
+        return [self] * n
+
+    def error(self, message, **_kw):
+        self.errors.append(str(message))
+
+    def warning(self, *_a, **_kw):
+        pass
+
+    info = caption = markdown = warning
+
+    def fragment(self, **_kw):
+        return lambda fn: fn
+
+    def rerun(self):
+        raise _Rerun()
+
+
+class CountdownCancelRaceTests(unittest.TestCase):
+    """Browser QA 2026-12-12 (60 s countdown): Cancel room confirmed 0.7 s before zero lost to the start; the draft
+    auto-picked to the end. A cancel or leave confirmed before zero must win, in every tab."""
+
+    _session = LobbyExitTests._session
+    _start_draft = LobbyExitTests._start_draft
+
+    def setUp(self) -> None:
+        """The lobby fixture, plus a stored countdown that has just reached zero."""
+        import ui_confirm
+
+        LobbyExitTests.setUp(self)
+        ui_confirm._PENDING.clear()
+        self.addCleanup(ui_confirm._PENDING.clear)
+        doc = load_shared_room(self.code)
+        doc["room"]["start_countdown"] = {"id": "cd1", "starts_at": __import__("time").time() - 0.1, "seconds": 60}
+        doc["revision"] = int(doc["revision"]) + 1
+        self.store.save(doc)
+        p = mock.patch("live_draft_setup_ui.start_button_disabled", return_value=(False, ""))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _host_flag(self, session: dict, host: bool):
+        return mock.patch("live_draft_setup_ui._is_room_host", side_effect=lambda s: host if s is session else False)
+
+    def _confirm(self, st: _FakeSt, session: dict, key: str, *, host: bool) -> None:
+        """Ask, then Confirm, each a real click on what the lobby drew."""
+        with self._host_flag(session, host):
+            lobby.render_waiting_lobby_exit(st, session)
+            st.click(f"{key}__ask_btn")
+            lobby.render_waiting_lobby_exit(st, session)
+            st.click(f"{key}__yes_btn")
+
+    def _full_run(self, st: _FakeSt, session: dict, on_start, *, host: bool) -> None:
+        """One page run: the lobby card (countdown) is drawn before the exit buttons, as on the page."""
+        from live_draft_setup_ui import _render_start_countdown
+
+        if not session.get("active_shared_draft_room_code"):
+            return  # the lobby is gone: setup is drawn instead
+        with self._host_flag(session, host):
+            try:
+                _render_start_countdown(st, session, load_shared_room(self.code)["room"], is_host=host,
+                                        on_start=on_start)
+            except _Rerun:
+                return
+            lobby.render_waiting_lobby_exit(st, session)
+
+    def test_a_cancel_confirmed_before_zero_wins_over_the_start(self) -> None:
+        from live_draft_setup_mode import start_prepared_shared_room
+
+        st = _FakeSt(self.host)
+        start = mock.Mock(side_effect=lambda: start_prepared_shared_room(self.host, st))
+        self._confirm(st, self.host, "shared_lobby_cancel", host=True)
+        self._full_run(st, self.host, start, host=True)  # the run after Confirm: the countdown is at zero
+        self._full_run(st, self.host, start, host=True)
+        start.assert_not_called()
+        doc = load_shared_room(self.code)
+        self.assertEqual((doc["status"], doc["termination"]), ("deleted", lobby.CANCELLED_BEFORE_START))
+        self.assertFalse(self.host.get("active_shared_draft_room_code"))
+        self.assertTrue(handle_shared_document_terminal(self.guest, doc))  # the guest is released, not drafted
+
+    def test_a_stale_commissioner_tab_cannot_start_the_cancelled_room(self) -> None:
+        from live_draft_setup_mode import start_prepared_shared_room
+
+        stale = copy.deepcopy(self.host)
+        self.assertTrue(lobby.cancel_waiting_shared_room(self.host)["ok"])
+        before = load_shared_room(self.code)
+        st = _FakeSt(stale)
+        result = start_prepared_shared_room(stale, st)
+        self.assertFalse(result["ok"])
+        self.assertIn("cancelled", result["error"])
+        self.assertEqual(load_shared_room(self.code), before)
+        # Refused before anything local changed: this tab did not start its own copy (and save it) either.
+        self.assertEqual(stale["live_draft_room"]["status"], "not_started")
+        self.assertNotEqual((stale.get("live_draft_state") or {}).get("status"), "in_progress")
+        # Its own countdown at zero, from its stale copy of the room: the start is refused the same way.
+        stale_room = copy.deepcopy(stale["live_draft_room"])
+        stale_room["start_countdown"] = {"id": "cd1", "starts_at": __import__("time").time() - 0.1, "seconds": 60}
+        from live_draft_setup_ui import _render_start_countdown
+
+        with self.assertRaises(_Rerun):
+            _render_start_countdown(st, stale, stale_room, is_host=True,
+                                    on_start=lambda: start_prepared_shared_room(stale, st))
+        self.assertEqual(load_shared_room(self.code), before)
+
+    def test_a_cancel_after_the_start_is_refused_and_changes_nothing(self) -> None:
+        st = _FakeSt(self.host)
+        with self._host_flag(self.host, True):
+            lobby.render_waiting_lobby_exit(st, self.host)
+            st.click("shared_lobby_cancel__ask_btn")
+            lobby.render_waiting_lobby_exit(st, self.host)
+        self._start_draft()  # another tab started it first
+        before = load_shared_room(self.code)
+        st.click("shared_lobby_cancel__yes_btn")
+        self.assertEqual(load_shared_room(self.code), before)
+        self.assertEqual(self.host["active_shared_draft_room_code"], self.code)
+        self.assertIn("already started", lobby.take_exit_error(self.host))
+
+    def test_a_guest_leave_confirmed_before_zero_frees_the_seat_and_the_draft_does_not_start(self) -> None:
+        self._confirm(_FakeSt(self.guest), self.guest, "shared_lobby_leave", host=False)
+        # Released in the click itself, before any page run reaches zero.
+        self.assertEqual(list(load_shared_room(self.code)["participants"]), ["host-pid"])
+        self.assertFalse(self.guest.get("active_shared_draft_room_code"))
+        st, start = _FakeSt(self.host), mock.Mock()
+        with mock.patch("live_draft_setup_ui.start_button_disabled",
+                        side_effect=lambda s: (len(load_shared_room(self.code)["participants"]) < 2, "Waiting for Team B.")), \
+                mock.patch("shared_draft_start_countdown.cancel_start_countdown", return_value=(True, "")) as cancel:
+            self._full_run(st, self.host, start, host=True)
+        start.assert_not_called()
+        cancel.assert_called_once()
+        self.assertEqual(load_shared_room(self.code)["status"], "not_started")
+
+
 class LobbyPageTests(unittest.TestCase):
     def test_the_waiting_lobby_draws_the_exit_controls(self) -> None:
         src = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
