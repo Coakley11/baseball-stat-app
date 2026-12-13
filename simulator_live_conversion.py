@@ -962,6 +962,21 @@ def board_epoch(session: dict[str, Any]) -> int:
         return 0
 
 
+def simulator_your_team(session: dict[str, Any]) -> str:
+    """The Simulator's own "Your Team". With the Simulator team selection in place (``simulator_team_selection``),
+    ``room_your_team`` can hold the account's official league team after identity sync, so the conversion must use the
+    Simulator's stored choice when it names one of the Simulator teams; otherwise ``room_your_team`` as before."""
+    try:
+        from simulator_team_selection import selected_simulator_team
+
+        chosen = selected_simulator_team(session)
+        if chosen:
+            return chosen
+    except ImportError:
+        pass
+    return str(session.get("room_your_team") or "").strip()
+
+
 def plan_from_session(session: dict[str, Any], *, pool: Any = None, roster: Any = None) -> dict[str, Any]:
     """Plan with ``roster`` (the panel's current choice) or, by default, the choice confirmed with Start.
 
@@ -970,7 +985,7 @@ def plan_from_session(session: dict[str, Any], *, pool: Any = None, roster: Any 
     choice = roster if roster is not None else session.get(CONFIRMED_ROSTER_KEY)
     return plan_conversion(
         simulator_board_for_conversion(session),
-        your_team=str(session.get("room_your_team") or "").strip(),
+        your_team=simulator_your_team(session),
         pool=pool,
         board_epoch=board_epoch(session),
         **roster_inputs(choice),
