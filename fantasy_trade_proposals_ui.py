@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import action_icons as _icons
+import html as html_lib
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -465,27 +466,31 @@ def _render_proposal_card(
 ) -> None:
     pid = str(proposal.get("proposal_id") or "")
     display_status = get_display_status(context, proposal)
-    proposer = str(proposal.get("proposer_team") or "")
-    recipient = str(proposal.get("recipient_team") or "")
-    created = _format_time(str(proposal.get("created_at") or ""))
-    responded = _format_time(str(proposal.get("responded_at") or ""))
-    deadline = _format_deadline(str(proposal.get("expires_at") or ""))
+    # Proposals carry other managers' team and player text; escape it for the HTML card.
+    _e = lambda v: html_lib.escape(str(v if v is not None else ""), quote=True)  # noqa: E731
+    proposer = _e(proposal.get("proposer_team") or "")
+    recipient = _e(proposal.get("recipient_team") or "")
+    my_team_html = _e(my_team_name)
+    created = _e(_format_time(str(proposal.get("created_at") or "")))
+    responded_raw = _format_time(str(proposal.get("responded_at") or ""))
+    responded = _e(responded_raw)
+    deadline = _e(_format_deadline(str(proposal.get("expires_at") or "")))
 
     if direction == "incoming":
-        header = f"From **{proposer}** → **{my_team_name}**"
-        you_give = _format_players(proposal.get("proposer_receives") or [])
-        you_receive = _format_players(proposal.get("proposer_gives") or [])
+        header = f"From **{proposer}** → **{my_team_html}**"
+        you_give = _e(_format_players(proposal.get("proposer_receives") or []))
+        you_receive = _e(_format_players(proposal.get("proposer_gives") or []))
     else:
-        header = f"**{my_team_name}** → To **{recipient}**"
-        you_give = _format_players(proposal.get("proposer_gives") or [])
-        you_receive = _format_players(proposal.get("proposer_receives") or [])
+        header = f"**{my_team_html}** → To **{recipient}**"
+        you_give = _e(_format_players(proposal.get("proposer_gives") or []))
+        you_receive = _e(_format_players(proposal.get("proposer_receives") or []))
 
     st.markdown(
         f'<div style="border:1px solid rgba(128,128,128,0.3);border-radius:0.5rem;padding:0.75rem;margin-bottom:0.5rem;">'
         f"{header}<br>"
-        f'<span style="font-size:0.85rem;opacity:0.9;"><strong>{_status_badge(display_status)}</strong>'
+        f'<span style="font-size:0.85rem;opacity:0.9;"><strong>{_e(_status_badge(display_status))}</strong>'
         f" · Created {created}"
-        f"{f' · Responded {responded}' if responded != '—' else ''}"
+        f"{f' · Responded {responded}' if responded_raw != '—' else ''}"
         f" · {deadline}"
         f"</span><br>"
         f"<strong>You give:</strong> {you_give}<br>"

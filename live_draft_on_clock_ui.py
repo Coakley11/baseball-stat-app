@@ -7,6 +7,7 @@ Shared: ``components.html`` iframe countdown (unchanged).
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import math
 import time
@@ -30,6 +31,11 @@ SOLO_POST_EXPIRE_REFRESH_KEY = "_solo_post_expire_refresh_pending"
 SOLO_EXPIRE_GUARD_KEY = "_solo_server_expire_guard_token"
 SOLO_FRAGMENT_LIFECYCLE_SEQ_KEY = "_solo_fragment_lifecycle_seq"
 SHARED_BANNER_SEED_KEY = "_shared_on_clock_banner_seed"
+
+
+def _esc(value: Any) -> str:
+    """HTML-escape room-supplied text (team names etc.) for element text and attributes."""
+    return html_lib.escape(str(value if value is not None else ""), quote=True)
 
 # Session-scoped fragment mounts. A process-global single mount survived across
 # Playwright page.goto / new websocket sessions and produced dual wrappers plus
@@ -221,14 +227,16 @@ def _build_on_clock_banner_markup(
     flash: bool = False,
     room_id: str = "",
 ) -> str:
-    team = slot.get("Team", "—")
-    rnd = slot.get("Round", "—")
-    pick_no = slot.get("Pick", "—")
-    next_txt = f'<div class="ld-next-pick">Your next pick: #{next_pick}</div>' if next_pick else ""
-    accent = _team_accent(str(team))
+    raw_team = slot.get("Team", "—")
+    accent = _team_accent(str(raw_team))
+    # Team names are free text set by the room host; escape at the HTML boundary.
+    team = _esc(raw_team)
+    rnd = _esc(slot.get("Round", "—"))
+    pick_no = _esc(slot.get("Pick", "—"))
+    next_txt = f'<div class="ld-next-pick">Your next pick: #{_esc(next_pick)}</div>' if next_pick else ""
     seed = max(0, int(remaining))
     dl_token = f"{float(deadline):.3f}" if deadline is not None else "none"
-    rid = str(room_id or "solo").strip() or "solo"
+    rid = _esc(str(room_id or "solo").strip() or "solo")
     timer_key = f"{rid}|{int(pick_index)}|{dl_token}"
     flash_class = " ld-on-clock-flash" if flash else ""
     dl_attr = f"{float(deadline):.3f}" if deadline is not None else ""
@@ -298,15 +306,19 @@ def _render_solo_on_clock_card(
     """
     del flash  # reserved for shared flash CSS; native path uses metric emphasis
     rem = max(0, int(remaining))
-    team = str(slot.get("Team", "—") or "—")
-    rnd = slot.get("Round", "—")
-    pick_no = slot.get("Pick", "—")
-    rid = str(room_id or "solo").strip() or "solo"
+    raw_team = str(slot.get("Team", "—") or "—")
+    raw_rnd = slot.get("Round", "—")
+    raw_pick_no = slot.get("Pick", "—")
+    accent = _team_accent(raw_team)
+    # Escaped copies for the HTML card; the plain-markdown fallback keeps the raw text.
+    team = _esc(raw_team)
+    rnd = _esc(raw_rnd)
+    pick_no = _esc(raw_pick_no)
+    rid = _esc(str(room_id or "solo").strip() or "solo")
     dl_token = f"{float(deadline):.3f}" if deadline is not None else "none"
     timer_key = f"{rid}|{int(pick_index)}|{dl_token}"
     dl_attr = f"{float(deadline):.3f}" if deadline is not None else ""
-    accent = _team_accent(team)
-    sv = str(state_version if state_version is not None else dl_token)
+    sv = _esc(state_version if state_version is not None else dl_token)
     bl_attr = "" if board_len is None else f' data-board-len="{int(board_len)}"'
 
     # Inject card CSS once (style-only markdown is reliable).
@@ -318,7 +330,7 @@ def _render_solo_on_clock_card(
         pass
 
     next_txt = (
-        f'<div class="ld-next-pick">Your next pick: #{next_pick}</div>' if next_pick else ""
+        f'<div class="ld-next-pick">Your next pick: #{_esc(next_pick)}</div>' if next_pick else ""
     )
 
     # Native Streamlit FIRST — fragment must never abort before these paint.
@@ -373,7 +385,7 @@ def _render_solo_on_clock_card(
             html_ok = True
         except Exception:
             pass
-        st.markdown(f"**On the clock** — {team} · Round {rnd} · Pick {pick_no}")
+        st.markdown(f"**On the clock** — {raw_team} · Round {raw_rnd} · Pick {raw_pick_no}")
     return html_ok
 
 
@@ -958,15 +970,18 @@ def _render_on_clock_banner_html(
 ) -> None:
     """Shared Draft iframe banner. Solo callers should use ``_render_solo_on_clock_card``."""
     del server_driven  # Solo no longer uses components.html via this helper.
-    team = slot.get("Team", "—")
-    rnd = slot.get("Round", "—")
-    pick_no = slot.get("Pick", "—")
-    next_txt = f'<div class="ld-next-pick">Your next pick: #{next_pick}</div>' if next_pick else ""
-    accent = _team_accent(str(team))
-    timer_id = f"ld-banner-timer-{pick_index}"
+    raw_team = slot.get("Team", "—")
+    accent = _team_accent(str(raw_team))
+    # The host names the teams; every participant renders this banner, and the
+    # shared path is a components.html iframe where markup would execute.
+    team = _esc(raw_team)
+    rnd = _esc(slot.get("Round", "—"))
+    pick_no = _esc(slot.get("Pick", "—"))
+    next_txt = f'<div class="ld-next-pick">Your next pick: #{_esc(next_pick)}</div>' if next_pick else ""
+    timer_id = f"ld-banner-timer-{int(pick_index)}"
     seed = max(0, int(remaining))
     dl_token = f"{float(deadline):.3f}" if deadline is not None else "none"
-    rid = str(room_id or "solo").strip() or "solo"
+    rid = _esc(str(room_id or "solo").strip() or "solo")
     timer_key = f"{rid}|{int(pick_index)}|{dl_token}"
     timer_html = (
         f'<span id="{timer_id}" class="live-draft-timer" '
