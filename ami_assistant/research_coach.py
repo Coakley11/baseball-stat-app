@@ -565,7 +565,7 @@ def _decide(ds: Any, profile: StrategyProfile, queue: list[str], names: list[str
         points.append(f"**{main} trend**: {a.name} {trends[0]}, {b.name} {trends[1]}")
     if abs(float(a.row["G"]) - float(b.row["G"])) >= 12:
         points.append(f"**Playing time**: {(a if a.row['G'] > b.row['G'] else b).name} plays more")
-    parts = [lead, "\n".join(table), "**What separates them for your strategy**",
+    parts = [lead, "\n".join(table), f"**What separates them for {profile.name or 'your strategy'}**",
              "\n".join(f"- {t}" for t in points) or "- Nothing large in the numbers: choose on the position you need or the draft price."]
     parts += [line for line in (_age_line(f.name, g) for f, g in zip((a, b), ages)) if line][:1]
     follow = ([] if best.in_queue or best.failed else [f"Add {best.name} to my strategy"])

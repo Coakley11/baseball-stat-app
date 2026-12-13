@@ -214,6 +214,12 @@ class ConversationTests(unittest.TestCase):
         for season in ("2022", "2023", "2024", "2025"):
             self.assertIn(season, a)
 
+    def test_a_comparison_names_the_strategy_whatever_the_verdict(self) -> None:
+        # Browser QA 2026-12-13 (ami-ab B2): a "Very close" verdict never named the strategy the comparison was for.
+        a = self.ask("These two look alike to me. Which one is better for what I'm building?", "Comparison Tool",
+                     compare_players=["Josh Naylor", "Paul Goldschmidt"])
+        self.assertIn("**What separates them for Good balanced lineup**", a)
+
     def test_nobody_is_left_out_for_being_owned_elsewhere(self) -> None:
         """League rosters, the Simulator board, the Global Queue and other strategies never shrink a strategy's pool."""
         want = self.listed(self.ask("Who else should I add?"))
