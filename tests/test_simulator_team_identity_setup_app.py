@@ -301,6 +301,27 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
             self.assertEqual(len(dev.state()["draft_room_table"]), 12, where)
             self.assertEqual(dev.board(), ["Aaron Judge", "Corbin Carroll", "Juan Soto"], where)
 
+    def test_reset_on_a_2x20_board_builds_the_4x14_league_setup(self) -> None:
+        # QA 2026-12-13: League setup read 4 teams x 14 rounds (QA names, QA North) on top of an existing
+        # 2 x 20 board; Reset Draft Room Simulator gave "PICKS 0/40 · 2 teams x 20 rounds".
+        dell = _seed_league(self.device("dell")).run()
+        self.assertEqual(len(dell.state()["draft_room_table"]), 40)  # the default 2 x 20 board
+        dell.pick("Aaron Judge")
+        dell.pick("Mike Trout")
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.number_input(key="room_rounds").set_value(14).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        self.assertEqual(len(dell.state()["draft_room_table"]), 40)  # a board with picks is not rebuilt
+        dell.at.button(key="draft_room_reset_simulator_btn__ask_btn").click().run()
+        dell.at.button(key="draft_room_reset_simulator_btn__yes_btn").click().run()
+        for dev, where in ((dell, "after reset"),
+                           (self._open_simulator(self.device("dell-refresh").run()), "refresh")):
+            self._assert_setup(dev, where)
+            self.assertEqual(int(dev.at.number_input(key="room_rounds").value), 14, where)
+            self.assertEqual(len(dev.state()["draft_room_table"]), 56, where)  # 4 x 14
+            self.assertEqual(dev.board(), [], where)
+
     def test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
         dell.go("Historical Explorer")
