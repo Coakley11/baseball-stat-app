@@ -125,6 +125,25 @@ class UserBuiltSetup(unittest.TestCase):
         self.assertEqual(user_simulator_setup({"room_team_names": "\n".join(SIM_TEAMS), "room_team_count": 4}), [])
 
 
+def _later_iso(seconds: int = 60) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def _guest_room(room_id: str, completed_at: str) -> dict:
+    """A 2-team Shared Draft the account joined as a guest (Team B), finished in another browser session."""
+    teams = ["Daniel", "Team B"]
+    rows = [{"Round": (i // 2) + 1, "Pick": i + 1, "Team": teams[i % 2] if (i // 2) % 2 == 0 else teams[1 - i % 2],
+             "Fantasy Team": "", "Player": name, "fullName": name} for i, name in enumerate(LIVE_PICKS[:4])]
+    for row in rows:
+        row["Fantasy Team"] = row["Team"]
+    return {"draft_room_id": room_id, "status": "complete", "teams": teams, "pool": None,
+            "config": {"your_team": "Team B", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
+            "draft_board": rows, "meta": {"sync": {"revision": 9, "updated_at": 1765530000.0}},
+            "live_draft_completion_record": {"completed_at": completed_at}}
+
+
 def _board_teams(s: dict) -> list[str]:
     return list(dict.fromkeys(str(t) for t in s["draft_room_table"]["Team"]))
 
@@ -252,7 +271,8 @@ class FinishedLiveDraftIsTheCurrentBoardUntilTheUserMovesOn(unittest.TestCase):
 
         s = self._users_mock_then_finished_live_draft()
         restore_previous_board(s, list_previous_boards(s)[0]["entry_id"])
-        newer = {**_completed_room(), "draft_room_id": "room-next"}
+        newer = {**_completed_room(), "draft_room_id": "room-next",
+                 "live_draft_completion_record": {"completed_at": _later_iso()}}
         again = _persisted(s)
         again["live_draft_room"] = newer
         again.pop("simulator_live_handoff", None)
@@ -264,6 +284,46 @@ class FinishedLiveDraftIsTheCurrentBoardUntilTheUserMovesOn(unittest.TestCase):
         again["live_draft_room"] = _completed_room(status="in_progress")
         self._ensure(again)
         self.assertEqual(_board_players(again), LIVE_PICKS)
+
+    def test_reset_keeps_off_a_guest_room_finished_elsewhere_through_picks_refresh_and_sign_in(self) -> None:
+        # QA 2026-12-13 (qa.other): Reset, then picks; an older 2-team Shared Draft the account joined as a
+        # guest, finished in another browser and never loaded in this session, mirrored over the new board.
+        from draft_room_state import reset_simulator_board_only
+
+        s = _user_setup_session()
+        self.assertNotIn("live_draft_room", s)
+        reset_simulator_board_only(s)
+        self.assertEqual(s["simulator_superseded_live_draft"]["draft_room_id"], "")
+        board = s["draft_room_table"].copy()
+        board.loc[board["Pick"] == 1, "Player"] = "Aaron Judge"  # equals the guest room's pick 1
+        board.loc[board["Pick"] == 2, "Player"] = "Mike Trout"
+        s["draft_room_table"] = board
+        for room_id in ("8SEBT5", "V1Q1LV"):  # the account's finished guest rooms load afterwards
+            s["live_draft_room"] = _guest_room(room_id, "2026-12-12T18:00:00+00:00")
+            diag = self._ensure(s)
+            self.assertEqual(diag.get("skip_reason"), "live_draft_complete_superseded_by_user", room_id)
+            self.assertEqual(_board_teams(s), SIM_TEAMS)
+            self.assertEqual(s["room_team_names"], "\n".join(SIM_TEAMS))
+            self.assertEqual(s["room_team_count"], 4)
+            self.assertEqual(s["room_rounds"], 20)
+            self.assertEqual(s[SIMULATOR_TEAM_KEY], "QA North")
+        # Refresh / sign-in: the saved state, with the guest room loaded again and no handoff record.
+        again = _persisted(s)
+        again["live_draft_room"] = _guest_room("MW07W6", "2026-12-12T19:00:00+00:00")
+        self._ensure(again)
+        self.assertEqual(_board_players(again), ["Aaron Judge", "Mike Trout"])
+        self.assertEqual(_board_teams(again), SIM_TEAMS)
+
+    def test_a_room_finished_after_the_reset_mirrors(self) -> None:
+        from draft_room_state import reset_simulator_board_only
+
+        s = _user_setup_session()
+        reset_simulator_board_only(s)
+        again = _persisted(s)  # a later visit, after that room finished in another browser
+        again["live_draft_room"] = _guest_room("NEWER1", _later_iso())
+        self._ensure(again)
+        self.assertEqual(_board_teams(again), ["Daniel", "Team B"])
+        self.assertNotIn("simulator_superseded_live_draft", again)
 
     def test_restoring_an_older_kept_board_without_saved_setup_uses_its_teams_and_rounds(self) -> None:
         from simulator_board_history import PREVIOUS_BOARDS_KEY, restore_previous_board

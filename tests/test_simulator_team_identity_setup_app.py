@@ -185,6 +185,37 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self._assert_setup(dell, "after a pick")
         self.assertIn("Aaron Judge", dell.board())
 
+    def test_reset_keeps_an_older_guest_room_off_the_new_board(self) -> None:
+        # QA 2026-12-13 (qa.other): set up, Reset Draft Room Simulator, log picks; an older 2-team Shared
+        # Draft the account joined as a guest (finished in another browser, never in this session) then
+        # mirrored over the board as "Hypothetical mock draft ... 24 undone", with 2 teams x 20 rounds.
+        dell = self._set_up()
+        dell.at.number_input(key="room_rounds").set_value(3).run()
+        dell.at.button(key="draft_room_reset_simulator_btn__ask_btn").click().run()
+        dell.at.button(key="draft_room_reset_simulator_btn__yes_btn").click().run()
+        self.assertFalse(dell.at.exception)
+        dell.pick("Aaron Judge")
+        rows = _live_rows()[:4]
+        for row, team in zip(rows, ["Daniel", "Team B", "Team B", "Daniel"]):
+            row["Team"] = row["Fantasy Team"] = team
+        dell.at.session_state["live_draft_room"] = {
+            "draft_room_id": "8SEBT5", "status": "complete", "teams": ["Daniel", "Team B"], "pool": None,
+            "config": {"your_team": "Team B", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
+            "draft_board": rows, "meta": {"sync": {"revision": 9, "updated_at": 1765530000.0}},
+            "live_draft_completion_record": {"completed_at": "2026-12-12T18:00:00+00:00"},
+        }
+        dell.run()
+        dell.pick("Mike Trout")
+        for dev, where in ((dell, "after picks"),
+                           (self._open_simulator(self.device("dell-refresh").run()), "refresh")):
+            self._assert_setup(dev, where)
+            self.assertEqual(int(dev.at.number_input(key="room_rounds").value), 3, where)
+            self.assertEqual(dev.board(), ["Aaron Judge", "Mike Trout"], where)
+        self.wipe_local_disk()
+        phone = self._open_simulator(self.device("phone").run())
+        self._assert_setup(phone, "sign in")
+        self.assertEqual(phone.board(), ["Aaron Judge", "Mike Trout"])
+
     def test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
         dell.go("Historical Explorer")
