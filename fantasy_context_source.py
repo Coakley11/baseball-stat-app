@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import html
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -254,9 +256,56 @@ def _get_saved_active_league_context(session: dict[str, Any]) -> dict[str, Any] 
         active_id = str(store.get("active_league_context_id") or "").strip()
         if not active_id:
             return None
-        return get_league_context(session, active_id)
+        return pull_official_league_rosters(session, get_league_context(session, active_id))
     except ImportError:
         return None
+
+
+OFFICIAL_LEAGUE_PULL_KEY = "_official_league_roster_pull"
+_official_pull_guard = threading.local()
+
+
+def pull_official_league_rosters(
+    session: dict[str, Any], context: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """For a Shared League, bring the account's stored copy up to the OFFICIAL league document
+    (rosters after every accepted trade and waiver move, ownership, proposals) before any page reads it.
+
+    Every fantasy page reads the active league through here, but the copy used to be refreshed only by
+    a few page sections (Trade Center, the weekly lineup, Waiver Wire, activation), some of them after
+    the page had already drawn its rosters — so a manager whose trade another manager accepted kept
+    seeing the pre-trade roster (QA 2026-12-12, G6). At most once per shared-league cache period per
+    league and account; the read is the store's own member-only read, and nothing is written back."""
+    if not isinstance(context, dict) or getattr(_official_pull_guard, "busy", False):
+        return context
+    try:
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_shared_league_store import _SHARED_DOC_CACHE_TTL_S, sync_context_with_shared_store
+    except ImportError:
+        return context
+    league_id = str(resolve_canonical_league_id(context) or "").strip()
+    if not league_id:
+        return context
+    user_id, _workspace = _snapshot_identity(session)
+    key = f"{league_id}|{user_id}"
+    now = time.monotonic()
+    prev = session.get(OFFICIAL_LEAGUE_PULL_KEY)
+    if isinstance(prev, dict) and prev.get("key") == key:
+        try:
+            age = now - float(prev.get("t") or 0)
+        except (TypeError, ValueError):
+            age = -1.0
+        if 0 <= age < _SHARED_DOC_CACHE_TTL_S:
+            return context
+    _official_pull_guard.busy = True  # thread-local: a pull never re-enters itself through page helpers
+    try:
+        session[OFFICIAL_LEAGUE_PULL_KEY] = {"key": key, "t": now}
+        synced = sync_context_with_shared_store(session, context)
+    except Exception:
+        return context
+    finally:
+        _official_pull_guard.busy = False
+    return synced if isinstance(synced, dict) else context
 
 
 def _get_saved_active_league_context_for_pages(session: dict[str, Any]) -> dict[str, Any] | None:
