@@ -197,7 +197,8 @@ def apply_ops(strategy: dict[str, Any], ops: Iterable[dict[str, Any]], *, actor:
             s = v2.unpin(s, op["name"], actor=actor)
         elif kind == "note":
             # A player note in the user's own words (2026-12-08): saved with the ranking changes in the same edit.
-            s = v2.set_note(s, op["name"], str(op.get("text") or "")[: v2.NOTE_MAX], source="ami_confirmed",
+            # It joins the player's earlier notes (owner 2026-12-10: another note never erases one).
+            s = v2.add_note(s, op["name"], str(op.get("text") or "")[: v2.NOTE_MAX], source="ami_confirmed",
                             actor=actor)
     return s
 

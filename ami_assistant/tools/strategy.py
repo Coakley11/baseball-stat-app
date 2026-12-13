@@ -126,9 +126,11 @@ def _entries(strategy: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         key = name.lower()
         note = notes.get(key) if isinstance(notes.get(key), dict) else {}
+        items = [clean_text(n.get("text"), NOTE_LIMIT) for n in note.get("items") or [] if isinstance(n, dict)]
         out.append({"rank": rank, "name": name, "position": clean_text(e.get("position"), 20),
                     "team": clean_text(e.get("team"), 10), "pinned": key in pins,
-                    "note": clean_text(note.get("text"), NOTE_LIMIT),
+                    "note": " / ".join(t for t in items if t) or clean_text(note.get("text"), NOTE_LIMIT),
+                    "note_count": len(items) or (1 if note.get("text") else 0),
                     "note_source": clean_text(note.get("source"), 20)})
     return out
 

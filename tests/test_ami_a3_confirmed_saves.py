@@ -146,18 +146,20 @@ class ConfirmedSaveTests(_Base):
         self.assertFalse(out["ok"])
         self.assertEqual(self.writes(), [])
 
-    def test_a_note_shows_what_it_replaces_and_saves_through_the_working_copy(self) -> None:
+    def test_a_note_joins_the_earlier_one_and_saves_through_the_working_copy(self) -> None:
         self.ask("Where did I rank Aaron Judge?")
         resp = self.ask("Note that Aaron Judge should be my first pick in my Power-Hitting strategy")
         p = sp.pending(self.s)
         self.assertEqual((p.kind, p.player, p.replaces), (sp.NOTE, "Aaron Judge", "elite power"))
-        self.assertIn("replaces your current note", resp.answer)
+        self.assertIn("earlier notes on this player stay", resp.answer)
         before = self.stores["A"][v2.ITEM_TYPE].rows["P"]["revision"]
         out = sp.apply_proposal(self.s, p.id)
         self.assertTrue(out["ok"], out)
         row = self.stores["A"][v2.ITEM_TYPE].rows["P"]
         self.assertEqual(row["notes"]["aaron judge"]["source"], "ami_confirmed")
-        self.assertIn("first pick", row["notes"]["aaron judge"]["text"])
+        first, second = v2.notes_of(row, "Aaron Judge")
+        self.assertEqual(first["text"], "elite power")
+        self.assertIn("first pick", second["text"])
         self.assertEqual(row["edits"][-1]["actor"], "ami_confirmed")
         self.assertGreater(row["revision"], before)
 

@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 import streamlit as _streamlit
 
+import action_icons as _icons
 from ami_assistant.capabilities import APP_DATA, EXTERNAL_CURRENT
 from ami_assistant.context import build_ami_context
 from ami_assistant.conversation import load_conversation
@@ -39,6 +40,9 @@ PHONE_ROOT_KEY = "ami_phone_entry"
 PHONE_PREFIX = "m_"  # widget keys of the phone surface (same conversation, distinct widgets)
 DEFAULT_PLACEHOLDER = "e.g. Compare Aaron Judge and Juan Soto"
 MAX_SUGGESTIONS = 3
+# Where speech goes. Shown once, with the first spoken question on this account, and as the microphone's own description
+# (no permanent "About voice input" section: owner 2026-12-10).
+VOICE_NOTICE_KEY = "ami_voice_notice_seen"
 VOICE_PRIVACY_NOTE = ("🎤 Speech is turned into text by your browser's own speech service (Chrome: Google, Safari: Apple, Edge: Microsoft). AMI receives only the text, and nothing is sent until you press Ask AMI.")
 # Answers that aren't analysis of the user's data: product help, refused instructions, a
 # question back to the user. Full analysis isn't offered under these.
@@ -222,7 +226,28 @@ def save_offered(session: Any, last: Any) -> bool:
 def _save_proposal(session: Any, proposal_id: str, text_key: str) -> None:
     from ami_assistant.strategy_proposals import apply_proposal
 
-    apply_proposal(session, proposal_id, text=session.get(text_key))
+    out = apply_proposal(session, proposal_id, text=session.get(text_key))
+    if out.get("ok"):
+        _settle_answer(session, "✅ " + str(out.get("message") or "Saved."))
+        session[REFRESH_PAGE_KEY] = True
+
+
+def _dismiss_proposal(session: Any, proposal_id: str) -> None:
+    from ami_assistant.strategy_proposals import dismiss_proposal
+
+    dismiss_proposal(session, proposal_id)
+    _settle_answer(session, "Dismissed. Nothing was saved.")
+
+
+# AMI's panel redraws on its own; after a save the page beside it (e.g. the strategy's notes) must redraw too.
+REFRESH_PAGE_KEY = "_ami_saved_refresh_page"
+
+
+def _settle_answer(session: Any, message: str) -> None:
+    """The answer asked to press Save: once that is decided it says what happened (owner 2026-12-10)."""
+    last = session.get(LAST_KEY)
+    if isinstance(last, dict):
+        session[LAST_KEY] = {**last, "answer": message, "settled": True}
 
 
 def _retarget(session: Any, proposal_id: str, pick_key: str, ids: list[str]) -> None:
@@ -237,6 +262,8 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
     """The confirmation box for a pending proposal, or the quiet Save to strategy offer. Writes only on Save."""
     from ami_assistant import strategy_proposals as sp
 
+    if ss.pop(REFRESH_PAGE_KEY, False):
+        st.rerun()
     result = ss.get(sp.RESULT_KEY)
     p = sp.pending(ss)
     if p is not None:
@@ -253,6 +280,8 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
         if p.kind in (sp.CATEGORIES, sp.APPROACH):
             box.markdown(f"{p.before} → **{p.text}**")
             ss.pop(text_key, None)
+        elif p.kind == sp.OBJECTIVES:
+            ss.pop(text_key, None)  # the answer above lists them; there is no free text to edit
         elif p.kind == sp.QUEUE:
             box.markdown("\n".join(f"- {ln}" for ln in p.preview))
             for prob in p.problems:
@@ -261,15 +290,17 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
         else:
             box.text_area("Text to save", value=p.text, key=text_key, max_chars=sp.TEXT_MAX * 3)
             if p.replaces:
-                box.caption(f"Replaces your current note: “{p.replaces}”")
+                box.caption("Your earlier notes on this player stay.")
         cols = box.columns(2)
         cols[0].button(f"Save to {p.strategy_name}", key=f"{prefix}ami_save_ok_{p.id}", type="primary",
-                       width="stretch", on_click=_save_proposal, args=(ss, p.id, text_key))
-        cols[1].button("Dismiss", key=f"{prefix}ami_save_no_{p.id}", width="stretch",
-                       on_click=sp.dismiss_proposal, args=(ss, p.id))
+                       icon=_icons.SAVE, width="stretch", on_click=_save_proposal, args=(ss, p.id, text_key))
+        cols[1].button("Dismiss", key=f"{prefix}ami_save_no_{p.id}", icon=_icons.CANCEL, width="stretch",
+                       on_click=_dismiss_proposal, args=(ss, p.id))
         box.caption("Nothing is saved until you press Save. AMI never changes your Global Queue.")
         return
-    if isinstance(result, dict) and result.get("message"):
+    if isinstance(result, dict) and result.get("message") and result.get("ok") and last.get("settled"):
+        ss.pop(sp.RESULT_KEY, None)  # the answer above already says it
+    elif isinstance(result, dict) and result.get("message"):
         (st.success if result.get("ok") else st.warning)(result["message"])
         if result.get("dismissed") or result.get("ok"):
             ss.pop(sp.RESULT_KEY, None)  # shown once
@@ -278,6 +309,24 @@ def _render_strategy_save(st: Any, ss: Any, last: dict[str, Any], prefix: str) -
                   help="Propose this answer as a research finding in one of your Draft Strategies. "
                        "You review and confirm before anything is saved.",
                   on_click=sp.propose_from_last_answer, args=(ss,))
+
+
+def _render_objectives(st: Any, ss: Any) -> None:
+    """The selected strategy's saved objectives, once and folded, instead of a paragraph under every answer."""
+    try:
+        from ami_assistant.settings_context import ami_settings
+        from ami_assistant.strategy_context import strategy_profile
+
+        profile = strategy_profile(ss)
+        if not profile.has_strategy or profile.saved_objectives is None:
+            return
+        groups = profile.saved_objectives.groups(int(ami_settings(ss).window))
+    except Exception:  # presentation only; never break the panel
+        return
+    with st.expander(f"Strategy objectives — {profile.name}", expanded=False):
+        for title, items in groups:
+            st.markdown(f"**{title}**\n" + "\n".join(f"- {i}" for i in items))
+        st.caption("Change them on Draft Strategy · PRO, or tell AMI.")
 
 
 def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = None, *,
@@ -290,6 +339,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
                "data. AMI never changes your drafts, teams or strategies unless you confirm a save.")
     ctx = build_ami_context(ss, active_page)
     st.caption(f"Looking at: {ctx.summary()}")
+    _render_objectives(st, ss)
     try:
         from ami_assistant.strategy_coach import coach_summary
 
@@ -305,7 +355,7 @@ def _panel_body(st: Any, active_page: str, yearly_df: Any, entitlement: Any = No
 
         render_voice_input(st, ss, question_key=f"{prefix}{QUESTION_KEY}", surface=surface,
                            page_suffix="ami", normalizer=baseball_normalizer, env_name="BASEBALL_AMI_VOICE",
-                           privacy_note=VOICE_PRIVACY_NOTE)
+                           privacy_note=VOICE_PRIVACY_NOTE, first_use_key=VOICE_NOTICE_KEY)
     except Exception:
         pass
     # Not an st.form: a form widget doesn't show a value set from code (the spoken transcript) until the form is

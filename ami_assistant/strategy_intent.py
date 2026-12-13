@@ -762,7 +762,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
                 plan.note_needs_reason = who
         import draft_strategy_v2 as v2
 
-        same = who and note_text and ((v2.note_for(sim, who, None) or {}).get("text") or "") == note_text[:500]
+        same = who and note_text and note_text[:500].strip() in {n["text"] for n in v2.notes_of(sim, who)}
         if same:
             plan.problems.append(f"{who} already has that note.")
         elif who and note_text and not plan.note_needs_reason:
@@ -791,9 +791,9 @@ def describe_ops(ops: list[dict[str, Any]], before: dict[str, Any]) -> list[str]
         elif kind == "remove":
             lines.append(f"Remove **{name}** from the ranked queue")
         elif kind == "note":
-            old = (v2.note_for(before, name, None) or {}).get("text")
-            repl = f" (replaces your current note: “{old}”)" if old else ""
-            lines.append(f"Add the note on **{name}**, in your words: “{op['text']}”{repl}")
+            kept = len(v2.notes_of(before, name))
+            also = " (your earlier note stays)" if kept == 1 else f" (your {kept} earlier notes stay)" if kept else ""
+            lines.append(f"Add the note on **{name}**, in your words: “{op['text']}”{also}")
     return lines
 
 

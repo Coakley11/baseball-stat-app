@@ -33,7 +33,8 @@ _LABEL = {"AVG": "batting average", "OBP": "on-base percentage", "SLG": "sluggin
           "RBI": "RBI", "R": "runs", "SB": "stolen bases", "G": "games per season"}
 
 PREF_KEYS = ("obj_require", "obj_prioritize", "obj_keep", "obj_improving", "obj_reliable", "obj_balance",
-             "obj_team", "obj_updated")
+             "obj_team", "obj_positions", "obj_eligible", "obj_updated")
+_RATE_COLS = ("BA", "OBP", "SLG", "OPS")
 
 
 @dataclass
@@ -46,10 +47,12 @@ class Objectives:
     balance: bool = False
     team_targets: dict[str, float] = field(default_factory=dict)   # {"AVG": .270, "SB": 120}
     team_balance: bool = False
+    positions: list[str] = field(default_factory=list)   # wanted: these rank higher, others stay
+    eligible: list[str] = field(default_factory=list)    # allowed: only players who qualify at one of them
 
     def empty(self) -> bool:
         return not (self.requirements or self.prioritize or self.keep or self.improving or self.reliable
-                    or self.balance or self.team_targets or self.team_balance)
+                    or self.balance or self.team_targets or self.team_balance or self.positions or self.eligible)
 
     def merged(self, other: "Objectives") -> "Objectives":
         """``other`` (newer) on top of this: named values replace, lists are unioned."""
@@ -58,7 +61,8 @@ class Objectives:
         return Objectives({**self.requirements, **other.requirements}, union(self.prioritize, other.prioritize),
                           union(self.keep, other.keep), union(self.improving, other.improving),
                           self.reliable or other.reliable, self.balance or other.balance,
-                          {**self.team_targets, **other.team_targets}, self.team_balance or other.team_balance)
+                          {**self.team_targets, **other.team_targets}, self.team_balance or other.team_balance,
+                          union(self.positions, other.positions), list(other.eligible or self.eligible))
 
     # ------------------------------------------------------------------------------------------------ storage
     def to_prefs(self) -> dict[str, Any]:
@@ -68,7 +72,8 @@ class Objectives:
         return {"obj_require": req or None, "obj_prioritize": list(self.prioritize) or None,
                 "obj_keep": list(self.keep) or None, "obj_improving": list(self.improving) or None,
                 "obj_reliable": True if self.reliable else None, "obj_balance": True if self.balance else None,
-                "obj_team": team or None}
+                "obj_team": team or None, "obj_positions": list(self.positions) or None,
+                "obj_eligible": list(self.eligible) or None}
 
     @classmethod
     def from_prefs(cls, prefs: Mapping[str, Any] | None) -> "Objectives":
@@ -85,12 +90,35 @@ class Objectives:
         def cats(values: Any) -> list[str]:
             return [str(c).upper() for c in values if str(c).upper() in CATS] if isinstance(values, (list, tuple)) else []
 
+        def places(values: Any) -> list[str]:
+            from strategy_fit import POSITIONS, norm_position
+
+            found = {norm_position(v) for v in values} if isinstance(values, (list, tuple)) else set()
+            return [x for x in POSITIONS if x in found]
+
         team_raw = p.get("obj_team") if isinstance(p.get("obj_team"), (list, tuple)) else []
         return cls(pairs(p.get("obj_require")), cats(p.get("obj_prioritize")), cats(p.get("obj_keep")),
                    cats(p.get("obj_improving")), bool(p.get("obj_reliable")), bool(p.get("obj_balance")),
-                   pairs([t for t in team_raw if t != "balance"]), "balance" in team_raw)
+                   pairs([t for t in team_raw if t != "balance"]), "balance" in team_raw,
+                   places(p.get("obj_positions")), places(p.get("obj_eligible")))
 
     # --------------------------------------------------------------------------------------------- describing
+    def groups(self, window: int = 0) -> list[tuple[str, list[str]]]:
+        """The saved objectives in short groups, without the method behind them (``lines`` has that)."""
+        out = [
+            ("Requirements", [f"Minimum games per season: {v:g}" if k == "G" else f"Minimum individual {k}: {fmt_rate(v)}"
+                              for k, v in self.requirements.items()]
+             + ([f"Positions allowed: {', '.join(self.eligible)}"] if self.eligible else [])),
+            ("Priorities", list(self.prioritize) + [f"Improving {c} production" for c in self.improving]
+             + ([f"Positions: {', '.join(self.positions)}"] if self.positions else [])
+             + (["Reliable playing time"] if self.reliable else [])),
+            ("Maintain reasonable production", list(self.keep)),
+            ("Team objectives", [f"Target {k}: {fmt_rate(v) if k in RATE else f'{v:g}'}" for k, v in self.team_targets.items()]
+             + (["Balanced category production"] if self.team_balance or self.balance else [])),
+            ("Research settings", [f"{window}-season window"] if window else []),
+        ]
+        return [(title, items) for title, items in out if items]
+
     def lines(self, window_phrase: str = "") -> list[str]:
         """One plain line per condition, each saying what it applies to."""
         basis = f" over {window_phrase}" if window_phrase else ""
@@ -101,6 +129,10 @@ class Objectives:
             else:
                 out.append(f"**Requirement** (each player, historical{basis}): pooled {_LABEL.get(k, k)} of at least "
                            f"**{fmt_rate(v)}** — players below it aren't recommended.")
+        if self.eligible:
+            out.append(f"**Requirement**: only players eligible at **{', '.join(self.eligible)}** (one of them is enough).")
+        if self.positions:
+            out.append(f"**Preference**: positions to prioritize: **{', '.join(self.positions)}** (others stay possible).")
         if self.prioritize:
             out.append(f"**Preference**: prioritize **{', '.join(self.prioritize)}** (they count double in rankings).")
         if self.keep:
@@ -146,6 +178,7 @@ def _cats_in(text: str) -> list[str]:
     for pat, cat in _CAT_WORDS:
         if re.search(pat, text, re.I) and cat not in out:
             out.append(cat)
+        text = re.sub(pat, " ", text, flags=re.I)  # the "runs" of "home runs" are not runs scored
     return out
 
 
@@ -159,14 +192,43 @@ def _num(s: str) -> float:
     return v
 
 
+_KINDS = [("only", r"\bonly\b|\ballow(?:s|ed)?\b|\beligible\b"), ("keep", r"\b(?:maintain|keep|reasonable|without\s+sacrificing)\b"),
+          ("improving", r"\bimprov"), ("prioritize", r"\b(?:prioriti[sz]e|focus\s+on|emphasi[sz]e|favou?r|prefer)\b")]
+_POSITION_WORDS = (r"\b(?:first|second|third)[\s-]*base(?:man|men)?\b|\bshort[\s-]*stops?\b|\bcatchers?\b|\bout[\s-]*field(?:ers?)?\b|"
+                   r"\bdesignated hitters?\b|\b(?:[123]B|SS|DH)\b|(?-i:\bOF\b)")
+
+
+def _positions(text: str) -> list[str]:
+    from ami_assistant.research_coach import positions_in
+
+    return positions_in(text)
+
+
 def parse(text: str) -> Objectives:
     """The objectives a sentence states (only what it says; nothing inferred)."""
     q = " " + str(text or "") + " "
     o = Objectives()
     clauses = [c for c in re.split(r"[;,]|\band\b(?=\s+(?:only|keep|maintain|prioriti|prefer|avoid|target|build|"
                                      r"focus|want|exclude|require|favou?r|no\b))|\.\s", q, flags=re.I) if c.strip()]
+    said = ""  # what the clause before was about: "keep HR, R, SB and OPS" is one list
     for c in clauses:
         low = c.lower()
+        if re.search(r"\bbalanced?\b", low) and "team" in low:
+            o.team_balance = True
+        kind = next((k for k, pat in _KINDS if re.search(pat, low)), "")
+        places = _positions(c)
+        # Positions: allowed ("only consider …") or wanted ("prioritize shortstops"). A bare list continues the one before.
+        if places and (kind in ("only", "prioritize") or (not kind and said in ("only", "prioritize"))):
+            field_ = o.eligible if (kind or said) == "only" else o.positions
+            field_ += [p for p in places if p not in field_]
+            said = kind or said
+            if not _cats_in(re.sub(_POSITION_WORDS, " ", c, flags=re.I)):
+                continue
+        elif not kind and said in ("prioritize", "keep", "improving") and _cats_in(c) and not re.search(_RATE_NUM + r"|\bgames\b|\bteam\b", low):
+            goes = getattr(o, said)
+            goes += [x for x in _cats_in(c) if x not in goes]
+            continue
+        said = kind or said
         # Team targets first: "a team batting average of .270" is never an individual floor.
         tm = _TEAM.search(c)
         if tm:
@@ -210,6 +272,9 @@ def parse(text: str) -> Objectives:
         if re.search(r"\b(?:avoid|not)\s+(?:excessive\s+)?(?:concentrat|too\s+(?:much|dependent)|over[- ]?reliance)", low) \
                 or (re.search(r"\bbalanced?\b", low) and "team" not in low):
             o.balance = True
+    order = {p: i for i, p in enumerate(("C", "1B", "2B", "3B", "SS", "OF", "DH"))}
+    o.eligible.sort(key=order.get)
+    o.positions.sort(key=order.get)
     # Prioritised categories aren't also "keep" ones.
     o.keep = [k for k in o.keep if k not in o.prioritize]
     return o
@@ -292,16 +357,21 @@ def adjust(pool_rows: list[dict[str, Any]], o: Objectives, *, ds: Any = None, wi
         for r in rows:
             r["fit"] -= {"Established": 0, "Emerging": 4, "Part-time": 12, "Small sample": 20}.get(r.get("type"), 8)
     if o.improving and ds is not None:
-        trend = improvement(ds, [r["player_id"] for r in rows], o.improving[0], window)
-        for r in rows:
-            d = trend.get(r["player_id"])
-            if d is not None:
-                r["trend"] = d
-                r["fit"] += max(-8.0, min(8.0, d * (400 if o.improving[0] in RATE else 0.4)))
+        for stat in o.improving:  # every one the user asked for, sharing the same total weight
+            trend = improvement(ds, [r["player_id"] for r in rows], stat, window)
+            for r in rows:
+                d = trend.get(r["player_id"])
+                if d is not None:
+                    r["trend"] = r.get("trend", d)
+                    r["trends"] = {**r.get("trends", {}), stat: d}
+                    r["fit"] += max(-8.0, min(8.0, d * (400 if stat in RATE else 0.4))) / len(o.improving)
     if o.balance and reg is not None and len(reg):
+        import numpy as np
+
+        order = {c: np.sort(reg[c].dropna().to_numpy(dtype=float)) for c in
+                 (_STAT_COL.get(x, x) for x in ("R", "HR", "RBI", "SB", "AVG")) if c in reg.columns}
         for r in rows:
-            pcts = [float((reg[_STAT_COL.get(c, c)] < float(r.get(_STAT_COL.get(c, c)) or 0)).mean() * 100)
-                    for c in ("R", "HR", "RBI", "SB", "AVG") if _STAT_COL.get(c, c) in reg.columns]
+            pcts = [float(np.searchsorted(v, float(r.get(c) or 0), side="left")) * 100 / len(reg) for c, v in order.items()]
             if pcts:
                 r["fit"] -= max(0.0, (max(pcts) - min(pcts)) - 60) / 4  # a one-category specialist ranks lower
     rows.sort(key=lambda r: -float(r["fit"]))
@@ -337,6 +407,7 @@ def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objec
     """The objectives saved on the strategy open in the editor (or ``strategy_id``), from the stored strategy."""
     if not session:
         return Objectives()
+    sid = str(strategy_id or "")
     try:
         import draft_strategy_work as work
 
@@ -350,5 +421,15 @@ def saved_for(session: Mapping[str, Any] | None, strategy_id: str = "") -> Objec
             strategy = v2.get_strategy_v2(session, sid)  # unsaved edits don't count as saved objectives
     except Exception:
         strategy = None
+    if strategy is None and sid:
+        # Not open in the editor yet (e.g. right after a refresh, before Draft Strategy loads it): the saved strategy
+        # itself, through the per-session read cache. Without this the panel's "Strategy objectives" section only
+        # appeared once the editor had opened the strategy (browser QA 2026-12-11, ami-abc-5 H2).
+        try:
+            import draft_strategy_v2 as v2
+
+            strategy = v2.get_strategy_v2(session, sid)
+        except Exception:
+            strategy = None
     prefs = strategy.get("preferences") if isinstance(strategy, dict) else None
     return Objectives.from_prefs(prefs)

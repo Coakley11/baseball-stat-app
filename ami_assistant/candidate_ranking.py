@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+import numpy as np
 import pandas as pd
 
 REGULAR_G = 80
@@ -88,13 +89,16 @@ class Ranked:
     pool_size: int = 0
 
 
-def _pct(series: pd.Series) -> pd.Series:
-    return series.rank(pct=True) * 100
+def _share_below(reference: pd.Series, values: pd.Series) -> pd.Series:
+    """For each value, the percentage of ``reference`` strictly below it."""
+    ref = reference.to_numpy(dtype=float)
+    order = np.sort(ref[~np.isnan(ref)])
+    return pd.Series(np.searchsorted(order, values.to_numpy(dtype=float), side="left") * 100.0 / max(len(ref), 1), index=values.index)
 
 
 def rank(ds: Any, *, window: int, cats: Iterable[str], weights: dict[str, float] | None = None,
          exclude_ids: Iterable[str] = (), floors: dict[str, float] | None = None, points: dict[str, float] | None = None,
-         offset: int = 0, limit: int = 6, positions: Iterable[str] = ()) -> Ranked:
+         offset: int = 0, limit: int = 6, positions: Iterable[str] = (), everyone: bool = False) -> Ranked:
     tab = season_table(ds, window)
     reg = tab[tab["G"] >= REGULAR_G]
     stats = [_CAT_STAT.get(c, c) for c in cats if _CAT_STAT.get(c, c) in tab.columns]
@@ -102,7 +106,8 @@ def rank(ds: Any, *, window: int, cats: Iterable[str], weights: dict[str, float]
     w = {c: float((weights or {}).get(c, 1.0)) for c in stats}
     excluded = set(exclude_ids)
     # Candidates: everyday hitters, plus anyone with a full-time latest season (an emerging player has fewer seasons).
-    pool = tab[~tab.index.isin(excluded) & ((tab["G"] >= REGULAR_G) | (tab["last_G"] >= 110))].copy()
+    # ``everyone``: also part-time players, so a question about one of them can be answered (strategy_fit).
+    pool = tab[~tab.index.isin(excluded) & (everyone | (tab["G"] >= REGULAR_G) | (tab["last_G"] >= 110))].copy()
     if positions:
         pos = ds.players["position"].reindex(pool.index).fillna("")
         pool = pool[pos.isin(list(positions))]
@@ -118,10 +123,10 @@ def rank(ds: Any, *, window: int, cats: Iterable[str], weights: dict[str, float]
     if pts:
         pool["points"] = sum(v * pool[_POINT_STATS[k]] for k, v in pts.items())
         ref = sum(v * reg[_POINT_STATS[k]] for k, v in pts.items())
-        pool["fit"] = pool["points"].apply(lambda x: float((ref < x).mean() * 100))
+        pool["fit"] = _share_below(ref, pool["points"])
     else:
         total = sum(w.values()) or 1.0
-        pool["fit"] = sum(w[c] * pool[c].apply(lambda x, c=c: float((reg[c] < x).mean() * 100)) for c in stats) / total
+        pool["fit"] = sum(w[c] * _share_below(reg[c], pool[c]) for c in stats) / total
     pool["type"] = [reliability(r, window) for _p, r in pool.iterrows()]
     top = pool.sort_values("fit", ascending=False).iloc[offset:offset + limit]
     rows = []

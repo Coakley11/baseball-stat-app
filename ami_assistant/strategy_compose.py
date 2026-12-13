@@ -295,7 +295,7 @@ class StrategyComposer:
 
     def _summary(self, view, who, label, research) -> str:
         entries = view["entries"]
-        notes = sum(1 for e in entries if e.get("note"))
+        notes = sum(int(e.get("note_count") or bool(e.get("note"))) for e in entries)
         pins = sum(1 for e in entries if e.get("pinned"))
         lines = [f"{who}: {len(entries)} player{'s' if len(entries) != 1 else ''} · {pins} pinned · "
                  f"{notes} note{'s' if notes != 1 else ''} · {len(research)} research entr{'y' if len(research) == 1 else 'ies'} · "
