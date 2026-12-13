@@ -397,5 +397,91 @@ class TestPreviewAndCancel(_Base):
         self.assertEqual(after, before)
 
 
+# The user's own Live Draft setup Roster Settings (C/1B/2B/3B/SS 1, OF 3, UTIL 1, BN 5 = 14).
+USER_SETUP = {
+    "live_slot_c": 1, "live_slot_1b": 1, "live_slot_2b": 1, "live_slot_3b": 1, "live_slot_ss": 1,
+    "live_slot_of": 3, "live_slot_dh": 1, "live_slot_p": 0, "live_slot_bench": 5,
+}
+FOUR_TEAMS = ["Daniel", "Team 2", "Team 3", "Team 4"]
+
+
+class TestConvertedRosterNeverReachesLiveSetup(_Base):
+    """QA 2026-12-13: after a Flexible 4x3 conversion the setup showed BN 3. The panel's roster is for
+    that draft only — start, play to completion, refresh and sign-in all keep the user's setup."""
+
+    def _setup(self, session: dict) -> dict:
+        return {k: session.get(k) for k in USER_SETUP}
+
+    def _run(self, mode: str, slots: dict[str, int] | None = None) -> None:
+        from unittest.mock import MagicMock
+
+        from baseball_persistent_state import apply_baseball_disk_state, build_baseball_disk_state
+        from live_draft_pick_engine import live_draft_make_pick
+        from live_draft_state import (
+            LIVE_DRAFT_ROOM_KEY,
+            LIVE_DRAFT_STATE_KEY,
+            apply_cloud_live_draft_state_if_allowed,
+            prepare_live_draft_state,
+            room_to_persist_dict,
+            write_canonical_live_draft_state,
+        )
+
+        session = _base_session(**USER_SETUP)
+        session["draft_room_table"] = _board(FIRST_EIGHT[:6], teams=FOUR_TEAMS, rounds=3)
+        choice = _choose(session, mode, slots)
+        self.assertFalse(choice.get("missing") and mode == slc.ROSTER_MODE_POSITIONS, choice)
+        out = _convert(session)
+        self.assertEqual(out["status"], "created", out.get("gate"))
+        self.assertEqual(sum(out["room"]["config"]["slots"].values()), 3)
+        session["active_page"] = "Live Draft Room"
+        session.setdefault("page_filter_state", {})
+
+        room = prepare_live_draft_state(session)  # the live room renders
+        self.assertEqual(self._setup(session), USER_SETUP)
+
+        pool = room["pool"]
+        taken = set(room.get("drafted_player_ids") or [])
+        for _, row in pool.iterrows():  # play it to completion (12 picks)
+            if len(room["draft_board"]) >= len(room["pick_order"]):
+                break
+            if row["playerID"] in taken or row["Primary Position"] in ("SP", "RP"):
+                continue
+            ok, msg = live_draft_make_pick(room, row.to_dict(), enrich_pick_context=False)
+            self.assertTrue(ok, msg)
+            taken.add(row["playerID"])
+        room["status"] = "completed"
+        write_canonical_live_draft_state(session, room, reason="test_complete", local_edit=True)
+        prepare_live_draft_state(session)
+        self.assertEqual(len(session[LIVE_DRAFT_ROOM_KEY]["draft_board"]), 12)
+        self.assertEqual(self._setup(session), USER_SETUP)
+
+        # Refresh: the saved workspace comes back into a session holding the user's setup.
+        st = MagicMock()
+        st.session_state = session
+        blob = build_baseball_disk_state(st)
+        st2 = MagicMock()
+        st2.session_state = {"page_filter_state": {}, **USER_SETUP}
+        apply_baseball_disk_state(st2, blob)
+        restored = prepare_live_draft_state(st2.session_state)
+        self.assertEqual((restored or {}).get("config", {}).get(slc.ROSTER_SCOPE_CONFIG_KEY), slc.ROSTER_SCOPE_THIS_DRAFT)
+        self.assertEqual(self._setup(st2.session_state), USER_SETUP)
+
+        # Sign-in: the cloud copy of the draft is applied.
+        cloud_blob = room_to_persist_dict(session[LIVE_DRAFT_ROOM_KEY])
+        cloud = {LIVE_DRAFT_STATE_KEY: cloud_blob,
+                 "page_filter_state": {"Live Draft Room": {LIVE_DRAFT_ROOM_KEY: cloud_blob}}}
+        signed_in: dict = dict(USER_SETUP)
+        self.assertTrue(apply_cloud_live_draft_state_if_allowed(signed_in, cloud))
+        prepare_live_draft_state(signed_in)
+        self.assertEqual(self._setup(signed_in), USER_SETUP)
+
+    def test_flexible_three_rounds(self) -> None:
+        self._run(slc.ROSTER_MODE_FLEXIBLE)
+
+    def test_position_based_three_slots(self) -> None:
+        self._run(slc.ROSTER_MODE_POSITIONS,
+                  {"C": 0, "1B": 0, "2B": 0, "3B": 0, "SS": 0, "OF": 0, "DH": 1, "P": 0, "BN": 2})
+
+
 if __name__ == "__main__":
     unittest.main()
