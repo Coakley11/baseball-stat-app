@@ -157,6 +157,25 @@ def _handoff_teams(session: dict[str, Any], rec: dict[str, Any]) -> list[str]:
     return teams
 
 
+def _handoff_moved_away_from(session: dict[str, Any], rec: dict[str, Any]) -> bool:
+    """The user reset / started a new board or deleted the Live Draft after this handoff: the working
+    board is no longer a version of that Live Draft (QA 2026-12-13: a new 4-team board after Reset read
+    "Hypothetical mock draft based on your Live Draft — 1 kept, 3 changed, 24 undone").
+
+    A restore is judged as before (``restored``): restoring a kept Live Draft board shows it as one.
+    """
+    try:
+        from simulator_board_history import SUPERSEDED_LIVE_KEY, _timestamp
+    except ImportError:
+        return False
+    marker = session.get(SUPERSEDED_LIVE_KEY)
+    if not isinstance(marker, dict) or str(marker.get("reason") or "") == "restore_previous_board":
+        return False
+    moved_on = _timestamp(marker.get("at"))
+    handed = _timestamp(rec.get("at"))
+    return moved_on is not None and (handed is None or handed <= moved_on)
+
+
 def board_provenance(session: dict[str, Any]) -> dict[str, Any]:
     """How the working board relates to the Live Draft last handed to it.
 
@@ -168,6 +187,8 @@ def board_provenance(session: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "other", "changed_picks": [], "added_picks": [], "removed_picks": [],
                            "original_pick_count": 0, "draft_room_id": ""}
     if not rec or not isinstance(rec.get("original_picks"), dict):
+        return out
+    if _handoff_moved_away_from(session, rec):
         return out
     original = {int(k): str(v) for k, v in rec["original_picks"].items()}
     out["original_pick_count"] = len(original)
