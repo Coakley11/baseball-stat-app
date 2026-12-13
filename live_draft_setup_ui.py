@@ -185,6 +185,10 @@ def render_shared_multiplayer_setup(
     if not is_shared_multiplayer_intent(session):
         return
 
+    from shared_lobby_exit import release_unusable_room
+
+    if release_unusable_room(session, st=st):
+        st.rerun()
     code = shared_room_code(session)
     show_created = should_render_shared_room_created_card(session)
     if code and not show_created:
@@ -657,99 +661,6 @@ def _is_room_host(session: dict[str, Any]) -> bool:
         return False
 
 
-def render_draft_information_panel(
-    st: Any,
-    session: dict[str, Any],
-    room: dict[str, Any],
-    *,
-    on_clock_team: str = "",
-    pick_label: str = "",
-) -> None:
-    """Compact room summary after shared room creation or during live draft."""
-    code = shared_room_code(session)
-    is_host = _is_room_host(session)
-    # Commissioner team from room meta — ``config.your_team`` is the viewer's own team.
-    host_team = str(
-        (room.get("meta") or {}).get("commissioner_team")
-        or (room.get("config") or {}).get("your_team")
-        or session.get("room_your_team")
-        or ""
-    ).strip()
-    joined, total = count_joined_teams(session, room)
-    waiting = max(0, total - joined)
-    status_txt = _room_status_label(room)
-    mode = "Shared Multiplayer" if is_shared_multiplayer_intent(session, room=room) else "Solo Draft"
-
-    with st.container(border=True):
-        st.markdown("#### Draft Information")
-        st.markdown(f"**Mode:** {mode}")
-        if code:
-            st.markdown("**Shared Draft Room created**")
-            st.markdown(f"**Join code:** `{code}`")
-            if waiting > 0:
-                st.info(f"Waiting for **{waiting}** more participant{'s' if waiting != 1 else ''}")
-        if is_host:
-            st.markdown(f"**Commissioner:** {host_team or 'You'}")
-        elif host_team:
-            st.markdown(f"**Commissioner team:** {host_team}")
-        st.markdown(f"**Teams joined:** {joined} of {total}")
-        st.markdown(f"**Status:** {status_txt}")
-        if pick_label:
-            st.markdown(f"**{pick_label}**")
-        if on_clock_team:
-            st.markdown(f"**On the clock:** {on_clock_team}")
-
-        st.markdown("**Team ownership**")
-        for row in team_claim_rows(session, room):
-            st.markdown(f"- {format_team_claim_status(session, row)}")
-        try:
-            from draft_room_join_trace import render_room_sync_diagnostics
-
-            render_room_sync_diagnostics(st, session)
-        except ImportError:
-            pass
-
-        action_col1, action_col2, action_col3 = st.columns(3)
-        with action_col1:
-            if code and st.button("Copy Join Code", key="live_draft_lobby_copy_code_btn", use_container_width=True, icon=_icons.COPY):
-                session["_live_draft_join_code_copied"] = code
-                st.success(f"Join code **{code}** — select the code above to copy.")
-        with action_col2:
-            if st.button("Refresh Lobby", key="live_draft_lobby_refresh_btn", use_container_width=True, icon=_icons.REFRESH):
-                try:
-                    from draft_room_context import sync_shared_draft_room
-                    from draft_room_shared_state import invalidate_shared_room_document_cache
-
-                    invalidate_shared_room_document_cache(session, code)
-                    sync_shared_draft_room(session, force=True)
-                except ImportError:
-                    pass
-                session["_live_draft_lobby_refresh"] = True
-        with action_col3:
-            from ui_confirm import ICON_CANCEL, confirm_destructive_action
-
-            if is_host and confirm_destructive_action(
-                st,
-                key="live_draft_lobby_cancel_btn",
-                label="Cancel Shared Room",
-                icon=ICON_CANCEL,
-                use_container_width=True,
-                warning="You will leave this shared room and give up your team. Managers who joined stay in it.",
-                confirm_label="Cancel room",
-                target=str(shared_room_code(session) or ""),
-            ):
-                try:
-                    from draft_room_context import leave_shared_draft_room
-
-                    leave_shared_draft_room(session)
-                    session.pop("live_draft_room", None)
-                    session["_live_draft_lobby_left"] = True
-                except ImportError:
-                    pass
-        if session.pop("_live_draft_join_code_copied", None):
-            pass
-
-
 def render_shared_draft_ready_card(
     st: Any,
     session: dict[str, Any],
@@ -803,24 +714,162 @@ def render_shared_draft_ready_card(
                 f"**{distinct}** distinct owner(s) — need **2** before starting (Phase 1)."
             )
 
+        countdown_room = room
+        if isinstance(authority, dict) and isinstance(authority.get("room"), dict):
+            countdown_room = authority["room"]  # the stored room: same countdown for every manager
+        if _render_start_countdown(st, session, countdown_room, is_host=is_host, on_start=on_start):
+            return
         if is_host:
             st.info(
                 "Press **Start Live Draft** when all required participants have joined and claimed their teams."
             )
+            delay = _start_delay_picker(st, session, disabled=start_disabled)
             st.button(
                 "Start Live Draft",
                 type="primary",
                 key="live_draft_lobby_start_btn",
                 disabled=start_disabled,
                 help=start_help or None,
-                on_click=on_start,
+                on_click=on_start if not delay else _schedule_countdown_click,
+                args=() if not delay else (session, delay),
                 use_container_width=True,
                 icon=_icons.START,
             )
+            err = session.pop("_shared_start_countdown_error", "")
+            if err:
+                st.error(err)
         else:
             st.warning("Waiting for commissioner to start the draft.")
             if start_help:
                 st.caption(start_help)
+
+
+def _start_delay_picker(st: Any, session: dict[str, Any], *, disabled: bool) -> int:
+    try:
+        from shared_draft_start_countdown import OPTION_LABELS, OPTIONS
+    except ImportError:
+        return 0
+    choice = st.selectbox("Start", OPTIONS, format_func=lambda v: OPTION_LABELS.get(v, str(v)),
+                          key="live_draft_start_delay", disabled=disabled,
+                          help="Every manager sees the same countdown; the draft starts when it reaches zero.")
+    return int(choice or 0)
+
+
+def _schedule_countdown_click(session: dict[str, Any], seconds: int) -> None:
+    from shared_draft_start_countdown import schedule_start_countdown
+
+    ok, msg = schedule_start_countdown(session, seconds)
+    if not ok:
+        session["_shared_start_countdown_error"] = msg
+
+
+def _cancel_countdown_click(session: dict[str, Any]) -> None:
+    from shared_draft_start_countdown import cancel_start_countdown
+
+    ok, msg = cancel_start_countdown(session)
+    if not ok:
+        session["_shared_start_countdown_error"] = msg
+
+
+def _render_start_countdown(st: Any, session: dict[str, Any], room: dict[str, Any], *, is_host: bool,
+                            on_start: Callable[[], None] | None) -> bool:
+    """The live countdown, if one is scheduled. True when it was drawn (no Start button then)."""
+    try:
+        from shared_draft_start_countdown import (
+            cancel_start_countdown,
+            countdown_html,
+            countdown_state,
+            should_fire_start,
+            start_gave_up,
+        )
+    except ImportError:
+        return False
+    state = countdown_state(room)
+    if state is None:
+        return False
+    if not state["expired"]:
+        try:
+            import streamlit.components.v1 as components
+
+            components.html(countdown_html(state["remaining"]), height=78)
+        except Exception:
+            st.markdown(f"### Draft starts in {int(state['remaining']) + 1}s")
+        if is_host:
+            st.button("Cancel countdown", key="live_draft_cancel_countdown", on_click=_cancel_countdown_click,
+                      args=(session,), use_container_width=True)
+            err = session.pop("_shared_start_countdown_error", "")
+            if err:
+                st.error(err)
+        else:
+            st.caption("The commissioner started the countdown. The draft begins for everyone at zero.")
+        _countdown_watch(st, session, room, is_host=is_host, on_start=on_start)
+        return True
+    if is_host and on_start is not None:
+        blocked, why = start_button_disabled(session)
+        if not blocked and start_gave_up(session, room):
+            blocked, why = True, "the room kept changing. Press Start again."
+        if blocked:  # e.g. a manager left during the countdown
+            cancel_start_countdown(session)
+            session["_shared_start_countdown_error"] = f"The draft did not start: {why or 'the room is not ready.'}"
+            st.rerun()
+        if should_fire_start(session, room, is_host=True):
+            on_start()  # the existing Start path
+            st.rerun()
+
+        st.info("Starting the draft…")
+        _retry_start_watch(st, session)
+        return True
+    st.info("Starting the draft — waiting for the commissioner's room…")
+    return True
+
+
+def _retry_start_watch(st: Any, session: dict[str, Any]) -> None:
+    """Re-draw the lobby when the next try is due (a start that lost a race to another save)."""
+    from shared_draft_start_countdown import FIRED_KEY, RETRY_AFTER_SEC
+
+    due = float((session.get(FIRED_KEY) or {}).get("at") or 0) + RETRY_AFTER_SEC
+
+    @st.fragment(run_every=1.0)
+    def _tick() -> None:
+        import time as _time
+
+        if _time.time() >= due:
+            st.rerun()
+
+    _tick()
+
+
+def _countdown_watch(st: Any, session: dict[str, Any], room: dict[str, Any], *, is_host: bool,
+                     on_start: Callable[[], None] | None) -> None:
+    """Re-draw the lobby when the countdown reaches zero (the browser display is cosmetic)."""
+    try:
+        from shared_draft_start_countdown import countdown_state
+    except ImportError:
+        return
+    starts_at = float((countdown_state(room) or {}).get("starts_at") or 0)
+
+    # One check when the countdown reaches zero, not one every second: a click on Cancel, Leave or chat that arrived while
+    # a timed fragment run was in flight could be lost (browser QA 2026-12-10/11: Cancel room during a 60 s countdown
+    # did not take, and the room started later). The visible countdown runs in the browser and needs no rerun.
+    @st.fragment(run_every=countdown_check_interval(starts_at))
+    def _tick() -> None:
+        import time as _time
+
+        if starts_at and _time.time() >= starts_at:
+            st.rerun()  # full run: the card above now takes the expired branch
+
+    _tick()
+
+
+def countdown_check_interval(starts_at: float, now: float | None = None) -> float:
+    """Seconds until the lobby should check again: at zero (plus a moment), never more often than every 0.5 s, and
+    once a second after zero until the expired branch has taken over."""
+    import time as _time
+
+    remaining = float(starts_at or 0) - (_time.time() if now is None else float(now))
+    if not starts_at or remaining <= 0:
+        return 1.0
+    return max(0.5, remaining + 0.2)
 
 
 def render_solo_draft_ready_card(

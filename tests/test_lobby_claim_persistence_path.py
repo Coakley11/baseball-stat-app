@@ -202,8 +202,8 @@ class TwoSessionLobbyClaimPathTests(unittest.TestCase):
 
         real_invalidate = invalidate_shared_room_document_cache
 
-        def _invalidate_with_get_cache(session, room_code=""):
-            real_invalidate(session, room_code)
+        def _invalidate_with_get_cache(session, room_code="", **kw):
+            real_invalidate(session, room_code, **kw)
             self.host_cache.clear()
 
         with mock.patch(

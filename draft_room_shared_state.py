@@ -10,6 +10,7 @@ import copy
 import json
 import random
 import string
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -659,6 +660,16 @@ def preserve_shared_room_timer_authority(
     return outgoing
 
 
+WRITE_ID_KEY = "write_id"
+
+
+def stamp_shared_room_write(document: dict[str, Any]) -> dict[str, Any]:
+    """Give a document about to be stored its own id, so a later save can tell which copy it was based on (chat and
+    presence saves keep the board ``revision``)."""
+    document[WRITE_ID_KEY] = uuid.uuid4().hex
+    return document
+
+
 def preserve_shared_room_sidecars(
     outgoing: dict[str, Any],
     existing: dict[str, Any] | None,
@@ -698,6 +709,7 @@ class SharedRoomStore(Protocol):
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        exact: bool = False,
     ) -> tuple[bool, dict[str, Any] | None]: ...
 
 
@@ -812,9 +824,11 @@ class LocalFileSharedRoomStore:
             return None
         if not isinstance(raw, dict):
             return None
+        chat_raw = raw.get("chat") if isinstance(raw.get("chat"), dict) else None
         head = {
             "room_code": str(raw.get("room_code") or room_code).upper(),
             "revision": int(raw.get("revision") or 1),
+            "chat_revision": int(chat_raw.get("chat_revision") or 0) if chat_raw is not None else None,
             "status": str(raw.get("status") or ""),
             "updated_at": str(raw.get("updated_at") or ""),
         }
@@ -868,7 +882,7 @@ class LocalFileSharedRoomStore:
                 existing = raw if isinstance(raw, dict) else None
             except (OSError, json.JSONDecodeError):
                 existing = None
-        payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing))
+        payload = stamp_shared_room_write(sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing)))
         payload["_storage_backend"] = "local_file"
         self.root.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True))
@@ -879,8 +893,10 @@ class LocalFileSharedRoomStore:
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        exact: bool = False,
     ) -> tuple[bool, dict[str, Any] | None]:
-        """Optimistic concurrency — refuse stale writes.
+        """Optimistic concurrency — refuse stale writes. ``exact`` also refuses when only chat or presence was
+        saved since the caller's copy (a chat change cannot be merged into other chat changes).
 
         The check and the write happen under one cross-process lock. Host and guest
         run in separate server processes; without it a timer-lease renewal could pass
@@ -895,6 +911,8 @@ class LocalFileSharedRoomStore:
                 return True, self._save_unlocked(document)
             current_rev = int(current.get("revision") or 0)
             if expected_revision is not None and current_rev != int(expected_revision):
+                return False, current
+            if exact and current.get(WRITE_ID_KEY) != document.get(WRITE_ID_KEY):
                 return False, current
             return True, self._save_unlocked(preserve_shared_room_sidecars(document, current))
 
@@ -1083,7 +1101,16 @@ def peek_shared_room_document_cache(
     return doc if isinstance(doc, dict) else None
 
 
-def invalidate_shared_room_document_cache(session: dict[str, Any] | None, room_code: str = "") -> None:
+def invalidate_shared_room_document_cache(session: dict[str, Any] | None, room_code: str = "", *, session_only: bool = False) -> None:
+    """session_only: drop what this session remembers, and keep the waiting room read less than a second ago for the whole
+    server. Drawing the lobby asks for that several times per run; every write on this server still drops it."""
+    try:
+        from draft_room_supabase_store import forget_waiting_rooms
+
+        if not session_only:
+            forget_waiting_rooms()
+    except ImportError:
+        pass
     if not isinstance(session, dict):
         return
     code = str(room_code or "").strip().upper()
@@ -1468,6 +1495,10 @@ def commit_shared_room_pick(
         refusal = room_pick_write_refusal(session, current, live_room)
     except ImportError:
         refusal = ""
+    stored_status = str(current.get("status") or "").strip().lower()
+    if stored_status in ("deleted", "ended", "closed") or current.get("deletion_generation"):
+        # A cancelled or deleted room stays closed: no other tab, old countdown or late pick may reopen it.
+        refusal = "room_closed"
     if refusal:
         # One check for every caller (pick, auto-pick, status): nothing is written, and the stored
         # room is handed back as on a conflict so the caller shows the authoritative state.

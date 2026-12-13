@@ -83,6 +83,57 @@ def _target_app() -> None:
         st.session_state["ran"].append(target)
 
 
+def _on_confirm_app() -> None:
+    import streamlit as st
+
+    from ui_confirm import confirm_destructive_action
+
+    st.session_state.setdefault("ran", 0)
+    st.session_state.setdefault("seen_at_top", [])
+    # What the page body sees first, before anything else is drawn: the action has already run.
+    st.session_state["seen_at_top"].append(st.session_state["ran"])
+
+    def act() -> None:
+        st.session_state["ran"] += 1
+
+    returned = confirm_destructive_action(st, key="t", label="Cancel room", warning="Really?",
+                                          confirm_label="Cancel it", on_confirm=act)
+    st.session_state["returned"] = returned
+
+
+class OnConfirmTests(unittest.TestCase):
+    """on_confirm runs the action in the Confirm click itself (Shared lobby countdown race, browser QA 2026-12-12)."""
+
+    def setUp(self) -> None:
+        import ui_confirm
+
+        ui_confirm._PENDING.clear()
+
+    def _button(self, at: AppTest, label: str):
+        return next(b for b in at.button if b.label == label)
+
+    def test_the_action_runs_in_the_click_before_the_page_and_only_once(self) -> None:
+        at = AppTest.from_function(_on_confirm_app, default_timeout=60)
+        at.run()
+        self._button(at, "Cancel room").click().run()
+        self.assertEqual(at.session_state["ran"], 0)
+        self._button(at, "Cancel it").click().run()
+        self.assertEqual(at.session_state["ran"], 1)
+        self.assertEqual(at.session_state["seen_at_top"][-1], 1)  # done before the page body started
+        self.assertFalse(at.session_state["returned"])
+        at.run()
+        self.assertEqual(at.session_state["ran"], 1)
+        self.assertEqual([b.label for b in at.button], ["Cancel room"])
+
+    def test_cancel_never_runs_it(self) -> None:
+        at = AppTest.from_function(_on_confirm_app, default_timeout=60)
+        at.run()
+        self._button(at, "Cancel room").click().run()
+        self._button(at, "Cancel").click().run()
+        at.run()
+        self.assertEqual(at.session_state["ran"], 0)
+
+
 class IsolationTests(unittest.TestCase):
     def setUp(self) -> None:
         import ui_confirm
@@ -141,7 +192,7 @@ class CallSitesTests(unittest.TestCase):
         sites = {
             "streamlit_app.py": ('key="draft_room_reset_simulator_btn"', 'key="draft_room_delete_live_draft_btn"'),
             "draft_ui_multiplayer.py": ('key="shared_draft_leave_btn"',),
-            "live_draft_setup_ui.py": ('key="live_draft_lobby_cancel_btn"',),
+            "shared_lobby_exit.py": ('key="shared_lobby_cancel"', 'key="shared_lobby_leave"'),
             "live_draft_chat_ui.py": ('key="ld_chat_delete_btn"',),
         }
         for name, keys in sites.items():

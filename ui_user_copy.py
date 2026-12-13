@@ -67,6 +67,10 @@ SHARED_LEAGUE_SAVED = (
     "**{league}** saved. Your team: **{team}**. "
     "You can invite managers from the league panel."
 )
+SHARED_LEAGUE_SAVED_FROM_ROOM = (
+    "**{league}** saved. Your team: **{team}**. "
+    "Everyone who drafted in this room is already a member: no invitation needed."
+)
 SHARED_LEAGUE_LOCAL_ONLY = (
     "League saved on this device. Online sync did not confirm — "
     "other devices may not see it yet."
@@ -191,10 +195,12 @@ def format_save_status_banner(status: dict[str, Any]) -> tuple[str, str, bool]:
     return label, warning, False
 
 
-def format_shared_league_success(*, league_label: str, my_team: str) -> str:
+def format_shared_league_success(*, league_label: str, my_team: str, from_shared_room: bool = False) -> str:
     league = str(league_label or "League").strip() or "League"
     team = str(my_team or "—").strip() or "—"
-    return SHARED_LEAGUE_SAVED.format(league=league, team=team)
+    # A Shared Live Draft's managers become members automatically; other leagues still invite.
+    template = SHARED_LEAGUE_SAVED_FROM_ROOM if from_shared_room else SHARED_LEAGUE_SAVED
+    return template.format(league=league, team=team)
 
 
 def all_user_copy_constants() -> dict[str, str]:

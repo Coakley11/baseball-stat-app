@@ -161,6 +161,7 @@ def _participant_owner_fields(meta: dict[str, Any], *, participant_id: str = "")
     user_id = str(
         meta.get("account_user_id") or meta.get("user_id") or ""
     ).strip()
+    verified = bool(user_id)  # an account id from the room's own participant record, not a fallback below
     # Prefer suite/local identity keys over bare Auth participant ids when present.
     if not user_id and external:
         user_id = f"user:{external}"
@@ -171,6 +172,7 @@ def _participant_owner_fields(meta: dict[str, Any], *, participant_id: str = "")
         "external_id": external,
         "email": email,
         "display_name": display or email or external or pid,
+        "verified_account": "1" if verified else "",
     }
 
 
@@ -324,6 +326,19 @@ def save_live_draft_shared_league_context(
         host_error = room_host_creation_error(session, shared_code)
         if host_error:
             raise ValueError(host_error)
+        # Never create this room's league twice: a stale tab, a refreshed or reconnected session, or a second
+        # confirm must not write over the official league (rosters after trades, settings, commissioner).
+        # Checked in the store before anything is saved; the write below is insert-only for the same reason.
+        from fantasy_shared_league_authz import LOAD_ERROR, LOAD_FOUND, checked_load
+        from fantasy_shared_league_store import SharedLeagueAlreadyExists, SharedLeagueCreateUnverified
+        from shared_draft_identity import league_for_room as _league_for_room
+
+        _room_lid = _league_for_room(session, shared_code)
+        _status, _stored = checked_load(_room_lid, fresh=True)
+        if _status == LOAD_FOUND:
+            raise SharedLeagueAlreadyExists(_room_lid)
+        if _status == LOAD_ERROR:
+            raise SharedLeagueCreateUnverified("Could not confirm that this draft's Shared League does not exist yet.")
     if shared_code:
         # This room's own entry (or a new room-<code> entry), never another room's entry with the
         # same picks: that overwrote a different saved draft (QA 2026-11-05).
@@ -470,11 +485,23 @@ def save_live_draft_shared_league_context(
                 meta["commissioner_user_id"] = commissioner
                 context["metadata"] = meta
                 context = upsert_league_context(session, context)
-            # Non-commissioner Live Draft seats stay reserved/unclaimed until invite Accept.
-            from fantasy_league_team_ownership import reserve_team_for_invite_claim
+            # Owner 2026-12-11: every manager who played this Shared Live Draft with a verified account becomes a member of
+            # its league straight away (no invite, no second claim). Seats without a verified account (none for human
+            # managers; computer teams are never claimed seats) stay reserved for an invite, as before.
+            from fantasy_league_team_ownership import assign_participant_team_owner, reserve_team_for_invite_claim
 
             for team, owner in owner_map.items():
                 if team == my_team:
+                    continue
+                if owner.get("verified_account") and str(owner.get("user_id") or "").strip():
+                    context = assign_participant_team_owner(
+                        context,
+                        team,
+                        user_id=str(owner.get("user_id") or "").strip(),
+                        email=str(owner.get("email") or "").strip(),
+                        display_name=str(owner.get("display_name") or "").strip(),
+                        external_id=str(owner.get("external_id") or "").strip(),
+                    )
                     continue
                 context = reserve_team_for_invite_claim(
                     context,
@@ -510,10 +537,14 @@ def save_live_draft_shared_league_context(
     try:
         from fantasy_shared_league_store import push_league_context_to_shared
 
-        pushed = push_league_context_to_shared(session, context)
+        pushed = push_league_context_to_shared(session, context, create_only=bool(shared_code))
         if not isinstance(pushed, dict):
             shared_push_error = "the shared league store returned nothing"
     except (ImportError, RuntimeError, OSError, ValueError) as exc:
+        from fantasy_shared_league_store import SharedLeagueAlreadyExists, SharedLeagueCreateUnverified
+
+        if isinstance(exc, (SharedLeagueAlreadyExists, SharedLeagueCreateUnverified)):
+            raise  # another request created it first (or it could not be checked): nothing was written to it
         shared_push_error = f"{type(exc).__name__}: {exc}"
 
     context = get_league_context(session, league_context_id) or context
