@@ -72,7 +72,9 @@ def _finished_live_draft(dev: Device, *, handoff: bool) -> None:
         }
 
 
-class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
+class SimulatorSetupBase(CloudRestoreHarness):
+    """Shared steps; the AppTests are split one per file so each stays under the per-file suite limit (240 s on the VM)."""
+
     def setUp(self) -> None:
         self.start_cloud()
 
@@ -104,7 +106,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
             dev.go("Draft Room Simulator")
         return dev
 
-    def test_setup_survives_navigation_refresh_and_sign_in(self) -> None:
+    def _test_setup_survives_navigation_refresh_and_sign_in(self) -> None:
         dell = self._set_up()
         dell.pick("Aaron Judge")
         self._assert_setup(dell, "after a pick")
@@ -140,7 +142,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         board = dev.state().get("draft_room_table")
         self.assertEqual(list(dict.fromkeys(board["Team"].tolist())), LIVE_TEAMS, where)
 
-    def test_finished_live_draft_stays_current_until_a_previous_board_is_restored(self) -> None:
+    def _test_finished_live_draft_stays_current_until_a_previous_board_is_restored(self) -> None:
         # Owner rules 2026-12-12: the finished Live Draft is the current Simulator board (the user's mock is
         # kept in Previous Boards); after the user restores that mock, the Live Draft never re-takes it.
         dell = self._set_up()
@@ -176,7 +178,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self.assertEqual(phone.state()[LEAGUE_KEY]["contexts"][f"archive:{ROOM_ID}"]["my_team_name"], "Team C")
         self.assertEqual(phone.state()[LEAGUE_KEY]["active_league_context_id"], league["active_league_context_id"])
 
-    def test_a_users_board_is_not_labelled_a_version_of_the_live_draft(self) -> None:
+    def _test_a_users_board_is_not_labelled_a_version_of_the_live_draft(self) -> None:
         # An older handoff record for this Live Draft: the user's new 4-team board, whose pick 1 equals the
         # Live Draft's, read as "Hypothetical mock draft based on your Live Draft — 1 kept, 5 undone".
         dell = self._set_up()
@@ -186,7 +188,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self._assert_setup(dell, "after a pick")
         self.assertIn("Aaron Judge", dell.board())
 
-    def test_reset_keeps_an_older_guest_room_off_the_new_board(self) -> None:
+    def _test_reset_keeps_an_older_guest_room_off_the_new_board(self) -> None:
         # QA 2026-12-13 (qa.other): set up, Reset Draft Room Simulator, log picks; an older 2-team Shared
         # Draft the account joined as a guest (finished in another browser, never in this session) then
         # mirrored over the board as "Hypothetical mock draft ... 24 undone", with 2 teams x 20 rounds.
@@ -217,7 +219,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self._assert_setup(phone, "sign in")
         self.assertEqual(phone.board(), ["Aaron Judge", "Mike Trout"])
 
-    def test_delete_reset_set_up_save_then_refresh_keeps_names_and_label(self) -> None:
+    def _test_delete_reset_set_up_save_then_refresh_keeps_names_and_label(self) -> None:
         # QA 2026-12-13 probe order: the board is a finished guest Live Draft (2 teams); Delete Live Draft
         # Room draft; Reset; Number of Teams 4; Team Names; Your Team QA North; Save; picks; refresh.
         # The account copy came back with room_team_names '' (Your Team "Team 1"), and the new board read as
@@ -264,7 +266,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         phone = self._open_simulator(self.device("phone").run())
         self._assert_setup(phone, "sign in with blank saved names")
 
-    def test_setup_then_delete_then_reset_builds_the_new_board_from_league_setup(self) -> None:
+    def _test_setup_then_delete_then_reset_builds_the_new_board_from_league_setup(self) -> None:
         # QA 2026-12-13 conv_flow order: on a Live-Draft-based mock (2 teams), set League setup to 4 teams x
         # 3 rounds (QA names, QA North); Delete Live Draft Room draft; Reset Draft Room Simulator; picks.
         # The board came back "2 teams x 20 rounds, YOUR NEXT PICK Daniel": the ownership scrub that follows
@@ -301,7 +303,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
             self.assertEqual(len(dev.state()["draft_room_table"]), 12, where)
             self.assertEqual(dev.board(), ["Aaron Judge", "Corbin Carroll", "Juan Soto"], where)
 
-    def test_reset_on_a_2x20_board_builds_the_4x14_league_setup(self) -> None:
+    def _test_reset_on_a_2x20_board_builds_the_4x14_league_setup(self) -> None:
         # QA 2026-12-13: League setup read 4 teams x 14 rounds (QA names, QA North) on top of an existing
         # 2 x 20 board; Reset Draft Room Simulator gave "PICKS 0/40 · 2 teams x 20 rounds".
         dell = _seed_league(self.device("dell")).run()
@@ -322,7 +324,7 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
             self.assertEqual(len(dev.state()["draft_room_table"]), 56, where)  # 4 x 14
             self.assertEqual(dev.board(), [], where)
 
-    def test_another_account_never_adopts_this_accounts_setup(self) -> None:
+    def _test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
         dell.go("Historical Explorer")
 
@@ -335,5 +337,6 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         self.assertNotIn("simulator_setup_teams", other.state())
 
 
-if __name__ == "__main__":
-    unittest.main()
+class SimulatorSetupThroughTheApp(SimulatorSetupBase, unittest.TestCase):
+    def test_setup_survives_navigation_refresh_and_sign_in(self) -> None:
+        self._test_setup_survives_navigation_refresh_and_sign_in()
