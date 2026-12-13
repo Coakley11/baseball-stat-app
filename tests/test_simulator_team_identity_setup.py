@@ -558,3 +558,80 @@ class DraftAssistantReadsTheRestoredBoardAtOnce(unittest.TestCase):
         # Identical to a fresh read of the restored state (nothing kept from the Live Draft board).
         fresh = {k: _copy.deepcopy(v) for k, v in s.items() if not k.startswith("_") or k.startswith("_suite")}
         self.assertEqual(after, self._read(fresh))
+
+
+class BlankTeamNamesNeverReplaceTheUsersSetup(unittest.TestCase):
+    """QA 2026-12-13: the account copy ended with room_team_names '' and simulator_setup_teams
+    ['Team 1'..'Team 4'], so a refresh showed "Team 1"."""
+
+    def test_blank_names_do_not_overwrite_the_recorded_setup(self) -> None:
+        from simulator_team_selection import remember_simulator_setup
+
+        s = _user_setup_session()
+        s["room_team_names"] = ""
+        self.assertEqual(remember_simulator_setup(s), SIM_TEAMS)
+        self.assertEqual(s[SIMULATOR_SETUP_KEY], SIM_TEAMS)
+        fresh = {"room_team_names": "", "room_team_count": 4}
+        remember_simulator_setup(fresh)
+        self.assertNotIn(SIMULATOR_SETUP_KEY, fresh)
+
+    def test_blank_or_missing_names_come_back_from_the_recorded_setup(self) -> None:
+        from simulator_team_selection import restore_blank_setup_names
+
+        for names in ("", "  \n ", None):
+            s = {"room_team_count": 4, SIMULATOR_SETUP_KEY: list(SIM_TEAMS), SIMULATOR_TEAM_KEY: "QA North"}
+            if names is not None:
+                s["room_team_names"] = names
+            self.assertTrue(restore_blank_setup_names(s))
+            self.assertEqual(s["room_team_names"], "\n".join(SIM_TEAMS))
+            self.assertEqual(resolve_simulator_team(s, SIM_TEAMS), ("QA North", ""))
+        typed = {"room_team_names": "A\nB", "room_team_count": 2, SIMULATOR_SETUP_KEY: list(SIM_TEAMS)}
+        self.assertFalse(restore_blank_setup_names(typed))
+        self.assertEqual(typed["room_team_names"], "A\nB")
+        self.assertFalse(restore_blank_setup_names({"room_team_names": "", "room_team_count": 4}))
+
+
+class ProvenanceAfterTheUserMovesOn(unittest.TestCase):
+    """QA 2026-12-13: after Delete Live Draft and Reset, a new 4-team board read as "Hypothetical mock draft
+    based on your Live Draft — 1 kept, 3 changed, 24 undone" (an older 2-team Live Draft's handoff record)."""
+
+    def _session(self) -> dict:
+        board = build_snake_board(SIM_TEAMS, rounds=3)
+        for pick, name in {1: "Aaron Judge", 2: "Mike Trout", 3: "Corbin Carroll", 4: "Kyle Tucker"}.items():
+            board.loc[board["Pick"] == pick, "Player"] = name
+        handoff = {"user_id": "user:qa-other", "workspace_id": "qa.other", "draft_room_id": "8SEBT5",
+                   "status": "complete", "board_signature": "x", "at": "2026-12-12T18:05:00+00:00",
+                   "original_picks": {str(i + 1): n for i, n in enumerate((LIVE_PICKS * 5)[:28])}}
+        return {**_auth(), "simulator_live_handoff": handoff, "draft_room_table": board}
+
+    def _kind(self, s: dict) -> str:
+        from simulator_board_edit import board_provenance
+
+        return board_provenance(s)["kind"]
+
+    def test_before_any_move_the_old_label_logic_applies(self) -> None:
+        self.assertEqual(self._kind(self._session()), "hypothetical")  # what QA saw: teams unknown, picks overlap
+
+    def test_after_reset_or_deleting_the_live_draft_the_board_is_its_own(self) -> None:
+        from simulator_board_history import note_live_draft_superseded
+
+        for reason in ("reset_simulator_board", "delete_live_draft", "delete_active_draft"):
+            s = self._session()
+            note_live_draft_superseded(s, reason=reason)
+            self.assertEqual(self._kind(s), "other", reason)
+
+    def test_a_later_live_draft_mirror_is_labelled_again(self) -> None:
+        from simulator_board_history import after_live_board_mirror, note_live_draft_superseded
+
+        s = self._session()
+        note_live_draft_superseded(s, reason="reset_simulator_board")
+        s["draft_room_table"] = _board_with(LIVE_TEAMS, LIVE_PICKS)
+        after_live_board_mirror(s, _completed_room())
+        self.assertEqual(self._kind(s), "live_draft")
+
+
+def _board_with(teams, picks) -> pd.DataFrame:
+    board = build_snake_board(teams, rounds=2)
+    for i, name in enumerate(picks):
+        board.loc[board["Pick"] == i + 1, "Player"] = name
+    return board

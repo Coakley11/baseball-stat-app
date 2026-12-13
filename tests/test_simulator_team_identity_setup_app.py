@@ -11,6 +11,7 @@ board (owner rules 2026-12-12), and never re-takes it afterwards. Slow by design
 from __future__ import annotations
 
 import copy
+import json
 import unittest
 
 from tests.cloud_restore_harness import CloudRestoreHarness, Device
@@ -215,6 +216,53 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         phone = self._open_simulator(self.device("phone").run())
         self._assert_setup(phone, "sign in")
         self.assertEqual(phone.board(), ["Aaron Judge", "Mike Trout"])
+
+    def test_delete_reset_set_up_save_then_refresh_keeps_names_and_label(self) -> None:
+        # QA 2026-12-13 probe order: the board is a finished guest Live Draft (2 teams); Delete Live Draft
+        # Room draft; Reset; Number of Teams 4; Team Names; Your Team QA North; Save; picks; refresh.
+        # The account copy came back with room_team_names '' (Your Team "Team 1"), and the new board read as
+        # "Hypothetical mock draft based on your Live Draft".
+        dell = _seed_league(self.device("dell"))
+        rows = _live_rows()[:4]
+        for row, team in zip(rows, ["Daniel", "Team B", "Team B", "Daniel"]):
+            row["Team"] = row["Fantasy Team"] = team
+        dell.at.session_state["live_draft_room"] = {
+            "draft_room_id": "8SEBT5", "status": "complete", "teams": ["Daniel", "Team B"], "pool": None,
+            "config": {"your_team": "Team B", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
+            "draft_board": rows, "meta": {"sync": {"revision": 9, "updated_at": 1765530000.0}},
+            "live_draft_completion_record": {"completed_at": "2026-12-12T18:00:00+00:00"},
+        }
+        dell.run()
+        self.assertEqual(dell.board(), LIVE_PICKS[:4])  # the finished Live Draft is the current board
+        for key in ("draft_room_delete_live_draft_btn", "draft_room_reset_simulator_btn"):
+            dell.at.button(key=f"{key}__ask_btn").click().run()
+            dell.at.button(key=f"{key}__yes_btn").click().run()
+            self.assertFalse(dell.at.exception, key)
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        dell.click("Save Draft Board Now")
+        dell.pick("Aaron Judge")  # equals the old Live Draft's pick 1
+        dell.pick("Mike Trout")
+        self._assert_setup(dell, "set up after reset")
+        self.assertEqual(dell.board(), ["Aaron Judge", "Mike Trout"])
+
+        refreshed = self._open_simulator(self.device("dell-refresh").run())
+        self._assert_setup(refreshed, "refresh")
+        self.assertEqual(refreshed.board(), ["Aaron Judge", "Mike Trout"])
+
+        # Even when the saved team names arrive blank (what QA found), the user's names come back.
+        row = self.store._read()
+        full = row[self.cloud_key]["metrics"]["full_session"]
+        full["room_team_names"] = ""
+        for block in (full.get("draft_room_state") or {}, (full.get("page_filter_state") or {}).get(
+                "Draft Room Simulator") or {}):
+            if "room_team_names" in block:
+                block["room_team_names"] = ""
+        self.store.path.write_text(json.dumps(row, default=str), encoding="utf-8")
+        self.wipe_local_disk()
+        phone = self._open_simulator(self.device("phone").run())
+        self._assert_setup(phone, "sign in with blank saved names")
 
     def test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
