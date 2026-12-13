@@ -264,6 +264,43 @@ class SimulatorSetupThroughTheApp(CloudRestoreHarness, unittest.TestCase):
         phone = self._open_simulator(self.device("phone").run())
         self._assert_setup(phone, "sign in with blank saved names")
 
+    def test_setup_then_delete_then_reset_builds_the_new_board_from_league_setup(self) -> None:
+        # QA 2026-12-13 conv_flow order: on a Live-Draft-based mock (2 teams), set League setup to 4 teams x
+        # 3 rounds (QA names, QA North); Delete Live Draft Room draft; Reset Draft Room Simulator; picks.
+        # The board came back "2 teams x 20 rounds, YOUR NEXT PICK Daniel": the ownership scrub that follows
+        # a Reset (empty board, no fingerprint) also cleared League setup.
+        dell = _seed_league(self.device("dell"))
+        rows = _live_rows()[:4]
+        for row, team in zip(rows, ["Daniel", "Team B", "Team B", "Daniel"]):
+            row["Team"] = row["Fantasy Team"] = team
+        dell.at.session_state["live_draft_room"] = {
+            "draft_room_id": "8SEBT5", "status": "complete", "teams": ["Daniel", "Team B"], "pool": None,
+            "config": {"your_team": "Team B", "picks_per_team": 2, "rounds": 2, "scoring_type": "5x5 Roto"},
+            "draft_board": rows, "meta": {"sync": {"revision": 9, "updated_at": 1765530000.0}},
+            "live_draft_completion_record": {"completed_at": "2026-12-12T18:00:00+00:00"},
+        }
+        dell.run()
+        dell.at.button(key="sim_add_round_full_btn").click().run()
+        dell.pick("Mike Trout")  # a hypothetical mock based on the Live Draft
+        dell.at.number_input(key="room_team_count").set_value(4).run()
+        dell.at.number_input(key="room_rounds").set_value(3).run()
+        dell.at.text_area(key="room_team_names").set_value("\n".join(SIM_TEAMS)).run()
+        dell.at.selectbox(key="room_your_team").select("QA North").run()
+        for key in ("draft_room_delete_live_draft_btn", "draft_room_reset_simulator_btn"):
+            dell.at.button(key=f"{key}__ask_btn").click().run()
+            dell.at.button(key=f"{key}__yes_btn").click().run()
+            self.assertFalse(dell.at.exception, key)
+        board = dell.state()["draft_room_table"]
+        self.assertEqual(len(board), 12)  # 4 teams x 3 rounds
+        for player in ("Aaron Judge", "Corbin Carroll", "Juan Soto"):
+            dell.pick(player)
+        for dev, where in ((dell, "after reset and picks"),
+                           (self._open_simulator(self.device("dell-refresh").run()), "refresh")):
+            self._assert_setup(dev, where)
+            self.assertEqual(int(dev.at.number_input(key="room_rounds").value), 3, where)
+            self.assertEqual(len(dev.state()["draft_room_table"]), 12, where)
+            self.assertEqual(dev.board(), ["Aaron Judge", "Corbin Carroll", "Juan Soto"], where)
+
     def test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
         dell.go("Historical Explorer")

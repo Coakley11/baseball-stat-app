@@ -635,3 +635,17 @@ def _board_with(teams, picks) -> pd.DataFrame:
     for i, name in enumerate(picks):
         board.loc[board["Pick"] == i + 1, "Player"] = name
     return board
+
+
+class ResetKeepsLeagueSetup(unittest.TestCase):
+    def test_board_fingerprint_scrub_keeps_setup_and_account_change_clears_it(self) -> None:
+        from live_draft_navigation import clear_private_baseball_simulator_runtime
+
+        for reason, kept in (("missing_current_board_fingerprint", True), ("mismatch_board_fingerprint", True),
+                             ("mismatch_workspace_id", False), ("auth_sign_out", False),
+                             ("legacy_unowned_board_rejected", False)):
+            s = _user_setup_session()
+            clear_private_baseball_simulator_runtime(s, reason=reason)
+            self.assertNotIn("draft_room_table", s, reason)
+            for key in ("room_team_names", "room_team_count", "room_rounds", SIMULATOR_SETUP_KEY):
+                self.assertEqual(key in s, kept, (reason, key))
