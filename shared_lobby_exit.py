@@ -227,6 +227,30 @@ def leave_waiting_shared_room(session: Any, *, st: Any = None) -> dict[str, Any]
     return {"ok": True, "message": "", "room_code": code}
 
 
+EXIT_ERROR_KEY = "_shared_lobby_exit_error"
+
+
+def _exit_on_confirm(session: Any, st: Any, action: Any, code: str) -> None:
+    """Confirm's on_click: cancel or leave now, before the page runs again.
+
+    It used to run in the next page run, and lost to the start countdown there: the lobby card, drawn above the exit
+    buttons, started the draft at zero and the confirmed cancel was never reached (browser QA 2026-12-12: Cancel room
+    confirmed 0.7 s before zero; the draft started and auto-picked to the end). A refusal (the draft started first) is
+    shown on the next page."""
+    if _room_code(session) != code:  # the prompt was for another room
+        return
+    result = action(session, st=st)
+    if not result.get("ok"):
+        session[EXIT_ERROR_KEY] = {"room_code": code,
+                                   "message": str(result.get("message") or "That did not work. Nothing was changed.")}
+
+
+def take_exit_error(session: Any) -> str:
+    """The refusal of the last Cancel/Leave, once."""
+    error = session.pop(EXIT_ERROR_KEY, None)
+    return str(error.get("message") or "") if isinstance(error, dict) else ""
+
+
 def render_waiting_lobby_exit(st: Any, session: Any) -> None:
     """Cancel (commissioner) or Leave (guest) for the waiting lobby; asks for confirmation first."""
     from live_draft_setup_ui import _is_room_host
@@ -235,21 +259,18 @@ def render_waiting_lobby_exit(st: Any, session: Any) -> None:
     code = _room_code(session)
     if not code:
         return
+    error = take_exit_error(session)
+    if error:
+        st.error(error)
     if _is_room_host(session):
-        confirmed = confirm_destructive_action(
+        confirm_destructive_action(
             st, key="shared_lobby_cancel", label="Cancel Shared Room", icon=ICON_CANCEL, confirm_label="Cancel room",
             warning=f"Cancel room {code} for everyone? No draft has started. Managers who joined return to setup. "
-                    "Saved drafts and leagues are not affected.", target=code)
-        action = cancel_waiting_shared_room
+                    "Saved drafts and leagues are not affected.", target=code,
+            on_confirm=lambda: _exit_on_confirm(session, st, cancel_waiting_shared_room, code))
     else:
-        confirmed = confirm_destructive_action(
+        confirm_destructive_action(
             st, key="shared_lobby_leave", label="Leave Shared Room", icon=ICON_LEAVE, confirm_label="Leave room",
             warning=f"Leave room {code} and give up your team? The room stays open for the other managers, and you "
-                    "can rejoin with the code.", target=code)
-        action = leave_waiting_shared_room
-    if not confirmed:
-        return
-    result = action(session, st=st)
-    if result.get("ok"):
-        st.rerun()
-    st.error(str(result.get("message") or "That did not work. Nothing was changed."))
+                    "can rejoin with the code.", target=code,
+            on_confirm=lambda: _exit_on_confirm(session, st, leave_waiting_shared_room, code))
