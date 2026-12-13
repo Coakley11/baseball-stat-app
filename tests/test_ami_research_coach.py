@@ -137,7 +137,7 @@ class FitTests(unittest.TestCase):
 
 class ConversationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.s = {work.OPEN_KEY: "gbl", work.WORK_KEY: {"gbl": work._record(_strategy())}}
+        self.s = {work.OPEN_KEY: "gbl", work.SELECTED_KEY: "gbl", work.WORK_KEY: {"gbl": work._record(_strategy())}}
         self.saved = [_strategy(), _strategy(so.Objectives(prioritize=["HR"]), ("Will Smith",), "gc", "Good catchers")]
         for target, value in (("ami_assistant.tools.strategy._live", (self.saved, None)), ("ami_assistant.settings_context.ami_settings", SETTINGS)):
             p = mock.patch(target, return_value=value)

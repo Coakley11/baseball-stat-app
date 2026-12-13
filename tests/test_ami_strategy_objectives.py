@@ -96,6 +96,7 @@ class Conversation(_Store):
         sp.apply_proposal(self.s, sp.pending(self.s).id)
         self.s.pop(work.WORK_KEY, None)
         work.open_strategy(self.s, "P")
+        work.select(self.s, "P")
         self.assertTrue(so.saved_for(self.s).empty())
         r = self.ask("Who should I research next?")
         self.assertNotIn("saved objectives", r.answer)

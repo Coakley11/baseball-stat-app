@@ -365,6 +365,10 @@ def _render_targets(st: Any, session: dict[str, Any], pool: Any, available: Any,
         st.markdown("**Recommended targets**")
         saved = spu.strategies(session)
         chosen = spu.selected(session, saved) if saved else None
+        if saved and chosen is None:
+            # Owner 2026-12-13: never targets for a strategy the user didn't select (not the one open in the editor).
+            st.caption("No strategy selected for the app: choose one with **Make this my selected strategy** to see "
+                       "targets for it.")
         if chosen is not None:
             general = f"General targets for my {'draft' if _drafting_now(session) else 'Global Queue'}"
             source = st.radio("Recommend for", [f"My strategy: {chosen['name']}", general], horizontal=True, key="draft_strategy_target_source")

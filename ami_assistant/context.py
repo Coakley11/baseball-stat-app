@@ -242,11 +242,11 @@ def _league_summary(session: Mapping[str, Any]) -> dict[str, Any]:
 def _strategy_summary(session: Mapping[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     """The selected Pro strategy's name, from this session's editor state (read only with ``.get``; no storage call).
     Opening another strategy in the editor does not change it (owner 2026-12-13): the selected one is named only when
-    its copy is loaded in this session, the open one only when none is selected. Sign-out clears the editor state
+    its copy is loaded in this session, and nothing when none is selected. Sign-out clears the editor state
     (draft_queue_contract.clear_queue_for_account_change) and the selection (clear_baseball_account_workspace), and the
     strategy tools re-check access, so a signed-out session has nothing to show here."""
-    open_key, work_key, selected_key = keys
-    open_id = session.get(selected_key) or session.get(open_key)
+    _open_key, work_key, selected_key = keys  # the editor's open strategy is not the selection
+    open_id = session.get(selected_key)
     recs = session.get(work_key)
     rec = recs.get(open_id) if isinstance(recs, dict) and open_id else None
     strategy = rec.get("strategy") if isinstance(rec, dict) else None

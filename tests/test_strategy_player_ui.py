@@ -119,14 +119,15 @@ class FitOnPagesTests(_Base):
         self.assertIsNone(self.judge(), "two strategies, none chosen: no guess")
         self.assertEqual(self.judge(**{ui.SELECTED_KEY: "gc"}).name, "Good catchers")
         work.open_strategy(self.s, "gbl")
-        # Owner 2026-12-13: the strategy open in the editor does not replace the selected one ...
+        # Owner 2026-12-13: the strategy open in the editor never replaces the selected one ...
         self.assertEqual(self.judge().name, "Good catchers")
-        # ... it is used only when none is selected.
+        # ... and is not used when none is selected.
         self.s.pop(ui.SELECTED_KEY)
-        self.assertEqual(self.judge().name, "Good balanced lineup")
+        self.assertIsNone(self.judge())
 
     def test_the_indicator_and_ami_agree(self) -> None:
         work.open_strategy(self.s, "gbl")
+        work.select(self.s, "gbl")
         j = self.judge()
         for player in ("Aaron Judge", "Kyle Schwarber", "Juan Soto", "Mike Trout", "Bobby Witt Jr.", "Cal Raleigh"):
             self.s.pop("_ami_assistant_conversation", None)
@@ -142,6 +143,7 @@ class FitOnPagesTests(_Base):
 
     def test_a_changed_objective_changes_the_indicator(self) -> None:
         work.open_strategy(self.s, "gbl")
+        work.select(self.s, "gbl")
         self.assertEqual(self.judge().of("Kyle Schwarber").verdict, sf.FAILS)
         work.edit(self.s, "gbl", v2.set_preferences, {"obj_require": None})
         self.assertNotEqual(self.judge().of("Kyle Schwarber").verdict, sf.FAILS)

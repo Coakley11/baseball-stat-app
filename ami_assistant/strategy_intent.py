@@ -250,9 +250,7 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
     live_ids = {str(s.get("id")) for s in strategies}
     from ami_assistant.tools import strategy as ts
 
-    selected = str(ts._open_id(session, strategies) or "")  # a deleted selection falls back to the editor's strategy
-    if selected and selected not in live_ids:
-        return None  # the open strategy was deleted elsewhere or never saved: the existing reader labels that
+    selected = str(ts._open_id(session, strategies) or "")  # "" when the selection no longer exists
     # While coaching, its own follow-ups ("add the top five", "show me more candidates", "status") stay with it.
     if re.search(r"\b(?:candidates|top (?:\d+|two|three|four|five|ten)|show (?:me )?more|status|coaching|goal)\b", q, re.I):
         try:
@@ -283,9 +281,7 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
         strategy, how = by_id[working], "conversation"
     elif selected in by_id:
         strategy, how = by_id[selected], "selected"
-    elif len(strategies) == 1:
-        strategy, how = strategies[0], "only"
-    else:
+    else:  # no valid selection: never a guess (owner 2026-12-13)
         strategy, how = None, ""
 
     generic = bool(_GENERIC_STRATEGY.search(q) or _STRATEGY_QUEUE.search(q))

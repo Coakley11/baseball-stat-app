@@ -5,8 +5,8 @@ This module is the one place answers get the *working* strategy from, so every h
 
 * ``selected`` — the account's selected Pro strategy (``draft_strategy_work.selected_id``): id, name, approach,
   category priorities. Its editor working copy when open in this session, else the saved strategy (read only, never
-  written). Opening or editing another strategy in the editor does not change it (owner 2026-12-13); with none
-  selected, the strategy open in the editor is used.
+  written). Opening or editing another strategy in the editor does not change it, and with no valid selection there
+  is no strategy (AMI asks which one; owner 2026-12-13).
 * ``objectives`` — what the strategy is *for*: the temporary coaching objective if one is active
   (``strategy_coach``), otherwise inferred from the selected strategy's name / approach / categories
   ("Good balanced lineup" → balanced). Inferred objectives are labelled as such.
@@ -63,28 +63,24 @@ def selected_record(session: Mapping[str, Any] | None) -> tuple[str, dict[str, A
     """(id, working-copy record) of the strategy the app evaluates: the account's selected strategy
     (``draft_strategy_work.selected_id``), never simply the one open in the editor (owner 2026-12-13). Its working
     copy when this session has one (unsaved edits included, as the user sees it), else the saved strategy through the
-    per-session read cache. With none selected (or the selected one gone), the strategy open in the editor."""
+    per-session read cache. ("", {}) when none is selected, it no longer exists or can't be read: never another one."""
     if not session:
         return "", {}
     import draft_strategy_work as work
 
+    sid = work.selected_id(session)
+    if not sid:
+        return "", {}
     recs = session.get(work.WORK_KEY)
-    recs = recs if isinstance(recs, dict) else {}
-    chosen = str(session.get(work.SELECTED_KEY) or "")
-    for sid in dict.fromkeys(s for s in (chosen, str(session.get(work.OPEN_KEY) or "")) if s):
-        rec = recs.get(sid)
-        if isinstance(rec, dict) and isinstance(rec.get("strategy"), dict):
-            return sid, rec
-        if sid == chosen:
-            try:
-                import draft_strategy_v2 as v2
+    rec = recs.get(sid) if isinstance(recs, dict) else None
+    if isinstance(rec, dict) and isinstance(rec.get("strategy"), dict):
+        return sid, rec
+    try:
+        import draft_strategy_v2 as v2
 
-                return sid, {"strategy": v2.get_strategy_v2(session, sid)}  # type: ignore[arg-type]
-            except Exception as exc:
-                if "no longer exists" in str(exc):
-                    continue  # the selected strategy was deleted: the editor's strategy, as with none selected
-                return "", {}  # signed out or storage unavailable: no strategy rather than another one
-    return "", {}
+        return sid, {"strategy": v2.get_strategy_v2(session, sid)}  # type: ignore[arg-type]
+    except Exception:
+        return "", {}  # deleted, signed out or storage unavailable
 
 
 def selected_strategy(session: Mapping[str, Any] | None) -> dict[str, Any]:

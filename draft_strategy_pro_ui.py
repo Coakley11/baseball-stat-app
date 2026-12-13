@@ -161,7 +161,8 @@ def selection_caption(session: dict[str, Any], saved: list[dict[str, Any]], open
         return f"Editing: **{editing}** · this is also the strategy selected for the app"
     if chosen in names:
         return f"Editing: **{editing}** · Selected for the app: **{names[chosen]}**"
-    return f"Editing: **{editing}** · No strategy selected for the app yet, so AMI and the fit indicators use this one"
+    return (f"Editing: **{editing}** · No strategy selected for the app yet: AMI asks which one you mean and no fit "
+            "indicators are shown")
 
 
 def _select(session: dict[str, Any], strategy_id: str) -> None:
@@ -575,6 +576,7 @@ def _render_manage_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) ->
                   base_updated_at=rec["base_updated_at"], ok=f"Deleted **{s['name']}** (recoverable for 30 days)."):
             work.forget(session, sid)
             store.forget_loaded(session, sid)  # saved at the end of the run (mark_personal_change)
+            work.deselect(session, sid)  # a deleted strategy is no longer the selected one (saved at the end of the run)
         st.rerun()
 
 
@@ -597,6 +599,8 @@ def _render_trash(st: Any, session: dict[str, Any]) -> None:
                 if st.button("Restore", key=f"dsp_trash_{tid}_restore", icon=_icons.RESTORE, use_container_width=True):
                     restored = _try(st, v2.restore_from_trash, session, tid)
                     if restored:
+                        # Restoring never selects (a selection left from a deletion on another device included).
+                        work.deselect(session, restored["id"])
                         _flash(st, "success", f"Restored **{restored['name']}**.")
                         session[_NEXT_PICK_KEY] = restored["id"]
                     st.rerun()

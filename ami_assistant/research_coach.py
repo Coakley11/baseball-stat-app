@@ -191,8 +191,8 @@ class _View:
 
 def subject_strategy(session: Any, question: str = "") -> tuple[Any, str]:
     """(session view, strategy name): the strategy named in the question, else the account's selected one (open in the
-    editor or not; the editor's open strategy only when none is selected), else its only one. Opening another strategy
-    in the editor does not change it (owner 2026-12-13)."""
+    editor or not), else none ("" — the caller asks which strategy). Never the editor's open strategy or a guess
+    (owner 2026-12-13)."""
     import draft_strategy_v2 as v2
     import draft_strategy_work as work
     from ami_assistant import strategy_intent as si
@@ -210,7 +210,7 @@ def subject_strategy(session: Any, question: str = "") -> tuple[Any, str]:
     if chosen is None:
         if sel_name:
             return session, sel_name
-        chosen = by_id.get(selected) or (strategies[0] if len(strategies) == 1 else None)
+        chosen = by_id.get(selected)
     if chosen is None:
         return session, ""
     sid = str(chosen["id"])

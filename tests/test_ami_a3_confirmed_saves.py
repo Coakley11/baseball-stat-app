@@ -118,7 +118,7 @@ class ConfirmedSaveTests(_Base):
         self.assertEqual(rows["S"], speed_before)                       # the other strategy is untouched
         self.assertEqual(self.s["draft_queue_plan"], global_before)     # so is the Global Queue's own notes
         # Persisted: a brand-new session (another device / after a reload) reads them back from storage.
-        fresh: dict = {}
+        fresh: dict = {work.SELECTED_KEY: "P"}  # the selection is restored with the account
         work.open_strategy(fresh, "P")
         reloaded = v2.get_strategy_v2(fresh, "P")
         self.assertIn("fallback", (v2.note_for(reloaded, "Juan Soto") or {}).get("text", ""))

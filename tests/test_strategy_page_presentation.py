@@ -63,7 +63,7 @@ class PageTests(unittest.TestCase):
 
     def test_a_strategys_targets_come_from_every_player_and_go_to_that_strategy(self) -> None:
         self.store(self.strategy())
-        at = self.app(draft_queue=["Aaron Judge"])
+        at = self.app(draft_queue=["Aaron Judge"], selected_draft_strategy_id="gbl")  # selected (owner 2026-12-13)
         adds = [b for b in at.button if b.label == "Add to Good balanced lineup"]
         self.assertEqual(len(adds), 8)
         text = self.text(at)
@@ -79,7 +79,7 @@ class PageTests(unittest.TestCase):
 
     def test_the_position_choice_is_for_the_list_only(self) -> None:
         self.store(self.strategy())
-        at = self.app()
+        at = self.app(selected_draft_strategy_id="gbl")
         at.selectbox(key="draft_strategy_target_pos_gbl").set_value("SS").run()
         rows = [m.value for m in at.markdown if str(m.value).startswith("**") and " · " in str(m.value) and "fit" in str(m.value)]
         self.assertTrue(rows)
@@ -139,6 +139,7 @@ from ami_assistant import ui
 s = v2.set_preferences(v2.new_strategy("Good balanced lineup", queue=["José Ramírez"], strategy_id="gbl"), PREFS)
 st.session_state.setdefault(work.WORK_KEY, {"gbl": work._record(s)})
 st.session_state[work.OPEN_KEY] = "gbl"
+st.session_state[work.SELECTED_KEY] = "gbl"
 ui._panel_body(st, "Trend Value", None)
 '''.replace("PREFS", repr({k: v for k, v in OWNER.to_prefs().items() if v is not None}))
         at = AppTest.from_string(script, default_timeout=60).run()

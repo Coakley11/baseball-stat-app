@@ -18,6 +18,7 @@ import draft_strategy_work as work
 
 SELECTED_KEY = work.SELECTED_KEY  # saved with the account
 RESULT_KEY = "_strategy_add_result"
+CHOOSE = "Choose a strategy…"  # the "Add to" choice when no strategy is selected
 LISTED = 6
 
 
@@ -30,15 +31,16 @@ def strategies(session: Any) -> list[dict[str, Any]]:
 
 
 def selected(session: Any, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The account's selected strategy (``draft_strategy_work.selected_id``: the editor's open one only when none is
-    selected), else the only one. Opening or editing another strategy does not change it (owner 2026-12-13). With its
-    unsaved changes when it is open in the editor, so an indicator matches what the user sees there."""
+    """The account's selected strategy (``draft_strategy_work.selected_id``), or None when none is selected or it no
+    longer exists: then no fit is shown and nothing is the default target (owner 2026-12-13: never the strategy open in
+    the editor, never a guess). With its unsaved changes when it is open in the editor, so an indicator matches what
+    the user sees there."""
     by_id = {str(s["id"]): s for s in rows}
     sid = work.selected_id(session, by_id)
-    if sid in by_id:
-        rec = (session.get(work.WORK_KEY) or {}).get(sid)
-        return rec["strategy"] if isinstance(rec, dict) and rec.get("strategy") else by_id[sid]
-    return rows[0] if len(rows) == 1 else None
+    if sid not in by_id:
+        return None
+    rec = (session.get(work.WORK_KEY) or {}).get(sid)
+    return rec["strategy"] if isinstance(rec, dict) and rec.get("strategy") else by_id[sid]
 
 
 class Judge:
@@ -162,17 +164,19 @@ def render_player(st: Any, session: Any, player: str, *, key: str, yearly: Any =
                 st.caption(why + f"  \nLast {judge.window} seasons.")
     if current:
         ordered = sorted(rows, key=lambda s: chosen is None or str(s["id"]) != str(chosen["id"]))
-        options = {str(s["name"]): str(s["id"]) for s in ordered}
+        # No selected strategy: nothing is pre-chosen (owner 2026-12-13); the user picks the strategy by name.
+        options = ({} if chosen is not None else {CHOOSE: ""}) | {str(s["name"]): str(s["id"]) for s in ordered}
         pick_key = f"{key}_strategy_pick"
         left, right = st.columns([3, 2], vertical_alignment="bottom")
         with left:
             name = st.selectbox("Add to a saved strategy", list(options), key=pick_key,
                                 help="Saves this player to the strategy you choose. Your Global Queue and other strategies stay as they are.")
-        place = _place(next(s for s in ordered if str(s["name"]) == name), player)
+        target = next((s for s in ordered if str(s["name"]) == name), None)
+        place = _place(target, player) if target is not None else 0
         with right:
-            st.button(f"In {name} (#{place})" if place else f"Add to {name}", key=f"{key}_strategy_add_button", icon=icon,
-                      disabled=bool(place), use_container_width=True, on_click=_on_add,
-                      args=(session, pick_key, options, "", player, key))
+            st.button("Add to a strategy" if target is None else f"In {name} (#{place})" if place else f"Add to {name}",
+                      key=f"{key}_strategy_add_button", icon=icon, disabled=bool(place) or target is None,
+                      use_container_width=True, on_click=_on_add, args=(session, pick_key, options, "", player, key))
     _result(st, session, key)
 
 

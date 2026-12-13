@@ -74,7 +74,7 @@ def _plays(entry: Mapping[str, Any], code: str) -> bool:
 
 def _selected_view(session: Mapping[str, Any], strategies: list[dict[str, Any]]
                    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """The selected strategy's saved view (``draft_strategy_work.selected_id``, or the only one), without asking.
+    """The selected strategy's saved view (``draft_strategy_work.selected_id``; none without a valid selection), without asking.
 
     Returns (view or None, info). A research answer never asks "which strategy?": with several saved
     strategies and none selected, there is simply nothing to add.
@@ -87,8 +87,6 @@ def _selected_view(session: Mapping[str, Any], strategies: list[dict[str, Any]]
         chosen, how = live[open_id], "selected"
     elif open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict):
         return _view(open_rec["strategy"]), {"chosen_by": "selected", "never_saved": True}
-    elif len(strategies) == 1:
-        chosen, how = strategies[0], "only_one"
     else:
         return None, {"chosen_by": "", "strategies": len(strategies)}
     rec = recs.get(str(chosen["id"])) if isinstance(recs.get(str(chosen["id"])), dict) else None

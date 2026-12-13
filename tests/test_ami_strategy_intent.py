@@ -61,6 +61,7 @@ class _Store(unittest.TestCase):
         self.s: dict = {"draft_queue": ["Aaron Judge"], "draft_queue_plan": {"pins": [], "notes": {}, "moves": []},
                         "_suite_auth_user_id": "uid-A", "_ami_draft_snapshot": dict(SIM_BOARD)}
         work.open_strategy(self.s, "G")
+        work.select(self.s, "G")  # selected explicitly (owner 2026-12-13: opening in the editor never selects)
 
     def ask(self, q: str, page: str = PAGE):
         return ask(q, session_state=self.s, active_page=page, dataset=DS)
@@ -291,11 +292,11 @@ class ConversationContinuity(_Store):
         work.open_strategy(self.s, "G")  # unchanged selection: Power bats stays the conversation's strategy
         r = self.ask("Who is ranked first?")
         self.assertIn("Power bats", r.answer)
-        work.open_strategy(self.s, "P")
-        work.open_strategy(self.s, "G")
+        work.select(self.s, "P")
+        work.select(self.s, "G")
         from ami_assistant.conversation import SESSION_KEY
 
-        # The editor switched to another strategy since "Power bats" was named: the selection wins again.
+        # The selection changed since "Power bats" was named: the selection wins again.
         self.s[SESSION_KEY] = {**self.s.get(SESSION_KEY, {}), "working_for": "P"}
         r = self.ask("Who is ranked first?")
         self.assertIn("Good balanced lineup", r.answer)
