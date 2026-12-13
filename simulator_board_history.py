@@ -257,12 +257,49 @@ def _live_room_revision(room: dict[str, Any]) -> str:
     return str(sync.get("revision") or room.get("revision") or "").strip()
 
 
-def note_live_draft_superseded(session: dict[str, Any], *, reason: str) -> dict[str, Any] | None:
+def _timestamp(value: Any) -> float | None:
+    """Epoch seconds from an epoch number or an ISO-8601 string; None when absent or unreadable."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        text = str(value).strip().replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (TypeError, ValueError):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+
+def live_room_last_activity(room: dict[str, Any]) -> float | None:
+    """When a Live Draft last changed: its completion time, else its last synced event; None when unknown."""
+    if not isinstance(room, dict):
+        return None
+    record = room.get("live_draft_completion_record")
+    if isinstance(record, dict):
+        done = _timestamp(record.get("completed_at"))
+        if done is not None:
+            return done
+    meta = room.get("meta") if isinstance(room.get("meta"), dict) else {}
+    sync = meta.get("sync") if isinstance(meta.get("sync"), dict) else {}
+    stamps = [_timestamp(v) for v in (sync.get("updated_at"), meta.get("updated_at"), room.get("updated_at"))]
+    stamps = [t for t in stamps if t is not None]
+    return max(stamps) if stamps else None
+
+
+def note_live_draft_superseded(session: dict[str, Any], *, reason: str) -> dict[str, Any]:
     """The user explicitly replaced the working board (restore, reset / new board, Live Draft deleted).
 
-    Records which Live Draft the board came from — the one in the session, else the last handed off —
-    so that Live Draft, once finished, does not take the board back on a rerun, refresh or sign-in.
-    A different Live Draft, or this one with new picks, still mirrors (and clears the record).
+    Records when, so no finished Live Draft whose last activity is at or before that moment takes the
+    board back on a rerun, refresh, sign-in or another device — including rooms this session never
+    loaded (e.g. a Shared Draft the account joined as a guest, finished elsewhere). The Live Draft the
+    board came from is also recorded by id. A Live Draft in progress, or one finished afterwards,
+    still mirrors (and clears the record).
     """
     room_id, picks, revision = "", 0, ""
     for raw in (session.get("live_draft_room"), session.get("live_draft_state")):
@@ -274,26 +311,33 @@ def note_live_draft_superseded(session: dict[str, Any], *, reason: str) -> dict[
         if handoff and handoff.get("draft_room_id"):
             room_id = str(handoff["draft_room_id"])
             picks = len(handoff.get("original_picks") or {})
-    if not room_id:
-        return None
     user_id, workspace = _identity(session)
     record = {"user_id": user_id, "workspace_id": workspace, "draft_room_id": room_id, "pick_count": picks,
-              "revision": revision, "reason": str(reason or ""), "at": _utc_now_iso()}
+              "revision": revision, "reason": str(reason or ""),
+              "at": datetime.now(timezone.utc).isoformat()}
     session[SUPERSEDED_LIVE_KEY] = record
     return record
 
 
 def live_draft_superseded(session: dict[str, Any], room: dict[str, Any]) -> bool:
-    """True when the user moved the board away from this finished Live Draft and it has not changed since."""
+    """True when the user moved the board on after this finished Live Draft's last activity.
+
+    Also true for the Live Draft the board came from while it is unchanged, and for a finished Live
+    Draft whose activity time is unknown (it cannot be shown to be newer than the user's move).
+    """
     rec = session.get(SUPERSEDED_LIVE_KEY)
     if not isinstance(rec, dict) or not isinstance(room, dict):
         return False
-    if not _room_id(room) or str(rec.get("draft_room_id") or "") != _room_id(room):
+    if _room_id(room) and str(rec.get("draft_room_id") or "") == _room_id(room):
+        same_picks = not rec.get("pick_count") or int(rec.get("pick_count") or 0) == _live_room_pick_count(room)
+        rev, rec_rev = _live_room_revision(room), str(rec.get("revision") or "")
+        if same_picks and not (rev and rec_rev and rev != rec_rev):
+            return True
+    moved_on = _timestamp(rec.get("at"))
+    if moved_on is None:
         return False
-    if rec.get("pick_count") and int(rec.get("pick_count") or 0) != _live_room_pick_count(room):
-        return False
-    rev, rec_rev = _live_room_revision(room), str(rec.get("revision") or "")
-    return not (rev and rec_rev and rev != rec_rev)
+    activity = live_room_last_activity(room)
+    return activity is None or activity <= moved_on
 
 
 def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> None:
