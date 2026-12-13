@@ -21723,6 +21723,12 @@ elif active_page == "Draft Room Simulator":
                 on_change=_draft_room_settings_changed,
             )
 
+        try:
+            from simulator_team_selection import restore_blank_setup_names
+
+            restore_blank_setup_names(st.session_state)
+        except ImportError:
+            pass
         default_names = ["Daniel"] + [f"Team {i}" for i in range(2, int(room_team_count) + 1)]
         ensure_text_state("room_team_names", "\n".join(default_names))
         team_name_text = st.text_area(

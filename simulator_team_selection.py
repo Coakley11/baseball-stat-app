@@ -174,11 +174,38 @@ def keep_simulator_setup_off_page(session: Any, active_page: Any) -> None:
             session[key] = session[key]
 
 
+def _typed_names(session: Any) -> list[str]:
+    return [line.strip() for line in str(session.get("room_team_names") or "").splitlines() if line.strip()]
+
+
 def remember_simulator_setup(session: Any) -> list[str]:
-    """The user changed League setup on the Simulator (a Simulator action, never a sync)."""
+    """The user changed League setup on the Simulator (a Simulator action, never a sync).
+
+    Blank team names are not a setup: they would record the "Team 1".."Team N" fill-ins over the
+    names the user typed (QA 2026-12-13 found exactly that in the account copy), so the record is
+    left as it is until names are present.
+    """
+    if not _typed_names(session):
+        return _clean(session.get(SIMULATOR_SETUP_KEY) or [])
     teams = simulator_team_names(session)
     session[SIMULATOR_SETUP_KEY] = list(teams)
     return teams
+
+
+def restore_blank_setup_names(session: Any) -> bool:
+    """Before League setup renders: blank or missing team names come back from the recorded setup.
+
+    The account copy and every restore path carry ``room_team_names``; when it nevertheless arrives
+    blank (QA 2026-12-13: '' after a refresh, so Your Team fell to "Team 1"), the teams the user last
+    set are used instead of "Team 1".."Team N". The team count is left as it is (its widget has rendered).
+    """
+    if _typed_names(session):
+        return False
+    recorded = _clean(session.get(SIMULATOR_SETUP_KEY) or [])
+    if not recorded:
+        return False
+    session["room_team_names"] = "\n".join(recorded)
+    return True
 
 
 def user_simulator_setup(session: Any) -> list[str]:
