@@ -327,10 +327,24 @@ def restore_blocked_reason(session: dict[str, Any]) -> str:
     return ""
 
 
-def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, Any]:
-    """Make a kept board the working board again. The board it replaces is kept in turn."""
+def restore_conversion_source(session: dict[str, Any], conversion_key: str) -> dict[str, Any]:
+    """An unfinished converted Live Draft was just ended or deleted: the Simulator goes back to the board it was
+    converted from (picks, teams, rounds, its team, settings, queue and watchlist), as Restore would. That kept
+    original then is the working board, so it leaves Previous Boards like any restored board."""
+    key = str(conversion_key or "")
+    entry = next((e for e in _owned_entries(session) if key and e.get("pinned") and e.get("conversion_key") == key),
+                 None)
+    if entry is None:
+        return {"ok": False, "error": "not_found", "message": ""}
+    return restore_previous_board(session, str(entry.get("entry_id") or ""), live_draft_ended=True)
+
+
+def restore_previous_board(session: dict[str, Any], entry_id: str, *, live_draft_ended: bool = False) -> dict[str, Any]:
+    """Make a kept board the working board again. The board it replaces is kept in turn.
+
+    ``live_draft_ended``: the caller has just ended the Live Draft (restore_conversion_source)."""
     result: dict[str, Any] = {"ok": False, "message": "", "kept_current": False}
-    blocked = restore_blocked_reason(session)
+    blocked = "" if live_draft_ended else restore_blocked_reason(session)
     if blocked:
         result["error"] = blocked
         result["message"] = (

@@ -573,6 +573,11 @@ def _room_key(room: Any) -> str:
     return ""
 
 
+def room_conversion_key(room: Any) -> str:
+    """The conversion key of a Live Draft converted from the Simulator; "" for any other Live Draft."""
+    return _room_key(room)
+
+
 def _room_status(room: Any) -> str:
     return str((room or {}).get("status") or "").strip().lower() if isinstance(room, dict) else ""
 

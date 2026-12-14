@@ -653,6 +653,20 @@ def permanently_delete_live_draft(
             "cleared_keys": cleared,
         }
 
+    # A Live Draft converted from the Simulator: its settings belong to that draft only (never the user's Live
+    # Draft setup), and ended or deleted unfinished, the Simulator gets back the board it was converted from.
+    try:
+        from simulator_live_conversion import room_conversion_key
+
+        converted_key = room_conversion_key(room)
+    except ImportError:
+        converted_key = ""
+    room_cfg = room.get("config") if isinstance(room.get("config"), dict) else {}
+    this_draft_only = bool(converted_key) or room_cfg.get("roster_slots_scope") == "this_draft"
+    restore_simulator = bool(converted_key) and str(room.get("status") or "").strip().lower() not in (
+        "complete", "completed"
+    )
+
     # Snapshot sticky setup BEFORE clearing runtime so Shared/2/4 survive End/Delete.
     setup_snapshot: dict[str, Any] = {}
     try:
@@ -683,12 +697,13 @@ def permanently_delete_live_draft(
             if room_code:
                 setup_snapshot[LIVE_DRAFT_SETUP_MODE_KEY] = SETUP_MODE_SHARED
                 setup_snapshot[PREFERRED_NEXT_DRAFT_MODE_KEY] = SETUP_MODE_SHARED
-            # Prefer the just-deleted room's team/pick counts over stale durable 10/15.
-            n_teams = cfg.get("num_teams") or len(room.get("teams") or [])
+            # Prefer the just-deleted room's team/pick counts over stale durable 10/15 — except a converted
+            # (this-draft-only) room's, which never become the user's setup.
+            n_teams = 0 if this_draft_only else cfg.get("num_teams") or len(room.get("teams") or [])
             if n_teams:
                 setup_snapshot["live_draft_team_count"] = int(n_teams)
                 setup_snapshot["live_draft_num_teams"] = int(n_teams)
-            ppt = cfg.get("picks_per_team")
+            ppt = 0 if this_draft_only else cfg.get("picks_per_team")
             if ppt:
                 setup_snapshot["live_draft_picks_per_team"] = int(ppt)
         except ImportError:
@@ -752,6 +767,21 @@ def permanently_delete_live_draft(
         except Exception:
             pass
 
+    simulator_restored: dict[str, Any] | None = None
+    save_reason = reason
+    if restore_simulator:
+        try:
+            from simulator_board_history import restore_conversion_source
+
+            simulator_restored = restore_conversion_source(session, converted_key)
+        except Exception as exc:
+            simulator_restored = {"ok": False, "error": type(exc).__name__}
+        if simulator_restored.get("ok"):
+            cleared.append("restored_original_simulator_board")
+            # Saved as a board restore: the account copy's larger (Live-mirrored) board is not copied back.
+            save_reason = "restore_previous_board"
+            session["_sim_board_tools_pending_persist"] = "restore_previous_board"
+
     # Mark locally dirty so enrich_save_payload cannot reinject the deleted room.
     session["_live_draft_locally_dirty"] = True
     session["_live_draft_termination_cleared"] = True
@@ -812,11 +842,17 @@ def permanently_delete_live_draft(
     except ImportError:
         pass
 
+    ended_message = (
+        "Deleted the draft permanently. The live room and temporary draft board were removed "
+        "and cannot be restored. Choose Save & Continue Later next time if you want to finish later."
+    )
+    if simulator_restored and simulator_restored.get("ok"):
+        ended_message += (
+            f" The Draft Room Simulator is back on its original board from before the conversion "
+            f"({int(simulator_restored.get('pick_count') or 0)} picks)."
+        )
     session[ENDED_NOTICE_KEY] = {
-        "message": (
-            "Deleted the draft permanently. The live room and temporary draft board were removed "
-            "and cannot be restored. Choose Save & Continue Later next time if you want to finish later."
-        ),
+        "message": ended_message,
         "ended_at": _utc_now_iso(),
         "ended_room_code": room_code or None,
         "ended_draft_id": draft_id or None,
@@ -831,11 +867,11 @@ def permanently_delete_live_draft(
         from baseball_persistent_state import force_save_baseball_state
 
         if st is not None:
-            force_save_baseball_state(st, reason=reason)
+            force_save_baseball_state(st, reason=save_reason)
         else:
             force_save_baseball_state(
                 type("S", (), {"session_state": session})(),
-                reason=reason,
+                reason=save_reason,
             )
     except Exception:
         pass
@@ -857,6 +893,7 @@ def permanently_delete_live_draft(
         "cleared_keys": cleared,
         "setup_snapshot": setup_snapshot or None,
         "delete_elapsed_ms": session.get("_live_draft_delete_elapsed_ms"),
+        "simulator_restored": simulator_restored,
     }
 
 
