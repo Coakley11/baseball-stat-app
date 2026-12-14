@@ -31,7 +31,7 @@ def _daniel_session() -> dict:
         "_suite_auth_external_id": "daniel",
         "_suite_owned_workspace_id": "daniel",
         "_suite_active_workspace_id": "daniel",
-        "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+        "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
         "weekly_lineup_canon_1": {"OF_1": "Aaron Judge"},
     }
 
@@ -42,7 +42,7 @@ def _coakley_session() -> dict:
         "_suite_auth_external_id": "coakley11",
         "_suite_owned_workspace_id": "coakley11",
         "_suite_active_workspace_id": "coakley11",
-        "_suite_auth_user_email": "coakley11@aol.com",
+        "_suite_auth_user_email": "coakley11@mail-a.example",
         "weekly_lineup_canon_1": {"OF_1": "Aaron Judge"},
         "fantasy_current_roster_stats": pd.DataFrame([{"Team": "Daniel", "Player": "Aaron Judge"}]),
     }
@@ -56,11 +56,11 @@ def _shared_context(team: str = "Daniel") -> dict:
         "team_ownership": {
             "Daniel": {
                 "user_id": "supabase-uuid-daniel",
-                "email": "daniel.cohen11@yahoo.com",
+                "email": "daniel.cohen11@mail-y.example",
             },
             "Team 2": {
                 "user_id": "supabase-uuid-coakley",
-                "email": "coakley11@aol.com",
+                "email": "coakley11@mail-a.example",
             },
         },
         "league_rosters": {"Daniel": {"players": []}, "Team 2": {"players": []}},

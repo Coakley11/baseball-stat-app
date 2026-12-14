@@ -41,7 +41,7 @@ class AuthFinalizeTests(unittest.TestCase):
     def test_apply_return_false_when_tokens_missing(self) -> None:
         session: dict = {}
         with mock.patch("suite_auth.is_auth_enabled", return_value=True):
-            ok = _apply_authenticated_user(session, {"email": "a@b.com", "id": "u1"}, tokens=None)
+            ok = _apply_authenticated_user(session, {"email": "a@b.example", "id": "u1"}, tokens=None)
             self.assertFalse(ok)
             self.assertFalse(auth_session_complete(session))
 
@@ -52,7 +52,7 @@ class AuthFinalizeTests(unittest.TestCase):
         with mock.patch("suite_auth.is_auth_enabled", return_value=True):
             _apply_authenticated_user(
                 st.session_state,
-                {"email": "a@b.com", "id": "u1"},
+                {"email": "a@b.example", "id": "u1"},
                 tokens={"access_token": "a", "refresh_token": "r"},
                 st=st,
             )
@@ -66,7 +66,7 @@ class AuthFinalizeTests(unittest.TestCase):
         with mock.patch("suite_auth.is_auth_enabled", return_value=True):
             _apply_authenticated_user(
                 other,
-                {"email": "a@b.com", "id": "u1"},
+                {"email": "a@b.example", "id": "u1"},
                 tokens={"access_token": "a", "refresh_token": "r"},
                 st=st,
             )

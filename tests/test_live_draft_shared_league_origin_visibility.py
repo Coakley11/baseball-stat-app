@@ -113,11 +113,11 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
                     },
                     "auth-coakley-uuid": {
                         "assigned_team": "Team 2",
-                        "display_name": "coakley11@aol.com",
+                        "display_name": "coakley11@mail-a.example",
                         "user_id": "user:coakley",
                         "account_user_id": "user:coakley",
                         "external_id": "coakley11",
-                        "email": "coakley11@aol.com",
+                        "email": "coakley11@mail-a.example",
                     },
                 },
             },
@@ -171,7 +171,7 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
             "user_id": "auth-coakley-uuid",
             "email": "",
             "external_id": "",
-            "display_name": "coakley11@aol.com",
+            "display_name": "coakley11@mail-a.example",
         }
         self.assertTrue(
             _record_matches_account(
@@ -180,7 +180,7 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
                 external_id="coakley11",
                 workspace_id="coakley11",
                 # Matched on the full verified address: a bare local part is not identity.
-                email="coakley11@aol.com",
+                email="coakley11@mail-a.example",
             )
         )
         shared_doc = {
@@ -212,7 +212,7 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
             user_id="user:coakley",
             external_id="coakley11",
             workspace="coakley11",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             auth_uuid="auth-coakley-uuid",
         )
         with _as_user("user:coakley"), patch(
@@ -246,11 +246,11 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
                 },
                 "auth-coakley-uuid": {
                     "assigned_team": "Team 2",
-                    "display_name": "coakley11@aol.com",
+                    "display_name": "coakley11@mail-a.example",
                     "user_id": "user:coakley",
                     "account_user_id": "user:coakley",
                     "external_id": "coakley11",
-                    "email": "coakley11@aol.com",
+                    "email": "coakley11@mail-a.example",
                 },
             },
         }
@@ -274,7 +274,7 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
             user_id="user:coakley",
             external_id="coakley11",
             workspace="coakley11",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             auth_uuid="auth-coakley-uuid",
         )
         # Owner policy (2026-11-06): a team reservation alone is NOT Shared League membership. The
@@ -303,7 +303,7 @@ class LiveDraftSharedLeagueOriginVisibilityTests(unittest.TestCase):
 
         # 1. Reserved only: no membership, no league in the Library, nothing to manage.
         with as_request(coakley), patch.dict("os.environ", {"SUITE_AUTH_ENABLED": "1"}), patch(
-            "fantasy_shared_league_startup_sync.session_auth_email", return_value="coakley11@aol.com"
+            "fantasy_shared_league_startup_sync.session_auth_email", return_value="coakley11@mail-a.example"
         ):
             self.assertFalse(authz.may_read_league(coakley, shared))
             self.assertEqual(authz.owned_teams(coakley, shared), set())

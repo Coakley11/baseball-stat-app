@@ -220,7 +220,7 @@ class TestDraftArchiveVisibility(unittest.TestCase):
             loaded,
             "Team 2",
             user_id="user:coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             display_name="Coakley",
         )
         meta = dict(loaded.get("metadata") or {})
@@ -244,7 +244,7 @@ class TestDraftArchiveVisibility(unittest.TestCase):
             loaded,
             "Team 2",
             user_id="user:coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             display_name="Coakley",
         )
         upsert_league_context(coakley, loaded)

@@ -16,7 +16,7 @@ def _team_y_session() -> dict:
         "_suite_auth_external_id": "coakley11",
         "_suite_owned_workspace_id": "coakley11",
         "_suite_active_workspace_id": "coakley11",
-        "_suite_auth_user_email": "coakley11@aol.com",
+        "_suite_auth_user_email": "coakley11@mail-a.example",
         "lineup_team": "Team X",
         "room_your_team": "Team X",
     }

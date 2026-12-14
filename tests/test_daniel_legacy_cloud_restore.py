@@ -54,7 +54,7 @@ class TestDanielLegacyCloudRestore(unittest.TestCase):
     def test_authenticated_snapshot_merges_alternate_user_id_cloud_rows(self) -> None:
         session = _auth_session(
             user_id="f66b85aa-1192-4f93-a669-d238bcd6858b",
-            email="daniel.cohen11@yahoo.com",
+            email="daniel.cohen11@mail-y.example",
             external_id="daniel",
         )
         st = _FakeSt(session)
@@ -97,7 +97,7 @@ class TestMigrationAdminOnly(unittest.TestCase):
 
         session = _auth_session(
             user_id="961df5e0-cdde-48d7-80dd-95a8ba3f46e5",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         with patch("suite_auth.is_auth_enabled", return_value=True), patch(
@@ -110,7 +110,7 @@ class TestMigrationAdminOnly(unittest.TestCase):
 
         session = _auth_session(
             user_id="f66b85aa-1192-4f93-a669-d238bcd6858b",
-            email="daniel.cohen11@yahoo.com",
+            email="daniel.cohen11@mail-y.example",
             external_id="daniel",
         )
         with patch("suite_auth.is_auth_enabled", return_value=True), patch(

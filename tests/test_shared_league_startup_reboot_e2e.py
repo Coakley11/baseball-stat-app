@@ -517,7 +517,7 @@ class TestSharedLeagueStartupRebootE2E(unittest.TestCase):
             "_suite_auth_user_id": "user:daniel",
             "_suite_cloud_user_id": "user:daniel",
             "_suite_auth_external_id": "daniel",
-            "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+            "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
             "_suite_auth_session": True,
             AUTH_RESTORE_CYCLE_COMPLETE_KEY: True,
             ACTIVE_DRAFT_ARCHIVE_KEY: draft_id,

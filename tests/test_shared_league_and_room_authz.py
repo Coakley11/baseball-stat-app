@@ -64,19 +64,19 @@ class MembershipMatcherTests(_SignInOn):
 
     def test_real_members_still_match(self) -> None:
         self.assertTrue(_record_matches_account(OWNER, user_id="uuid-owner", external_id="", workspace_id=""))
-        legacy = {"user_id": "auth-uuid", "display_name": "coakley11@aol.com"}  # Auth UUID + email only
+        legacy = {"user_id": "auth-uuid", "display_name": "coakley11@mail-a.example"}  # Auth UUID + email only
         self.assertTrue(
-            _record_matches_account(legacy, user_id="user:coakley", external_id="coakley11", workspace_id="", email="coakley11@aol.com")
+            _record_matches_account(legacy, user_id="user:coakley", external_id="coakley11", workspace_id="", email="coakley11@mail-a.example")
         )
         invite = {"invitee_user_id": "", "invitee_username": "barry"}
         self.assertTrue(_record_matches_account(invite, user_id="uuid-b", external_id="barry", workspace_id=""))
 
     def test_a_matching_email_local_part_at_another_domain_is_not_identity(self) -> None:
-        record = {"display_name": "victim@gmail.com", "email": "victim@gmail.com"}
+        record = {"display_name": "victim@mail-g.example", "email": "victim@mail-g.example"}
         self.assertFalse(
-            _record_matches_account(record, user_id="uuid-x", external_id="victim", workspace_id="victim", email="victim@yahoo.com")
+            _record_matches_account(record, user_id="uuid-x", external_id="victim", workspace_id="victim", email="victim@mail-y.example")
         )
-        self.assertTrue(_record_matches_account(record, user_id="uuid-x", external_id="", workspace_id="", email="victim@gmail.com"))
+        self.assertTrue(_record_matches_account(record, user_id="uuid-x", external_id="", workspace_id="", email="victim@mail-g.example"))
 
     def test_the_fallback_daniel_workspace_is_not_identity_but_the_bound_profile_is(self) -> None:
         record = {"invitee_workspace_id": "daniel", "external_id": "daniel"}

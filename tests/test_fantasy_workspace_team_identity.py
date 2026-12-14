@@ -19,22 +19,22 @@ class TestFantasyWorkspaceTeamIdentity(unittest.TestCase):
             "_suite_auth_user_id": "supabase-uuid-daniel",
             "_suite_auth_external_id": "daniel",
             "_suite_owned_workspace_id": "daniel",
-            "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+            "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
         }
         ownership = {
             "Daniel": {
                 "user_id": "supabase-uuid-daniel",
-                "email": "daniel.cohen11@yahoo.com",
+                "email": "daniel.cohen11@mail-y.example",
                 "display_name": "daniel",
             },
             "Team 2": {
                 "user_id": "supabase-uuid-coakley",
-                "email": "coakley11@yahoo.com",
+                "email": "coakley11@mail-y.example",
                 "display_name": "coakley11",
             },
         }
         aliases = build_account_aliases(session)
-        self.assertIn("daniel.cohen11@yahoo.com", aliases)
+        self.assertIn("daniel.cohen11@mail-y.example", aliases)
         self.assertIn("daniel.cohen11", aliases)
         self.assertEqual(
             owned_team_from_ownership(ownership, owner_user_id="supabase-uuid-daniel", aliases=aliases),
@@ -50,7 +50,7 @@ class TestFantasyWorkspaceTeamIdentity(unittest.TestCase):
         shared_doc = {
             "league_id": "league:test",
             "team_ownership": {
-                "Daniel": {"user_id": "user:daniel", "email": "daniel.cohen11@yahoo.com"},
+                "Daniel": {"user_id": "user:daniel", "email": "daniel.cohen11@mail-y.example"},
                 "Team 2": {"user_id": "user:coakley11"},
             },
         }

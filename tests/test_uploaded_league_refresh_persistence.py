@@ -37,7 +37,7 @@ def _daniel_auth_session(*, cloud_user_id: str = _DANIEL_UUID) -> dict:
     return {
         "_suite_auth_session": True,
         "_suite_auth_user_id": cloud_user_id,
-        "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+        "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
         "_suite_auth_external_id": "daniel",
         "_suite_cloud_user_id": cloud_user_id,
         "_suite_active_workspace_id": "daniel",

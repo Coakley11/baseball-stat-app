@@ -160,7 +160,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
         """Startup smoke: stale daniel session + foreign URL → coakley11 after bootstrap."""
         session = _auth_session(
             user_id="uuid-coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         session["_suite_active_workspace_id"] = "daniel"
@@ -192,7 +192,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
         """Regression: account-aware and legacy paths must not call each other."""
         session = _auth_session(
             user_id="uuid-coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         st = _FakeSt(session, query={"suite_workspace": "daniel"})
@@ -241,7 +241,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
         """Second bootstrap (refresh) keeps coakley11 owned workspace."""
         session = _auth_session(
             user_id="uuid-coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         st = _FakeSt(session)
@@ -275,7 +275,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
         """
         session = _auth_session(
             user_id="961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         session["_suite_active_workspace_id"] = "daniel"
@@ -300,7 +300,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
         """Production regression: scope/allowed=coakley11 but SESSION_KEY stuck on daniel."""
         session = _auth_session(
             user_id="961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         session["_suite_active_workspace_id"] = "daniel"
@@ -316,7 +316,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
     def test_init_reclamps_when_already_initialized(self) -> None:
         session = _auth_session(
             user_id="961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         session["_suite_active_workspace_id"] = "daniel"
@@ -365,7 +365,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
 
         session = _auth_session(
             user_id="961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         # Force the token-restore path to be treated as "already authenticated"
@@ -398,7 +398,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
 
         session = _auth_session(
             user_id="uuid-daniel",
-            email="daniel.cohen11@yahoo.com",
+            email="daniel.cohen11@mail-y.example",
             external_id="daniel",
         )
         session["_suite_active_workspace_id"] = "guest"
@@ -428,7 +428,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
     def test_unsigned_guest_becomes_owned_coakley11_after_enforce(self) -> None:
         session = _auth_session(
             user_id="uuid-coakley",
-            email="coakley11@aol.com",
+            email="coakley11@mail-a.example",
             external_id="coakley11",
         )
         session["_suite_active_workspace_id"] = "guest"
@@ -455,7 +455,7 @@ class TestWorkspaceAccountOwnership(unittest.TestCase):
 
         session = _auth_session(
             user_id="uuid-daniel",
-            email="daniel.cohen11@yahoo.com",
+            email="daniel.cohen11@mail-y.example",
             external_id="daniel",
         )
         session["_suite_active_workspace_id"] = "guest"

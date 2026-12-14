@@ -31,7 +31,7 @@ class _FakeSt:
 
 def _coakley_session(*, active: str = "daniel") -> dict:
     return {
-        AUTH_USER_EMAIL_KEY: "coakley11@aol.com",
+        AUTH_USER_EMAIL_KEY: "coakley11@mail-a.example",
         AUTH_EXTERNAL_ID_KEY: "coakley11",
         AUTH_USER_ID_KEY: "961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
         "_suite_auth_access_token": "tok",
@@ -44,7 +44,7 @@ def _coakley_session(*, active: str = "daniel") -> dict:
 
 def _daniel_session(*, active: str = "daniel") -> dict:
     return {
-        AUTH_USER_EMAIL_KEY: "daniel.cohen11@yahoo.com",
+        AUTH_USER_EMAIL_KEY: "daniel.cohen11@mail-y.example",
         AUTH_EXTERNAL_ID_KEY: "daniel",
         AUTH_USER_ID_KEY: "uuid-daniel",
         "_suite_auth_access_token": "tok",

@@ -63,7 +63,7 @@ class AuthPrestartDiagTests(unittest.TestCase):
 
         session = _session()
         with auth_enabled():
-            _apply_authenticated_user(session, {"email": "a@b.com", "id": "u1"}, tokens={"access_token": "a", "refresh_token": "r"})
+            _apply_authenticated_user(session, {"email": "a@b.example", "id": "u1"}, tokens={"access_token": "a", "refresh_token": "r"})
         self.assertTrue(session.get(AUTH_SESSION_KEY))
         self.assertTrue(is_authenticated(session))
 

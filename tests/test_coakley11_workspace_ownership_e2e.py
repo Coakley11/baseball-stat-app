@@ -33,7 +33,7 @@ class _FakeSt:
 
 def _coakley(*, active: str = "daniel") -> dict:
     return {
-        AUTH_USER_EMAIL_KEY: "coakley11@aol.com",
+        AUTH_USER_EMAIL_KEY: "coakley11@mail-a.example",
         AUTH_EXTERNAL_ID_KEY: "coakley11",
         AUTH_USER_ID_KEY: "961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
         "_suite_auth_session": True,
@@ -77,7 +77,7 @@ class Coakley11WorkspaceOwnershipE2ETests(unittest.TestCase):
                 return_value={
                     "auth_enabled": True,
                     "signed_in": True,
-                    "email": "coakley11@aol.com",
+                    "email": "coakley11@mail-a.example",
                     "auth_user_id": session[AUTH_USER_ID_KEY],
                     "message": "ok",
                 },

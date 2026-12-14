@@ -47,7 +47,7 @@ class AuthSessionCompleteTests(unittest.TestCase):
         st.session_state = {
             AUTH_SESSION_KEY: True,
             AUTH_USER_ID_KEY: "uuid-daniel",
-            AUTH_USER_EMAIL_KEY: "daniel.cohen11@yahoo.com",
+            AUTH_USER_EMAIL_KEY: "daniel.cohen11@mail-y.example",
             AUTH_TOKENS_KEY: {"access_token": "a", "refresh_token": "r"},
             "active_page": "Saved Draft Library",
             "main_sidebar_page": "Saved Draft Library",
@@ -72,7 +72,7 @@ class AuthSessionCompleteTests(unittest.TestCase):
         session = {
             AUTH_SESSION_KEY: True,
             AUTH_USER_ID_KEY: "uuid-daniel",
-            AUTH_USER_EMAIL_KEY: "daniel.cohen11@yahoo.com",
+            AUTH_USER_EMAIL_KEY: "daniel.cohen11@mail-y.example",
             AUTH_TOKENS_KEY: {"access_token": "a", "refresh_token": "r"},
         }
         with patch("suite_auth.is_auth_enabled", return_value=True), patch(
@@ -99,12 +99,12 @@ class AuthSessionCompleteTests(unittest.TestCase):
         st = MagicMock()
         st.session_state = session
         session[AUTH_PENDING_LOGIN_KEY] = {
-            "email": "daniel.cohen11@yahoo.com",
+            "email": "daniel.cohen11@mail-y.example",
             "password": "secret",
         }
         user = MagicMock()
         user.id = "uuid-daniel"
-        user.email = "daniel.cohen11@yahoo.com"
+        user.email = "daniel.cohen11@mail-y.example"
 
         def persist_ok(ss: dict, *, st=None) -> str:
             ss["_suite_browser_auth_persistence_result"] = {

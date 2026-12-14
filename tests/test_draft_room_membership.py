@@ -64,12 +64,12 @@ class DraftRoomMembershipTests(unittest.TestCase):
         self.host_session = {
             ACTIVE_PARTICIPANT_ID_KEY: "auth-host-uuid",
             AUTH_USER_ID_KEY: "auth-host-uuid",
-            AUTH_USER_EMAIL_KEY: "Daniel.cohen11@yahoo.com",
+            AUTH_USER_EMAIL_KEY: "Daniel.cohen11@mail-y.example",
         }
         self.guest_session = {
             ACTIVE_PARTICIPANT_ID_KEY: "auth-guest-uuid",
             AUTH_USER_ID_KEY: "auth-guest-uuid",
-            AUTH_USER_EMAIL_KEY: "Coakley11@aol.com",
+            AUTH_USER_EMAIL_KEY: "Coakley11@mail-a.example",
         }
         self._store_patch = patch(
             "draft_room_shared_state.get_shared_room_store",
@@ -224,7 +224,7 @@ class DraftRoomMembershipTests(unittest.TestCase):
             ACTIVE_PARTICIPANT_ID_KEY: "auth-host-uuid",
             ACTIVE_PARTICIPANT_TEAM_KEY: "Team Daniel",
             AUTH_USER_ID_KEY: "auth-guest-uuid",
-            AUTH_USER_EMAIL_KEY: "Coakley11@aol.com",
+            AUTH_USER_EMAIL_KEY: "Coakley11@mail-a.example",
             AUTH_SESSION_KEY: True,
         }
         with patch("suite_auth.is_auth_enabled", return_value=True), patch(

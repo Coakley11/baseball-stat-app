@@ -25,7 +25,7 @@ def _cio11_session(**extra: object) -> dict:
     session = {
         "_suite_auth_session": True,
         "_suite_auth_user_id": "user:coakley11",
-        "_suite_auth_user_email": "coakley11@aol.com",
+        "_suite_auth_user_email": "coakley11@mail-a.example",
         "_suite_auth_external_id": "coakley11",
         "_suite_cloud_user_id": "user:coakley11",
         "_suite_active_workspace_id": "coakley11",
@@ -41,7 +41,7 @@ def _daniel_session(**extra: object) -> dict:
     session = {
         "_suite_auth_session": True,
         "_suite_auth_user_id": "user:daniel",
-        "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+        "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
         "_suite_auth_external_id": "daniel",
         "_suite_cloud_user_id": "user:daniel",
         "_suite_active_workspace_id": "daniel",
@@ -146,7 +146,7 @@ class TestLiveDraftWorkspaceIsolation(unittest.TestCase):
             "_suite_active_workspace_id": "daniel",
             "_suite_owned_workspace_id": "daniel",
             "_suite_auth_external_id": "daniel",
-            "_suite_auth_user_email": "daniel.cohen11@yahoo.com",
+            "_suite_auth_user_email": "daniel.cohen11@mail-y.example",
             "fantasy_league_context_state": {
                 "archive:c6810611c73e": {
                     "league_context_id": "archive:c6810611c73e",
@@ -165,7 +165,7 @@ class TestLiveDraftWorkspaceIsolation(unittest.TestCase):
         )
         self.assertEqual(participant["_suite_active_workspace_id"], "coakley11")
         self.assertEqual(participant["_suite_auth_external_id"], "coakley11")
-        self.assertEqual(participant["_suite_auth_user_email"], "coakley11@aol.com")
+        self.assertEqual(participant["_suite_auth_user_email"], "coakley11@mail-a.example")
 
     def test_saved_draft_library_entry_enforces_cio11_workspace(self) -> None:
         from suite_identity_guard import enforce_identity_after_state_apply
@@ -204,7 +204,7 @@ class TestLiveDraftWorkspaceIsolation(unittest.TestCase):
         session = _cio11_session()
         snap = snapshot_protected_browser_identity(session)
         session["_suite_auth_external_id"] = "daniel"
-        session["_suite_auth_user_email"] = "daniel.cohen11@yahoo.com"
+        session["_suite_auth_user_email"] = "daniel.cohen11@mail-y.example"
         session["_suite_auth_user_id"] = "user:daniel"
         session["_suite_active_workspace_id"] = "daniel"
         enforce_identity_after_state_apply(
@@ -214,7 +214,7 @@ class TestLiveDraftWorkspaceIsolation(unittest.TestCase):
             last_mutator="fantasy_shared_league_startup_sync",
         )
         self.assertEqual(session["_suite_auth_external_id"], "coakley11")
-        self.assertEqual(session["_suite_auth_user_email"], "coakley11@aol.com")
+        self.assertEqual(session["_suite_auth_user_email"], "coakley11@mail-a.example")
 
     def test_header_uses_auth_session_not_commissioner(self) -> None:
         session = _cio11_session()
@@ -225,7 +225,7 @@ class TestLiveDraftWorkspaceIsolation(unittest.TestCase):
             }
         }
         status = build_baseball_auth_status(session)
-        self.assertEqual(status["account_email"], "coakley11@aol.com")
+        self.assertEqual(status["account_email"], "coakley11@mail-a.example")
         self.assertEqual(status["external_id"], "coakley11")
         self.assertEqual(status["workspace_id"], "coakley11")
 

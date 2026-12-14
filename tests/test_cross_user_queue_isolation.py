@@ -57,7 +57,7 @@ def _daniel() -> dict:
     return {
         AUTH_USER_ID_KEY: "uuid-daniel",
         AUTH_EXTERNAL_ID_KEY: "daniel",
-        AUTH_USER_EMAIL_KEY: "daniel.cohen11@yahoo.com",
+        AUTH_USER_EMAIL_KEY: "daniel.cohen11@mail-y.example",
         "_suite_auth_access_token": "tok",
         "_suite_active_workspace_id": "daniel",
         "_suite_owned_workspace_id": "daniel",
@@ -70,7 +70,7 @@ def _coakley() -> dict:
     return {
         AUTH_USER_ID_KEY: "961df5e9-cdde-48d7-80dd-95a8ba3f46e5",
         AUTH_EXTERNAL_ID_KEY: "coakley11",
-        AUTH_USER_EMAIL_KEY: "coakley11@aol.com",
+        AUTH_USER_EMAIL_KEY: "coakley11@mail-a.example",
         "_suite_auth_access_token": "tok",
         "_suite_active_workspace_id": "coakley11",
         "_suite_owned_workspace_id": "coakley11",

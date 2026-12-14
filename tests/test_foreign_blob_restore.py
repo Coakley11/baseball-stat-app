@@ -18,7 +18,7 @@ class ApplyBaseballDiskStateForeignBlobTests(unittest.TestCase):
         ss: dict = {
             "_suite_auth_session": True,
             "_suite_auth_user_id": "uuid-coakley",
-            "_suite_auth_user_email": "coakley11@aol.com",
+            "_suite_auth_user_email": "coakley11@mail-a.example",
             "_suite_auth_external_id": "coakley11",
             "_suite_auth_tokens": {"access_token": "a.b.c", "refresh_token": "r"},  # a complete sign-in
         }

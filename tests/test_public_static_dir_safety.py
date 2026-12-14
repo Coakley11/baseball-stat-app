@@ -45,7 +45,7 @@ def test_the_guard_catches_what_it_is_for(tmp_path):
     for name, text in bad.items():
         (tmp_path / "static" / name).write_text(text)
     assert len(ps.unexpected(tmp_path)) == len(bad)
-    for i, text in enumerate(("api_key: AKIA1234567890ABCDEF", "jane.doe@mailhost.net", "-----BEGIN RSA PRIVATE KEY-----",
+    for i, text in enumerate(("api_key: AKIA1234567890ABCDEF", "jane.doe@mailhost.example", "-----BEGIN RSA PRIVATE KEY-----",
                               "eyJ" + "a" * 24 + "." + "b" * 24 + ".c", '{"streamlit": 1, "session_id": "x"}', "sb_secret_abcdefghijkl")):
         (tmp_path / f"{i}.md").write_text(text)
         assert private(tmp_path / f"{i}.md"), text

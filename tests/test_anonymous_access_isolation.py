@@ -39,7 +39,7 @@ class _Base(unittest.TestCase):
         patches = [
             mock.patch.object(streamlit, "session_state", self.session),
             mock.patch("suite_auth.is_auth_enabled", return_value=True),
-            mock.patch.dict("os.environ", {"SUITE_USER_ID": "daniel", "SUITE_USER_EMAIL": "daniel.cohen11@yahoo.com"}),
+            mock.patch.dict("os.environ", {"SUITE_USER_ID": "daniel", "SUITE_USER_EMAIL": "daniel.cohen11@mail-y.example"}),
             mock.patch("suite_user.get_cloud_config", return_value=object()),
             mock.patch("suite_storage_supabase._request", side_effect=AssertionError("network request sent")),
             mock.patch(
@@ -150,7 +150,7 @@ class SignedOutGuestTests(_Base):
 
 class SignedInIsolationTests(_Base):
     def test_two_accounts_get_their_own_ids_and_rows(self) -> None:
-        owner = _signed_in("daniel.cohen11@yahoo.com", "auth-owner", "daniel")
+        owner = _signed_in("daniel.cohen11@mail-y.example", "auth-owner", "daniel")
         other = _signed_in("pat@example.com", "auth-pat", "pat")
         seen = []
         for session in (owner, other, owner, other):
@@ -160,7 +160,7 @@ class SignedInIsolationTests(_Base):
 
     def test_only_the_owner_workspace_reads_legacy_rows(self) -> None:
         for session, ws, expect_null in (
-            (_signed_in("daniel.cohen11@yahoo.com", "auth-owner", "daniel"), "daniel", True),
+            (_signed_in("daniel.cohen11@mail-y.example", "auth-owner", "daniel"), "daniel", True),
             (_signed_in("pat@example.com", "auth-pat", "pat"), "pat", False),
         ):
             with mock.patch.object(streamlit, "session_state", session), \
@@ -183,8 +183,8 @@ class SignedInIsolationTests(_Base):
 
     def test_email_lookalikes_do_not_reach_preset_profiles(self) -> None:
         infer = suite_auth._infer_external_id_from_email
-        for email in ("daniel.cohen11@gmail.com", "coakley11@example.com", "daniel.smith@example.com", "mydaniel@x.com", "ariel.k@x.com", "daniel@x.com",
-                      "ariel@x.com", "guest@x.com", "test_user@x.com"):
+        for email in ("daniel.cohen11@mail-g.example", "coakley11@example.com", "daniel.smith@example.com", "mydaniel@x.example", "ariel.k@x.example", "daniel@x.example",
+                      "ariel@x.example", "guest@x.example", "test_user@x.example"):
             self.assertNotIn(infer(email), ("daniel", "ariel", "guest", "test_user", "coakley11"), email)
         self.assertNotEqual(suite_auth.resolve_auth_external_id({suite_auth.AUTH_USER_ID_KEY: "abc"}), "daniel")
 

@@ -57,7 +57,7 @@ def _coakley_session() -> dict:
     return {
         AUTH_USER_ID_KEY: "user:coakley11",
         AUTH_EXTERNAL_ID_KEY: "coakley11",
-        "_suite_auth_user_email": "coakley11@aol.com",
+        "_suite_auth_user_email": "coakley11@mail-a.example",
         "_suite_active_workspace_id": "coakley11",
         "_suite_owned_workspace_id": "coakley11",
     }
@@ -133,7 +133,7 @@ class SimulatorResumeAccountIsolationTests(unittest.TestCase):
         self.assertIsNone(get_draft_return_context(session))
 
         # Sign in Coakley11 on the same browser session object.
-        coakley = FakeAuthUser(user_id="user:coakley11", email="coakley11@aol.com")
+        coakley = FakeAuthUser(user_id="user:coakley11", email="coakley11@mail-a.example")
         with mock.patch("suite_auth._sync_auth_account_identity", return_value="user:coakley11"):
             with mock.patch("suite_auth.enforce_workspace_ownership"):
                 with mock.patch("suite_auth.is_authenticated", return_value=True):
@@ -141,7 +141,7 @@ class SimulatorResumeAccountIsolationTests(unittest.TestCase):
                         session,
                         user=coakley,
                         tokens={"access_token": "t", "refresh_token": "r"},
-                        email_fallback="coakley11@aol.com",
+                        email_fallback="coakley11@mail-a.example",
                     )
         session["_suite_active_workspace_id"] = "coakley11"
         session["_suite_owned_workspace_id"] = "coakley11"

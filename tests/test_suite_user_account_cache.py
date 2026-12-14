@@ -22,11 +22,11 @@ class TestSuiteUserAccountCache(unittest.TestCase):
             side_effect=lambda ext, **_: mapping[str(ext)],
         ), patch("suite_user.get_display_name", return_value="Test"):
             self.assertEqual(
-                _resolve_account_user_id_cached("daniel", "daniel.cohen11@yahoo.com"),
+                _resolve_account_user_id_cached("daniel", "daniel.cohen11@mail-y.example"),
                 mapping["daniel"],
             )
             self.assertEqual(
-                _resolve_account_user_id_cached("coakley11", "coakley11@aol.com"),
+                _resolve_account_user_id_cached("coakley11", "coakley11@mail-a.example"),
                 mapping["coakley11"],
             )
 
@@ -43,7 +43,7 @@ class TestSuiteUserAccountCache(unittest.TestCase):
             side_effect=["daniel", "coakley11"],
         ), patch(
             "suite_user.get_user_email",
-            side_effect=["daniel.cohen11@yahoo.com", "coakley11@aol.com"],
+            side_effect=["daniel.cohen11@mail-y.example", "coakley11@mail-a.example"],
         ):
             self.assertEqual(get_account_user_id(), "f66b85aa-1192-4f93-a669-d238bcd6858b")
             self.assertEqual(get_account_user_id(), "961df5e0-cdde-48d7-80dd-95a8ba3f46e5")
