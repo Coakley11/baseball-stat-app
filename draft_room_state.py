@@ -1314,6 +1314,62 @@ def pick_label_row_map(table: Any) -> dict[str, int]:
     return {label: idx for idx, label in open_pick_row_options(table)}
 
 
+# "Assign player to pick" → Pick selector. Its remembered value must not outlive the board it was chosen on
+# (a Reset board with the same team names showed "Pick 10 — QA West" instead of Pick 1).
+BOARD_FORM_PICK_KEY = "dr_board_form_pick"
+_BOARD_FORM_PICK_BOARD_KEY = "_dr_board_form_pick_board"
+# Bumped when the working board is replaced (Reset, Restore Previous Mock Draft, import, new board).
+BOARD_GENERATION_KEY = "_simulator_board_generation"
+
+
+def note_board_replaced(session: dict[str, Any]) -> None:
+    """The working board was replaced: the Pick selector starts again at its first open pick."""
+    try:
+        session[BOARD_GENERATION_KEY] = int(session.get(BOARD_GENERATION_KEY) or 0) + 1
+    except (TypeError, ValueError):
+        session[BOARD_GENERATION_KEY] = 1
+
+
+def _board_form_pick_lineage(session: dict[str, Any], table: Any) -> dict[str, Any]:
+    df = coerce_board_table(table)
+    filled: dict[str, str] = {}
+    teams: list[str] = []
+    if not df.empty and "Player" in df.columns:
+        picks = df["Pick"].tolist() if "Pick" in df.columns else list(range(1, len(df) + 1))
+        for pick, name in zip(picks, df["Player"].tolist()):
+            if _player_cell_filled(name):
+                filled[str(pick)] = str(name).strip().lower()
+    if "Team" in df.columns:
+        teams = list(dict.fromkeys(str(t or "").strip() for t in df["Team"].tolist()))
+    try:
+        generation = int(session.get(BOARD_GENERATION_KEY) or 0)
+    except (TypeError, ValueError):
+        generation = 0
+    return {"generation": generation, "slots": int(len(df)), "teams": teams, "filled": filled}
+
+
+def default_board_form_pick(session: dict[str, Any], table: Any, pick_labels: list[str]) -> None:
+    """Call before the Pick selector is drawn. On a different board than last time it starts at the first open pick.
+
+    The same board continues while picks are only added to it; then a pick the user chose stays chosen.
+    Reset, restore, import, Undo or an edited earlier pick make it a different board."""
+    if not pick_labels:
+        return
+    now = _board_form_pick_lineage(session, table)
+    prev = session.get(_BOARD_FORM_PICK_BOARD_KEY)
+    same_board = (
+        isinstance(prev, dict)
+        and prev.get("generation") == now["generation"]
+        and prev.get("slots") == now["slots"]
+        and prev.get("teams") == now["teams"]
+        and all(now["filled"].get(k) == v for k, v in dict(prev.get("filled") or {}).items())
+    )
+    session[_BOARD_FORM_PICK_BOARD_KEY] = now
+    current = session.get(BOARD_FORM_PICK_KEY)
+    if current not in pick_labels or (not same_board and current != pick_labels[0]):
+        session[BOARD_FORM_PICK_KEY] = pick_labels[0]
+
+
 _BOARD_ASSIGN_SUBMIT_TRACE_KEY = "_draft_room_assign_submit_trace"
 
 _BOARD_ASSIGN_SUBMIT_FIELDS = (
@@ -1740,6 +1796,7 @@ def rebuild_simulator_board_for_teams(session: dict[str, Any]) -> pd.DataFrame:
     rounds = int(session.get("room_rounds") or 20)
     session.pop(DRAFT_ROOM_EDITOR_CACHE_KEY, None)
     _forget_saved_mock_draft(session)
+    note_board_replaced(session)
     table = build_snake_board(teams, rounds=rounds)
     return apply_programmatic_board_update(session, table, reason="rebuild_board_teams")
 
@@ -1782,6 +1839,7 @@ def reset_canonical_draft_board(session: dict[str, Any]) -> pd.DataFrame:
     """Fresh snake board — Start New Draft."""
     clear_draft_room_local_edit(session)
     _forget_saved_mock_draft(session)
+    note_board_replaced(session)
     teams = _simulator_team_names(session)
     rounds = int(session.get("room_rounds") or 20)
     table = build_snake_board(teams, rounds=rounds)
@@ -1802,8 +1860,18 @@ def _note_board_superseded(session: dict[str, Any], reason: str) -> None:
 
 
 def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
-    """Option B: clear practice board only; Live Draft Room record stays if present."""
+    """Option B: clear practice board only; Live Draft Room record stays if present.
+
+    The board it clears is kept in Previous Boards ("Board before Reset") when it has picks, so
+    Restore Previous Mock Draft can bring it back. League setup is not changed."""
+    try:
+        from simulator_board_history import preserve_current_board
+
+        preserve_current_board(session, reason="replaced_by_reset", label="Board before Reset")
+    except ImportError:
+        pass
     _note_board_superseded(session, "reset_simulator_board")
+    note_board_replaced(session)
     try:
         from workspace_cloud_guard import authorize_explicit_reset
 

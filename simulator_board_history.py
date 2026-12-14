@@ -29,6 +29,7 @@ RESTORE_GUARD_KEY = "simulator_board_restore_guard"
 SUPERSEDED_LIVE_KEY = "simulator_superseded_live_draft"
 HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY, SUPERSEDED_LIVE_KEY)
 MAX_PREVIOUS_BOARDS = 3
+MAX_PINNED_BOARDS = 3  # Simulator boards kept at conversion to a Live Draft (in addition to the 3 above)
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
 _SETTINGS_KEYS = (
@@ -165,8 +166,13 @@ def snapshot_current_board(session: dict[str, Any], *, reason: str, label: str =
 
 
 def _write_entries(session: dict[str, Any], entries: list[dict[str, Any]]) -> None:
-    # Only this account's records survive a write.
-    session[PREVIOUS_BOARDS_KEY] = [e for e in entries if _belongs(session, e)][:MAX_PREVIOUS_BOARDS]
+    # Only this account's records survive a write. Pinned boards (a Simulator board as it was when it was
+    # converted into a Live Draft) do not count against the limit, so keeping one never drops a kept board.
+    owned = [e for e in entries if _belongs(session, e)]
+    pinned = [e for e in owned if e.get("pinned")][:MAX_PINNED_BOARDS]
+    ordinary = [e for e in owned if not e.get("pinned")][:MAX_PREVIOUS_BOARDS]
+    keep = {id(e) for e in pinned + ordinary}
+    session[PREVIOUS_BOARDS_KEY] = [e for e in owned if id(e) in keep]
 
 
 def preserve_current_board(session: dict[str, Any], *, reason: str, label: str = "") -> dict[str, Any] | None:
@@ -175,7 +181,8 @@ def preserve_current_board(session: dict[str, Any], *, reason: str, label: str =
     if entry is None:
         return None
     entries = _owned_entries(session)
-    entries = [e for e in entries if e.get("signature") != entry["signature"]]
+    # A pinned board with the same picks is a different record (it carries its conversion): keep it.
+    entries = [e for e in entries if e.get("pinned") or e.get("signature") != entry["signature"]]
     _write_entries(session, [entry] + entries)
     return entry
 
@@ -442,6 +449,7 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         ACTIVE_DRAFT_MODE_MANUAL,
         apply_programmatic_board_update,
         mark_draft_room_board_authority,
+        note_board_replaced,
         set_canonical_draft_meta,
     )
 
@@ -469,6 +477,7 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
     if settings.get("room_your_team") and not settings.get("simulator_your_team"):
         # Boards kept before the Simulator had its own team key: their room_your_team was the Simulator's.
         session["simulator_your_team"] = settings["room_your_team"]
+    note_board_replaced(session)  # the Pick selector starts at the restored board's first open pick
     out = apply_programmatic_board_update(session, table, reason="restore_previous_board")
     _forget_board_derived_caches(session)
     picks = _pick_count(out)

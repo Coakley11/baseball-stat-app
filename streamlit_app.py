@@ -15899,7 +15899,11 @@ def _on_reset_draft_room_simulator_click() -> None:
             trace = dict(ss.get("_draft_room_action_trace") or {})
             trace["force_save_error"] = str(exc)
             ss["_draft_room_action_trace"] = trace
-        ss["_draft_room_reset_flash"] = "Simulator board cleared."
+        ss["_draft_room_reset_flash"] = (
+            "Simulator board cleared. The previous board is kept under Restore Previous Mock Draft."
+            if picks_before
+            else "Simulator board cleared."
+        )
     except Exception as exc:
         trace = dict(ss.get("_draft_room_action_trace") or {})
         trace["handler_error"] = f"{type(exc).__name__}: {exc}"
@@ -15972,16 +15976,23 @@ def _on_undo_last_simulator_pick_click() -> None:
         ss["_draft_room_action_trace"] = trace
 
 
+_SIM_BOARD_TOOLS_RETRY_PERSIST_KEY = "_sim_board_tools_retry_persist"
+
+
 def _persist_simulator_board_tools_change(reason: str) -> None:
     """Save a Simulator board change made by the hypothetical-draft / restore tools."""
     from draft_room_state import persist_draft_board_to_storage
 
     ss = st.session_state
+    ss.pop(_SIM_BOARD_TOOLS_RETRY_PERSIST_KEY, None)
     try:
         persist_draft_board_to_storage(st, ss, ss.get("draft_room_table"), reason=reason)
         from baseball_persistent_state import force_save_baseball_state
 
-        force_save_baseball_state(st, reason=reason)
+        if not force_save_baseball_state(st, reason=reason):
+            # Blocked this run (e.g. the workspace re-sync after a Reset applied in the same run as a
+            # Restore Previous Mock Draft): save again at the end of the run, once the block lapses.
+            ss[_SIM_BOARD_TOOLS_RETRY_PERSIST_KEY] = reason
     except Exception as exc:
         trace = dict(ss.get("_draft_room_action_trace") or {})
         trace["board_tools_save_error"] = f"{type(exc).__name__}: {exc}"
@@ -21913,7 +21924,8 @@ elif active_page == "Draft Room Simulator":
                 label="Reset Draft Room Simulator",
                 icon=ICON_RESET,
                 help="Clear the practice/canonical board only. Use for a fresh mock draft.",
-                warning="This clears every pick on the simulator board. Saved drafts and your queue are not changed.",
+                warning="This clears every pick on the simulator board. The current board is kept under Restore "
+                "Previous Mock Draft. League setup, saved drafts and your queue are not changed.",
                 confirm_label="Reset board",
                 target=f"sim:{int(st.session_state.get('_simulator_board_epoch') or 0)}",
             ):
@@ -22047,6 +22059,13 @@ elif active_page == "Draft Room Simulator":
                     st.info("Board is full — reset the simulator to start a new mock draft.")
             else:
                 pick_labels = [label for _, label in open_picks]
+                try:
+                    from draft_room_state import default_board_form_pick
+
+                    # A Reset, restored or replaced board starts at its first open pick.
+                    default_board_form_pick(st.session_state, edited_draft, pick_labels)
+                except Exception:
+                    pass
                 search_q = st.text_input(
                     "Search player",
                     key="dr_board_assign_search",
@@ -32489,6 +32508,17 @@ try:
     from suite_user_persistence import clear_workspace_autosave_block
 
     clear_workspace_autosave_block(st, "baseball")
+except Exception:
+    pass
+
+try:
+    # A Simulator board change (restore, edited pick, added round) whose save was blocked earlier in this
+    # run: the block has lapsed now, so it reaches the account without waiting for another interaction.
+    _sim_tools_retry = st.session_state.get(_SIM_BOARD_TOOLS_RETRY_PERSIST_KEY)
+    if _sim_tools_retry:
+        st.session_state.pop(_SIM_BOARD_TOOLS_RETRY_PERSIST_KEY, None)
+        _persist_simulator_board_tools_change(str(_sim_tools_retry))
+        # One retry per run: a save still blocked waits for the next run instead of looping here.
 except Exception:
     pass
 

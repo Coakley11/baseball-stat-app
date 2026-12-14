@@ -840,6 +840,12 @@ def apply_validated_import_to_board(
         preserve_current_board(session, reason="replaced_by_import")
     except ImportError:
         pass
+    try:
+        from draft_room_state import note_board_replaced
+
+        note_board_replaced(session)
+    except ImportError:
+        pass
 
     # Purge stale editor/sync artifacts so _resolve_richest_draft_board cannot resurrect old picks.
     session.pop(DRAFT_ROOM_EDITOR_SEED_KEY, None)
