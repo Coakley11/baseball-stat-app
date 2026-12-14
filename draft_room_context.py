@@ -1061,7 +1061,8 @@ def join_shared_draft_room(
     display_name: str = "",
     store: SharedRoomStore | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """Join an existing shared room; hydrate session context on success."""
+    """Join an existing shared room; hydrate session context on success. On failure the third
+    value is None: a caller that could not join gets the reason only, not the room document."""
     from draft_room_membership import (
         ensure_authenticated_for_shared_room,
         participant_display_name,
@@ -1140,7 +1141,7 @@ def join_shared_draft_room(
 
     ok_doc, doc_err = validate_shared_room_document(document)
     if not ok_doc:
-        return False, doc_err, document
+        return False, doc_err, None
     status = str(document.get("status") or "").strip().lower()
     # Guests may join waiting / ready / active / parked rooms. Completed/cancelled/expired are blocked.
     joinable = {
@@ -1175,10 +1176,10 @@ def join_shared_draft_room(
                 persist_durable_tombstones(session, room_code=code)
             except ImportError:
                 pass
-            return False, "This draft has ended.", document
+            return False, "This draft has ended.", None
         if status in ("complete", "completed", "expired"):
-            return False, "Room is no longer joinable — the draft has already finished.", document
-        return False, f"Room is no longer joinable (status: {status or 'unknown'}).", document
+            return False, "Room is no longer joinable — the draft has already finished.", None
+        return False, f"Room is no longer joinable (status: {status or 'unknown'}).", None
 
     # Capture identity for diagnostics — join must not switch guest workspace.
     owned_ws_before = str(
@@ -1264,7 +1265,7 @@ def join_shared_draft_room(
                 friendly = "Choose a team before joining"
             elif "no open" in str(err or "").lower():
                 friendly = "No teams are available"
-            return False, friendly, document
+            return False, friendly, None
         # Atomic claim: reload latest → verify open → write claim + joined → bump revision → persist.
         try:
             from live_draft_team_ownership import repair_shared_document_claims as _repair_claims
@@ -1286,7 +1287,7 @@ def join_shared_draft_room(
                     friendly = err or "No teams are available"
                     if "already assigned" in str(err or "").lower():
                         friendly = "Team is already claimed"
-                    return False, friendly, document
+                    return False, friendly, None
         except Exception:
             pass
         # CAS join: capture server revision before bump so a stale heartbeat cannot win.
@@ -1340,7 +1341,7 @@ def join_shared_draft_room(
                     friendly = err or "No teams are available"
                     if "already assigned" in str(err or "").lower():
                         friendly = "Team is already claimed"
-                    return False, friendly, document
+                    return False, friendly, None
                 expected_rev = int(document.get("revision") or 0)
                 document = register_participant_in_shared_document(
                     document,
@@ -1364,7 +1365,7 @@ def join_shared_draft_room(
                 return (
                     False,
                     f"Unable to save participant: concurrent update on room {code}. Retry join.",
-                    document if isinstance(document, dict) else {},
+                    None,
                 )
             # Mirror to the alternate registry so guests on either backend can re-load.
             try:
@@ -1385,7 +1386,7 @@ def join_shared_draft_room(
                     return (
                         False,
                         f"Unable to save participant: Team {assigned} claim did not persist on room {code}.",
-                        document,
+                        None,
                     )
             session["_shared_join_claim_trace"] = {
                 "room_code": code,
@@ -1406,14 +1407,14 @@ def join_shared_draft_room(
                 )
 
                 if isinstance(exc, SharedRoomSupabaseError):
-                    return False, record_shared_room_supabase_error(session, exc), document
+                    return False, record_shared_room_supabase_error(session, exc), None
                 if isinstance(exc, RuntimeError):
                     parsed = shared_room_supabase_error_from_runtime(exc)
-                    return False, record_shared_room_supabase_error(session, parsed), document
+                    return False, record_shared_room_supabase_error(session, parsed), None
             except ImportError:
                 pass
             if isinstance(exc, ValueError):
-                return False, f"Unable to save participant: {exc}", document
+                return False, f"Unable to save participant: {exc}", None
             raise
     session[ACTIVE_SHARED_ROOM_CODE_KEY] = code
     # Explicit re-enter clears any stale local left_at from a soft disconnect.
@@ -1482,7 +1483,7 @@ def join_shared_draft_room(
         return (
             False,
             str(session.get("_draft_room_publish_error") or "Room data could not be loaded."),
-            document,
+            None,
         )
     load_participant_workflow_into_session(session, code)
     _sync_participant_team_aliases(session, assigned)

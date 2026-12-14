@@ -953,7 +953,11 @@ def _participant_account_identity(session: dict[str, Any] | None = None) -> dict
     except ImportError:
         pass
     if not identity["display_name"]:
-        identity["display_name"] = identity["email"] or identity["external_id"] or identity["user_id"]
+        from draft_room_membership import public_participant_name
+
+        identity["display_name"] = public_participant_name(
+            identity["external_id"] or identity["email"], fallback=identity["user_id"]
+        )
     return identity
 
 
@@ -976,10 +980,16 @@ def register_participant_in_shared_document(
     resolved_user = str(user_id or account_user_id or identity.get("user_id") or "").strip()
     resolved_account = str(account_user_id or identity.get("account_user_id") or resolved_user).strip()
     resolved_external = str(external_id or identity.get("external_id") or "").strip().lower()
-    resolved_email = str(email or identity.get("email") or "").strip().lower()
-    resolved_display = str(display_name or identity.get("display_name") or participant_id).strip()
+    # Every participant loads this document: it keeps a public name and account ids, never the
+    # sign-in address (``email`` is accepted for older callers and not stored).
+    from draft_room_membership import public_participant_name
+
+    resolved_display = public_participant_name(
+        display_name or identity.get("display_name"), fallback=public_participant_name(participant_id)
+    )
     if pid in participants and isinstance(participants[pid], dict):
         entry = dict(participants[pid])
+        entry.pop("email", None)
         if resolved_display:
             entry["display_name"] = resolved_display
         team_val = str(assigned_team or "").strip()
@@ -994,8 +1004,6 @@ def register_participant_in_shared_document(
             entry["account_user_id"] = resolved_account
         if resolved_external:
             entry["external_id"] = resolved_external
-        if resolved_email:
-            entry["email"] = resolved_email
         participants[pid] = entry
     else:
         participants[pid] = {
@@ -1005,7 +1013,6 @@ def register_participant_in_shared_document(
             "user_id": resolved_user,
             "account_user_id": resolved_account,
             "external_id": resolved_external,
-            "email": resolved_email,
         }
     out["participants"] = participants
     try:

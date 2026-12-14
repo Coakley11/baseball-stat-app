@@ -110,13 +110,36 @@ _PARTICIPANT_PUBLIC_KEYS = frozenset(
         "user_id",
         "account_user_id",
         "external_id",
-        "email",
         "workspace_id",
         "seat_kind",
         "team_kind",
         "is_cpu",
     }
 )
+
+
+def public_participant_fields(document: dict[str, Any] | None) -> dict[str, Any] | None:
+    """In place: participant entries and the parked-draft seat map keep a public name only.
+    Rooms stored before this rule may hold a sign-in address as ``email`` or ``display_name``;
+    the address is removed and the name shortened to the part before ``@``."""
+    if not isinstance(document, dict):
+        return document
+    from draft_room_membership import public_participant_name
+
+    for key in ("participants", "joined_participants", "rejoined_participants", "resume_reserved_teams"):
+        entries = document.get(key)
+        if not isinstance(entries, dict):
+            continue
+        for entry_key, meta in entries.items():
+            if not isinstance(meta, dict):
+                continue
+            meta.pop("email", None)
+            if "display_name" in meta:
+                meta["display_name"] = public_participant_name(
+                    meta.get("display_name"),
+                    fallback=public_participant_name(meta.get("participant_id") or entry_key),
+                )
+    return document
 
 
 def shared_room_document_private_leaks(document: dict[str, Any] | None, *, prefix: str = "") -> list[str]:
@@ -159,6 +182,7 @@ def sanitize_shared_room_document(document: dict[str, Any]) -> dict[str, Any]:
                 continue
             cleaned[str(pid)] = {k: meta[k] for k in _PARTICIPANT_PUBLIC_KEYS if k in meta}
         out["participants"] = cleaned
+    public_participant_fields(out)
     room = out.get("room")
     if isinstance(room, dict):
         for key in _PRIVATE_DOCUMENT_KEYS:
@@ -772,7 +796,7 @@ class LocalFileSharedRoomStore:
             }
         return {
             "found": True,
-            "document": raw,
+            "document": public_participant_fields(raw),
             "reason": None,
             "query_error": None,
             "backend": "local_file",

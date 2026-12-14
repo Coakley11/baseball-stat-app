@@ -275,19 +275,33 @@ def auth_user_id(session: dict[str, Any]) -> str:
         return ""
 
 
+def public_participant_name(value: Any, fallback: str = "") -> str:
+    """The name other participants see: never a full sign-in address. A value that looks like
+    an address is shortened to the part before ``@``; older rooms stored the address itself."""
+    text = str(value or "").strip()
+    if "@" in text:
+        text = text.split("@", 1)[0].strip()
+    return text or str(fallback or "").strip()
+
+
 def participant_display_name(session: dict[str, Any]) -> str:
+    """Public name for this session's seat: the account's username, else the part of the sign-in
+    address before ``@``. Room documents are read by every participant, so never the address."""
     try:
-        from suite_auth import current_auth_email, is_authenticated
+        from suite_auth import AUTH_EXTERNAL_ID_KEY, current_auth_email, is_authenticated
 
         if is_authenticated(session):
-            email = str(current_auth_email(session) or "").strip()
-            if email:
-                return email
+            username = public_participant_name(session.get(AUTH_EXTERNAL_ID_KEY))
+            if username:
+                return username
+            local = public_participant_name(current_auth_email(session))
+            if local:
+                return local
     except ImportError:
         pass
     from draft_room_participant_state import resolve_participant_id
 
-    return resolve_participant_id(session)
+    return public_participant_name(resolve_participant_id(session))
 
 
 def ensure_authenticated_for_shared_room(

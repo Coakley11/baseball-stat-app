@@ -32,7 +32,10 @@ def _human_teams_from_document(document: dict[str, Any] | None) -> list[str]:
 
 
 def reserved_team_owners(document: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Map team → reserved owner metadata from the parked document / slot."""
+    """Map team → reserved owner metadata from the parked document / slot. Names are public
+    names: older rooms stored the sign-in address, which is shortened to the part before ``@``."""
+    from draft_room_membership import public_participant_name
+
     out: dict[str, dict[str, Any]] = {}
     if not isinstance(document, dict):
         return out
@@ -45,7 +48,7 @@ def reserved_team_owners(document: dict[str, Any] | None) -> dict[str, dict[str,
             continue
         out[team] = {
             "participant_id": str(pid).strip(),
-            "display_name": str(meta.get("display_name") or pid).strip(),
+            "display_name": public_participant_name(meta.get("display_name"), fallback=public_participant_name(pid)),
             "team": team,
             "is_commissioner": str(pid).strip()
             == str(
@@ -61,7 +64,9 @@ def reserved_team_owners(document: dict[str, Any] | None) -> dict[str, dict[str,
             if isinstance(meta, dict) and str(team).strip():
                 out[str(team).strip()] = {
                     "participant_id": str(meta.get("participant_id") or "").strip(),
-                    "display_name": str(meta.get("display_name") or meta.get("participant_id") or "").strip(),
+                    "display_name": public_participant_name(
+                        meta.get("display_name"), fallback=public_participant_name(meta.get("participant_id"))
+                    ),
                     "team": str(team).strip(),
                     "is_commissioner": bool(meta.get("is_commissioner")),
                 }

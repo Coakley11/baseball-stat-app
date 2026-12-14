@@ -271,7 +271,10 @@ def canonicalize_shared_room_claims(
                 "reason": "open",
             }
         is_host = _participant_is_host(pid, hosts, meta)
-        display = str(meta.get("display_name") or "").strip() or ("Commissioner" if is_host else "Guest")
+        from draft_room_membership import public_participant_name
+
+        # Shown to every participant: older rooms stored the sign-in address as the name.
+        display = public_participant_name(meta.get("display_name")) or ("Commissioner" if is_host else "Guest")
         slot = occupancy[team]
         if slot.get("canonical_participant_id"):
             # Two distinct identities on one team — keep first, mark conflict.

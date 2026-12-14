@@ -9,7 +9,11 @@ from typing import Any
 
 from draft_room_json_sanitize import SharedRoomJsonSerializeError, prepare_supabase_json_body
 from draft_room_supabase_errors import SharedRoomSupabaseError, shared_room_supabase_error_from_runtime
-from draft_room_shared_state import preserve_shared_room_sidecars, sanitize_shared_room_document
+from draft_room_shared_state import (
+    preserve_shared_room_sidecars,
+    public_participant_fields,
+    sanitize_shared_room_document,
+)
 
 _TABLE = "baseball_shared_draft_rooms"
 
@@ -85,6 +89,7 @@ def row_to_document(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row.get("host_user_id"):
         doc["host_user_id"] = str(row.get("host_user_id"))
     doc.setdefault("schema_version", 1)
+    public_participant_fields(doc)
     return doc
 
 
