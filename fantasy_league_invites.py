@@ -1769,9 +1769,16 @@ def list_commissioner_invite_response_notifications(
     *,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """Pull unread accept/decline notices for leagues this account commissioned."""
-    uid = _resolve_user_id()
-    if not uid:
+    """Unread accept/decline notices for leagues whose stored commissioner is this signed-in
+    account (the same rule as league writes: the stored commissioner, or for a league made from a
+    Shared Draft room the stored room's host). A league with no known commissioner shows its
+    notices to nobody."""
+    try:
+        from fantasy_shared_league_authz import is_league_commissioner as is_stored_commissioner
+        from fantasy_shared_league_authz import verified_account_ids
+    except ImportError:
+        return []
+    if not verified_account_ids(session):
         return []
     seen = set(str(x) for x in (session.get("_league_invite_response_seen_ids") or []) if str(x).strip())
     alerts: list[dict[str, Any]] = []
@@ -1779,9 +1786,7 @@ def list_commissioner_invite_response_notifications(
         for doc in list_shared_league_documents() or []:
             if not isinstance(doc, dict):
                 continue
-            commissioner = str(doc.get("commissioner_user_id") or "").strip()
-            if commissioner and not account_user_ids_match(commissioner, uid):
-                continue
+            league_alerts: list[dict[str, Any]] = []
             for raw in doc.get("league_activity") or []:
                 if not isinstance(raw, dict):
                     continue
@@ -1793,7 +1798,7 @@ def list_commissioner_invite_response_notifications(
                 aid = str(raw.get("activity_id") or "").strip()
                 if not aid or aid in seen:
                     continue
-                alerts.append(
+                league_alerts.append(
                     {
                         "alert_key": aid,
                         "kind": kind,
@@ -1802,6 +1807,9 @@ def list_commissioner_invite_response_notifications(
                         "created_at": str(raw.get("created_at") or "").strip(),
                     }
                 )
+            # Checked only for leagues with unread notices: it may read the stored room.
+            if league_alerts and is_stored_commissioner(session, doc):
+                alerts.extend(league_alerts)
     except Exception:
         pass
     alerts.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
