@@ -21,6 +21,7 @@ LIVE_TEAMS = ["Team A", "Team B", "Team C"]
 ROOM_ID = "room-9oaipz"
 LIVE_PICKS = ["Aaron Judge", "Shohei Ohtani", "Juan Soto", "Bobby Witt Jr.", "Jose Ramirez", "Mookie Betts"]
 LEAGUE_KEY = "fantasy_league_context_state"
+RESET_PICKS = ["Aaron Judge", "Shohei Ohtani", "Juan Soto"]
 
 
 def _live_rows() -> list[dict]:
@@ -323,6 +324,56 @@ class SimulatorSetupBase(CloudRestoreHarness):
             self.assertEqual(int(dev.at.number_input(key="room_rounds").value), 14, where)
             self.assertEqual(len(dev.state()["draft_room_table"]), 56, where)  # 4 x 14
             self.assertEqual(dev.board(), [], where)
+
+    def _pick_selector(self, dev: Device) -> str:
+        return str(dev.at.selectbox(key="dr_board_form_pick").value)
+
+    def _picks_then_reset(self) -> Device:
+        # Owner rules 2026-12-13: Reset clears the picks but keeps League setup and keeps the pre-reset board in
+        # Previous Boards; the Pick selector starts at Pick 1 (QA showed "Pick 10 — QA West", remembered from the
+        # board before, on a freshly reset board with the same team names). Three picks keep this AppTest under
+        # the per-file limit; the six-pick case runs in tests/test_simulator_reset_previous_board.py.
+        dell = self._set_up()
+        dell.at.number_input(key="room_rounds").set_value(3).run()
+        for player in RESET_PICKS:
+            dell.pick(player)
+        self.assertEqual(dell.board(), RESET_PICKS)
+        self.assertEqual(self._pick_selector(dell), "Pick 4 — QA West")
+        # The user chooses a later pick: the selector remembers it, and the reset board (same names) has that label.
+        later = [o for o in dell.at.selectbox(key="dr_board_form_pick").options if o.startswith("Pick 10 ")][0]
+        dell.at.selectbox(key="dr_board_form_pick").set_value(later).run()
+        self.assertEqual(self._pick_selector(dell), later)  # a pick chosen on this board stays chosen
+        dell.at.button(key="draft_room_reset_simulator_btn__ask_btn").click().run()
+        dell.at.button(key="draft_room_reset_simulator_btn__yes_btn").click().run()
+        return dell
+
+    def _assert_reset_board(self, dev: Device, where: str) -> None:
+        self._assert_setup(dev, where)
+        self.assertEqual(int(dev.at.number_input(key="room_rounds").value), 3, where)
+        self.assertEqual(len(dev.state()["draft_room_table"]), 12, where)
+        self.assertEqual(dev.board(), [], where)
+        self.assertTrue(self._pick_selector(dev).startswith("Pick 1 "), f"{where}: {self._pick_selector(dev)}")
+        kept = dev.state().get("simulator_previous_boards") or []
+        self.assertEqual([(e.get("label"), e.get("pick_count")) for e in kept],
+                         [("Board before Reset", len(RESET_PICKS))], where)
+
+    def _test_reset_keeps_setup_and_the_previous_board_and_starts_at_pick_1(self) -> None:
+        dell = self._picks_then_reset()
+        self._assert_reset_board(dell, "after reset")
+        self._assert_reset_board(self._open_simulator(self.device("dell-refresh").run()), "refresh after reset")
+
+    def _test_restore_after_reset_brings_back_picks_and_setup_at_the_next_pick(self) -> None:
+        dell = self._picks_then_reset()
+        self.assertEqual(dell.board(), [])
+        dell.at.checkbox(key="sim_restore_confirm").check().run()
+        dell.at.button(key="sim_restore_btn").click().run()  # saved in this run: no further interaction
+        self.wipe_local_disk()
+        phone = self._open_simulator(self.device("phone").run())
+        for dev, where in ((dell, "restored"), (phone, "sign in after restore")):
+            self._assert_setup(dev, where)
+            self.assertEqual(dev.board(), RESET_PICKS, where)
+            self.assertEqual(len(dev.state()["draft_room_table"]), 12, where)
+            self.assertEqual(self._pick_selector(dev), "Pick 4 — QA West", where)
 
     def _test_another_account_never_adopts_this_accounts_setup(self) -> None:
         dell = self._set_up()
