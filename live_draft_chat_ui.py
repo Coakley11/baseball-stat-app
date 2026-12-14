@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import action_icons as _icons
 
+import time
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -455,6 +456,9 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
 
 
 CHAT_UNSENT_KEY = "_live_draft_chat_unsent_text"
+# Set by the Send callback; the form body then skips its own post (it would send twice).
+CHAT_SEND_HANDLED_KEY = "_live_draft_chat_send_handled_at"
+CHAT_SEND_HANDLED_TTL_SEC = 30.0
 
 
 # Back-compat alias used by older call sites / tests.
@@ -689,6 +693,27 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
     if unsent:
         # Before the widget exists in this run, so Streamlit accepts the restored value.
         session[f"{form_key}_input"] = str(unsent)[:400]
+    def _on_send_click() -> None:
+        # Streamlit runs widget callbacks at the start of the first run that carries the
+        # click, fragment or full, before any page code. A plain `if sent:` only ran when
+        # that run reached this form; a full rerun requested earlier in the page (poll,
+        # auto-pick refresh, timer) dropped the click and clear_on_submit had already
+        # emptied the box, so the message was lost without a trace.
+        text: str | None = None
+        for attempt in range(2):
+            try:
+                if text is None:
+                    text = str(session.get(f"{form_key}_input") or "")
+                _post_message(st, session, text)
+                session[CHAT_SEND_HANDLED_KEY] = time.time()
+                return
+            except BaseException as exc:
+                # Any session access can raise RerunException when another run was requested.
+                # Streamlit has then already taken that request (it would only warn here), so
+                # finish the send instead of dropping it; the duplicate guards stop a double post.
+                if type(exc).__name__ != "RerunException" or attempt:
+                    raise
+
     with st.form(form_key, clear_on_submit=True):
         placeholder = (
             "Type a private reply…"
@@ -703,7 +728,14 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
             height=68,
             key=f"{form_key}_input",
         )
-        sent = st.form_submit_button("Send", icon=_icons.CHAT)
+        sent = st.form_submit_button("Send", icon=_icons.CHAT, on_click=_on_send_click)
+        handled_at = session.pop(CHAT_SEND_HANDLED_KEY, None)
         if sent:
             # Form submit already triggers a Streamlit rerun — do not call st.rerun().
-            _post_message(st, session, message)
+            try:
+                fresh = time.time() - float(handled_at) <= CHAT_SEND_HANDLED_TTL_SEC
+            except (TypeError, ValueError):
+                fresh = False
+            if not fresh:
+                # Only without callbacks (widget stubs); Streamlit already posted above.
+                _post_message(st, session, message)
