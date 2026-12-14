@@ -680,6 +680,8 @@ def render_draft_room_code_panel(
         return
     prefix = str(key_prefix or "live_draft_room_code").strip() or "live_draft_room_code"
     del show_copy, context_label, join_url  # retained for call-site compatibility
+    code = html.escape(code, quote=True)
+    prefix = html.escape(prefix, quote=True)
     value_dom_id = f"{prefix}_value_{code}"
     st.markdown(
         f"""
@@ -809,17 +811,27 @@ def render_live_draft_room_header(
     try:
         from live_draft_team_ownership import format_team_ownership_html, team_claim_rows
 
+        # format_team_ownership_html escapes the team and owner names itself.
         ownership_lines = [format_team_ownership_html(r) for r in team_claim_rows(session, room)]
     except ImportError:
         ownership_lines = []
-    teams_txt = ", ".join(teams) if teams else "—"
+    # Team names are free text set by the room host and shown to every participant.
+    _e = lambda v: html.escape(str(v if v is not None else ""), quote=True)  # noqa: E731
+    teams_txt = ", ".join(_e(t) for t in teams) if teams else "—"
+    mode_label = _e(mode_label)
+    mode_detail = _e(mode_detail)
+    code_html = _e(code)  # raw `code` still goes to the panel, which escapes it
+    role = _e(role)
+    assigned_team = _e(assigned_team)
+    on_clock_team = _e(on_clock_team)
+    pick_label = _e(pick_label)
     if ownership_lines:
         teams_block = "<br/>".join(f"· {line}" for line in ownership_lines)
     else:
         teams_block = teams_txt
     # Pure HTML only — never inject markdown **bold** into unsafe_allow_html blocks.
     live_badge = " · <strong>Live</strong>" if draft_in_progress else ""
-    status_txt = str(status_label or room.get("status") or "—").replace("_", " ").title()
+    status_txt = _e(str(status_label or room.get("status") or "—").replace("_", " ").title())
 
     if solo:
         st.markdown(
@@ -837,7 +849,7 @@ def render_live_draft_room_header(
         return
 
     code_block = (
-        f'<div class="ld-rh-code">Room Code: <strong>{code}</strong></div>'
+        f'<div class="ld-rh-code">Room Code: <strong>{code_html}</strong></div>'
         if code
         else '<span style="color:#b45309;">Code missing</span>'
     )
@@ -920,6 +932,9 @@ def render_live_draft_status_badges(
     live: bool = False,
 ) -> None:
     live_badge = '<span class="ld-badge-pill ld-badge-live">● Live</span>' if live else ""
+    pick_label = html.escape(str(pick_label if pick_label is not None else ""), quote=True)
+    round_no = html.escape(str(round_no if round_no is not None else ""), quote=True)
+    on_clock_team = html.escape(str(on_clock_team if on_clock_team is not None else ""), quote=True)
     st.markdown(
         f"""
         <div class="live-draft-status-badges">
@@ -1246,7 +1261,9 @@ def render_live_draft_complete_banner(
     room: dict[str, Any] | None = None,
 ) -> None:
     picks_txt = f"{picks_done} of {total_picks} picks completed" if total_picks else f"{picks_done} picks completed"
-    team_line = f"<br/><span>{team_label}</span>" if str(team_label or "").strip() else ""
+    team_line = (
+        f"<br/><span>{html.escape(str(team_label), quote=True)}</span>" if str(team_label or "").strip() else ""
+    )
     is_solo = solo
     if is_solo is None:
         try:

@@ -10504,11 +10504,19 @@ def _render_live_draft_styles():
 
 
 def _render_live_draft_on_clock_banner(slot, remaining, next_pick=None):
-    team = slot.get("Team", "—")
-    rnd = slot.get("Round", "—")
-    pick_no = slot.get("Pick", "—")
-    next_txt = f'<div class="ld-next-pick">Your next pick: #{next_pick}</div>' if next_pick else ""
-    accent = _live_draft_team_accent(team)
+    from html import escape as _html_escape  # local `html` below is the markup string
+
+    raw_team = slot.get("Team", "—")
+    accent = _live_draft_team_accent(raw_team)
+    # Host-set team names reach every participant's browser; escape before the HTML.
+    team = _html_escape(str(raw_team), quote=True)
+    rnd = _html_escape(str(slot.get("Round", "—")), quote=True)
+    pick_no = _html_escape(str(slot.get("Pick", "—")), quote=True)
+    next_txt = (
+        f'<div class="ld-next-pick">Your next pick: #{_html_escape(str(next_pick), quote=True)}</div>'
+        if next_pick
+        else ""
+    )
     html = f"""
         <div class="live-draft-on-clock" style="border-left: 8px solid {accent};">
             <div class="ld-title">On the clock</div>

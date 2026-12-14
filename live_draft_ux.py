@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 from typing import Any
 
 import pandas as pd
@@ -453,10 +454,11 @@ def render_live_draft_pick_announcement(session: dict[str, Any], st: Any) -> boo
     team = str(ann.get("team") or "").strip()
     pick = int(ann.get("pick") or 0)
     round_no = int(ann.get("round") or 0)
+    # Team names come from the room host; escape before the HTML block.
     st.markdown(
         f'<div class="ld-board-pick-notice ld-pick-flash ld-board-new-pick">'
         f"<strong>Pick {pick}</strong> (Round {round_no}) — "
-        f"<strong>{player}</strong> → {team}"
+        f"<strong>{html_lib.escape(player, quote=True)}</strong> → {html_lib.escape(team, quote=True)}"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -527,7 +529,7 @@ def note_live_draft_board_pick_flash(session: dict[str, Any], st: Any, pick_coun
     should_highlight_latest_board_row(session, count)
     if render_live_draft_pick_announcement(session, st):
         return True
-    msg = _latest_pick_board_message(session)
+    msg = html_lib.escape(_latest_pick_board_message(session), quote=True)  # plain text
     st.markdown(
         f'<div class="ld-board-pick-notice ld-pick-flash ld-board-new-pick">{msg}</div>',
         unsafe_allow_html=True,

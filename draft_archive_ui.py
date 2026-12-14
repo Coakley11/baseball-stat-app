@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import action_icons as _icons
+import html as html_lib
 
 import time
 from typing import Any
@@ -1524,13 +1525,13 @@ def _draft_type_badge_html(
         css = "ld-archive-badge-imported"
     else:
         css = "ld-archive-badge-sim"
-    return f'<span class="ld-archive-badge {css}">{label}</span>'
+    return f'<span class="ld-archive-badge {css}">{html_lib.escape(str(label), quote=True)}</span>'
 
 
 def _context_badge_html(label: str, css_class: str) -> str:
     if not label:
         return ""
-    return f'<span class="ld-archive-badge {css_class}">{label}</span>'
+    return f'<span class="ld-archive-badge {css_class}">{html_lib.escape(str(label), quote=True)}</span>'
 
 
 def _context_badges_html(session: dict[str, Any], entry: dict[str, Any]) -> str:
@@ -4408,9 +4409,10 @@ def _saved_draft_card_html(
     session: dict[str, Any] | None = None,
     context: dict[str, Any] | None = None,
 ) -> str:
-    title = str(entry.get("draft_name") or "Saved Draft")
-    team = str(display_team or entry.get("team_name") or "—")
-    modified = format_archive_modified(entry)
+    # Draft and team names are user text (a shared league's name can come from its commissioner).
+    title = html_lib.escape(str(entry.get("draft_name") or "Saved Draft"), quote=True)
+    team = html_lib.escape(str(display_team or entry.get("team_name") or "—"), quote=True)
+    modified = html_lib.escape(str(format_archive_modified(entry)), quote=True)
     card_class = "ld-archive-card"
     if is_active:
         card_class = "ld-archive-card ld-archive-active"

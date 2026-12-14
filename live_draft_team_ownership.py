@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 from typing import Any
 
 
@@ -644,16 +645,21 @@ def format_team_ownership_line(row: dict[str, Any]) -> str:
 
 
 def format_team_ownership_html(row: dict[str, Any]) -> str:
-    team = str(row.get("team") or "")
+    """HTML line for one team; team and owner names are escaped (other participants see it)."""
+    raw_team = str(row.get("team") or "")
+    team = html_lib.escape(raw_team, quote=True)
     try:
         from live_draft_ux import format_participant_identity
     except ImportError:
         format_participant_identity = None  # type: ignore[assignment,misc]
     if row.get("claimed"):
-        owner = str(row.get("owner_label") or "Guest")
+        raw_owner = str(row.get("owner_label") or "Guest")
+        owner = html_lib.escape(raw_owner, quote=True)
         role = "Commissioner" if row.get("is_host") else "Guest"
         if format_participant_identity:
-            return format_participant_identity(owner, role=role, team=team) + " · ✓ Claimed"
+            # Plain-text helper: format raw, then escape the result once.
+            identity = format_participant_identity(raw_owner, role=role, team=raw_team)
+            return html_lib.escape(identity, quote=True) + " · ✓ Claimed"
         if row.get("is_host"):
             return f"<strong>{team}</strong> (Host) · ✓ Claimed"
         return f"<strong>{team}</strong> · ✓ Claimed by {owner}"
