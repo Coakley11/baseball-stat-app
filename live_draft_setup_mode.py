@@ -281,6 +281,13 @@ def _stamp_room_setup_mode(session: dict[str, Any], normalized: str) -> None:
     if status not in ("", "not_started", "in_progress", "paused"):
         return
     cfg = dict(room.get("config") or {})
+    current = str(cfg.get(DRAFT_SETUP_MODE_CONFIG_KEY) or "").strip()
+    if status in ("in_progress", "paused") and current and normalize_setup_mode(current) != normalized:
+        # A running draft keeps the mode it was created with. A Draft Mode preference (restored from
+        # the account, or the setup radio's key missing on a run that does not draw it) is for the
+        # *next* draft: relabelling a running Solo draft as Shared dropped its Solo clock, so computer
+        # picks stopped after a page change; the reverse would detach a Shared room.
+        return
     cfg[DRAFT_SETUP_MODE_CONFIG_KEY] = normalized
     room["config"] = cfg
 
