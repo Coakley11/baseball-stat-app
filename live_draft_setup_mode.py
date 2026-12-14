@@ -646,6 +646,18 @@ def start_prepared_shared_room(session: dict[str, Any], st_obj: Any) -> dict[str
         from shared_draft_permissions import session_may_use_commissioner_draft_controls
 
         document = load_shared_room(code)
+        # The stored room decides, not this tab's copy: a room cancelled (or started) elsewhere - another tab, or a
+        # Cancel Shared Room confirmed just before the countdown's zero - is never started from here. Checked before
+        # anything local changes, so a refused start leaves this tab's room as it was.
+        stored_status = str(document.get("status") or "").strip().lower() if isinstance(document, dict) else ""
+        if isinstance(document, dict) and (
+            stored_status in ("deleted", "ended", "closed") or document.get("deletion_generation")
+        ):
+            result["error"] = "This shared room was cancelled, so the draft was not started."
+            return result
+        if isinstance(document, dict) and stored_status in ("in_progress", "paused", "complete", "completed"):
+            result["error"] = "The draft has already started."
+            return result
         if isinstance(document, dict) and not session_may_use_commissioner_draft_controls(
             session, document=document
         ):
@@ -654,6 +666,12 @@ def start_prepared_shared_room(session: dict[str, Any], st_obj: Any) -> dict[str
     except ImportError:
         pass
     room["status"] = "in_progress"
+    try:
+        from shared_draft_start_countdown import clear_countdown_on_start
+
+        clear_countdown_on_start(room)  # same write as in_progress
+    except ImportError:
+        room.pop("start_countdown", None)
     # Do not arm the pick clock here. First live-board paint is the readiness
     # boundary — a 30s/60s Start-armed clock expires during a slow first render
     # and immediately autopicks before Add-to-Queue / pick controls exist.

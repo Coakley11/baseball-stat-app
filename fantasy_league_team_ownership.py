@@ -246,6 +246,50 @@ def assign_team_owner_to_context(
     return context
 
 
+def assign_participant_team_owner(
+    context: dict[str, Any],
+    team_name: str,
+    *,
+    user_id: str,
+    email: str = "",
+    display_name: str = "",
+    external_id: str = "",
+) -> dict[str, Any]:
+    """A Shared Live Draft participant's team, claimed for that participant (automatic league membership, owner
+    2026-12-11). Only the participant's own verified identity is used, never the signed-in account's (unlike
+    assign_team_owner_to_context, which falls back to it). Idempotent: the same owner keeps the record as it is, and a
+    team already claimed by someone else is never transferred."""
+    team = str(team_name or "").strip()
+    uid = str(user_id or "").strip()
+    if not team or not uid:
+        return context
+    context = ensure_league_identity(context)
+    ownership = get_team_ownership(context)
+    current = ownership.get(team) if isinstance(ownership.get(team), dict) else {}
+    current_uid = str(current.get("user_id") or "").strip()
+    if str(current.get("claim_status") or "") == "claimed" and current_uid:
+        return context  # already this manager's (nothing to do) or another's (never transferred)
+    resolved_email = str(email or "").strip().lower()
+    resolved_external = str(external_id or "").strip().lower()
+    if not resolved_external and "@" in resolved_email:
+        resolved_external = resolved_email.split("@", 1)[0].strip().lower()
+    ownership[team] = {
+        "team_name": team,
+        "team_id": team,
+        "user_id": uid,
+        "email": resolved_email,
+        "external_id": resolved_external,
+        "display_name": str(display_name or resolved_external or resolved_email).strip(),
+        "league_id": resolve_canonical_league_id(context),
+        "assigned_at": _utc_now_iso(),
+        "provisional": False,
+        "claim_status": "claimed",
+        "claim_source": "shared_live_draft",
+    }
+    _set_team_ownership(context, ownership)
+    return context
+
+
 def reserve_team_for_invite_claim(
     context: dict[str, Any],
     team_name: str,

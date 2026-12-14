@@ -3064,7 +3064,8 @@ def _shared_league_success_message(
 ) -> str:
     from ui_user_copy import format_shared_league_success
 
-    return format_shared_league_success(league_label=league_label, my_team=my_team)
+    return format_shared_league_success(league_label=league_label, my_team=my_team,
+                                        from_shared_room=str(canonical_id or "").startswith("league:room-"))
 
 
 def _shared_league_cloud_status_line(readback: dict[str, Any]) -> str:
@@ -3635,7 +3636,23 @@ def _process_live_draft_shared_league_create_request(
                     session.pop(key, None)
                 else:
                     session[key] = value
-            err = f"{type(exc).__name__}: {exc}"
+            from fantasy_shared_league_store import SharedLeagueAlreadyExists, SharedLeagueCreateUnverified
+
+            if isinstance(exc, SharedLeagueAlreadyExists):
+                # Created already (another tab, a refresh, a second confirm): nothing was written to it.
+                _mark_create_request_status(session, raw, status="exists", error="")
+                session.pop(SHARED_CONFIRM_OPEN_KEY, None)
+                session["_live_draft_shared_league_flash"] = {
+                    "level": "info",
+                    "message": "This draft's Shared League already exists, so nothing was changed: its rosters, "
+                               "trades, members and settings stay as they are.",
+                }
+                _merge_shared_league_diag(session, create_error="already_exists", create_request_status="exists")
+                return
+            if isinstance(exc, SharedLeagueCreateUnverified):
+                err = "Could not confirm that this league does not exist yet. Nothing was saved; try again."
+            else:
+                err = f"{type(exc).__name__}: {exc}"
             _mark_create_request_status(session, raw, status="failed", error=err)
             session["_live_draft_shared_league_flash"] = {
                 "level": "error",
@@ -3764,6 +3781,32 @@ def _shared_league_create_blocked_reason(session: dict[str, Any], room: dict[str
         return ""
     session["_shared_league_create_gate"] = {"code": code, "t": now, "reason": reason}
     return reason
+
+
+def _end_session_and_open_room(session: dict[str, Any], end_session: Any, league_id: str = "") -> None:
+    end_session()
+    session["_league_discussion_open"] = True
+    if league_id:
+        session["_league_discussion_league_id"] = league_id  # this draft's league, even if not yet active
+
+
+def _render_create_shared_league_button(st: Any, session: dict[str, Any], room: dict[str, Any], *, key_prefix: str,
+                                        identity: dict[str, Any]) -> None:
+    create_blocked = _shared_league_create_blocked_reason(session, room)
+    st.button(
+        "Create Shared League",
+        key=f"{key_prefix}_shared_league_btn",
+        icon=_icons.SHARED_LEAGUE,
+        use_container_width=True,
+        disabled=bool(create_blocked),
+        help=create_blocked or None,
+        on_click=on_open_live_draft_shared_league_confirmation,
+        kwargs={
+            "key_prefix": key_prefix,
+            "draft_id": str(identity.get("draft_id") or ""),
+            "draft_fingerprint": str(identity.get("draft_fingerprint") or ""),
+        },
+    )
 
 
 def render_live_draft_completion_panel(
@@ -3900,6 +3943,18 @@ def render_live_draft_completion_panel(
         st.caption(
             "Review the final board, save the completed draft, analyze results, or create a shared league."
         )
+    # A confirmed "Create Shared League" is processed before the buttons are drawn, so this run already shows the
+    # result (browser QA 2026-12-11, F15: the room button was checked before the league existed and never redrawn).
+    _process_live_draft_shared_league_create_request(st, session, room)
+    room_league, league_stored = "", False
+    if not _solo_complete:
+        try:
+            from league_discussion_ui import completed_draft_room_league, room_league_stored
+
+            room_league = completed_draft_room_league(session, room)
+            league_stored = bool(room_league) or room_league_stored(session, room)
+        except Exception:
+            room_league, league_stored = "", False
     review_col, save_col, analyze_col, league_col, export_col = st.columns(5)
     with review_col:
         review_open = st.button(
@@ -3941,21 +3996,10 @@ def render_live_draft_completion_panel(
             kwargs={"key_prefix": key_prefix},
         )
     with league_col:
-        create_blocked = _shared_league_create_blocked_reason(session, room)
-        st.button(
-            "Create Shared League",
-            key=f"{key_prefix}_shared_league_btn",
-            icon=_icons.SHARED_LEAGUE,
-            use_container_width=True,
-            disabled=bool(create_blocked),
-            help=create_blocked or None,
-            on_click=on_open_live_draft_shared_league_confirmation,
-            kwargs={
-                "key_prefix": key_prefix,
-                "draft_id": str(identity.get("draft_id") or ""),
-                "draft_fingerprint": str(identity.get("draft_fingerprint") or ""),
-            },
-        )
+        if league_stored:  # the official league exists: it is never created again from this screen
+            st.caption("✅ Shared League created")
+        else:
+            _render_create_shared_league_button(st, session, room, key_prefix=key_prefix, identity=identity)
     with export_col:
         export_clicked = st.button("Export Draft", key=f"{key_prefix}_export_btn", icon=_icons.EXPORT, use_container_width=True)
 
@@ -3982,6 +4026,27 @@ def render_live_draft_completion_panel(
             help="Close this completed draft session and return to the Live Draft home screen.",
             icon=_icons.START,
         )
+        # Part 9: after the draft, the league's permanent room (trades, rules, chat). Same end-of-session
+        # callback, then the room opens on the setup screen. Only when this draft's league exists and
+        # this account may read it.
+        if room_league:
+            st.button(
+                "Enter League Discussion Room",
+                key=f"{key_prefix}_open_room_btn",
+                use_container_width=True,
+                on_click=_end_session_and_open_room,
+                args=(session, on_end_live_draft_session, room_league),
+                help="This league's permanent room: trades, official rosters, standings, rules and league chat, "
+                     "year-round. This completed draft stays in your history.",
+            )
+            st.caption("You are already a member of this league: no invitation needed.")
+        elif not _solo_complete and not league_stored:
+            try:  # until the commissioner creates it: a light check that redraws the page once it exists
+                from league_discussion_ui import render_room_league_watch
+
+                render_room_league_watch(st, session, room, key_prefix=key_prefix)
+            except Exception:
+                pass
 
     _merge_shared_league_diag(
         session,

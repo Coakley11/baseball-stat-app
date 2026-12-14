@@ -191,7 +191,18 @@ def _save_authority_sidecar(
     try:
         save_if = getattr(backend, "save_if_revision", None)
         if callable(save_if):
-            return save_if(payload, expected_revision=expected_revision)
+            lease = payload.get(TIMER_AUTHORITY_KEY)
+            for _ in range(4):
+                # Exact: two managers taking over an expired clock must not both get it.
+                ok, current = save_if(payload, expected_revision=expected_revision, exact=True)
+                if ok or not isinstance(current, dict) or int(current.get("revision") or 0) != int(expected_revision):
+                    return ok, current
+                held = authority_from_document(current)
+                if authority_is_active(held, now=_utc_now()) and held.get("user_id") != (lease or {}).get("user_id"):
+                    return False, current
+                # Only chat or presence was saved meanwhile: the same lease on the newest copy.
+                payload = {**current, TIMER_AUTHORITY_KEY: lease, "updated_at": _utc_iso()}
+            return False, current
         saved = backend.save(payload)
         return True, saved if isinstance(saved, dict) else payload
     except Exception:
