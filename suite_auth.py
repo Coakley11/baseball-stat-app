@@ -118,6 +118,29 @@ def is_auth_enabled() -> bool:
     return False
 
 
+def cloud_identity_misconfigured() -> bool:
+    """See ``suite_storage_config.cloud_identity_misconfigured``; True (deny) if it cannot be checked."""
+    try:
+        from suite_storage_config import cloud_identity_misconfigured as _misconfigured
+
+        return bool(_misconfigured())
+    except Exception:
+        return True
+
+
+def render_cloud_identity_notice(st: Any) -> bool:
+    """One-line notice while cloud saving is off because sign-in is not enabled."""
+    if is_auth_enabled() or not cloud_identity_misconfigured():
+        return False
+    try:
+        from suite_storage_config import CLOUD_IDENTITY_NOTICE
+
+        st.warning(CLOUD_IDENTITY_NOTICE)
+    except Exception:
+        return False
+    return True
+
+
 def password_auth_available() -> bool:
     return is_auth_enabled()
 
@@ -139,9 +162,12 @@ def is_anonymous_guest(session_state: Any = None) -> bool:
     id, no account-scoped cloud reads or writes, and a private temporary workspace. Without a
     Streamlit session to check (e.g. a background thread) the answer is True: unknown callers
     must not fall back to the owner's account.
+
+    With sign-in off and a cloud store configured (``cloud_identity_misconfigured``) every
+    visitor is a guest too.
     """
     if not is_auth_enabled():
-        return False
+        return cloud_identity_misconfigured()
     if session_state is None:
         try:
             import streamlit as st  # noqa: WPS433
@@ -330,6 +356,9 @@ def allowed_workspaces_for_user(external_user_id: str) -> tuple[str, ...]:
 
 def resolve_auth_external_id(session_state: dict[str, Any]) -> str:
     """Best-effort suite profile id for the signed-in account."""
+    if not is_auth_enabled() and cloud_identity_misconfigured():
+        # Sign-in is off but a cloud store is configured: this visitor's own guest id, never the owner's.
+        return guest_workspace_id(session_state)
     ext = normalize_account_external_id(str(session_state.get(AUTH_EXTERNAL_ID_KEY) or "").strip().lower())
     if ext:
         return ext

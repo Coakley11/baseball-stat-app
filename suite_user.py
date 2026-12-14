@@ -19,9 +19,10 @@ def get_external_user_id() -> str:
     try:
         from suite_auth import is_anonymous_guest, is_auth_enabled
 
-        if is_auth_enabled():
+        if is_auth_enabled() or is_anonymous_guest():
             # With sign-in on, the configured account below belongs to the owner: a guest (or a
-            # failed sign-in) gets its own temporary id, never that one.
+            # failed sign-in) gets its own temporary id, never that one. With sign-in off and a
+            # cloud store configured, every visitor is such a guest.
             import streamlit as st  # noqa: WPS433
             from suite_auth import guest_workspace_id, resolve_auth_external_id
 
@@ -62,10 +63,10 @@ def _signed_in_email_when_auth_enabled() -> str | None:
     try:
         from suite_auth import current_auth_email, is_anonymous_guest, is_auth_enabled
 
+        if is_anonymous_guest():
+            return ""  # includes sign-in off with a cloud store configured
         if not is_auth_enabled():
             return None
-        if is_anonymous_guest():
-            return ""
         import streamlit as st  # noqa: WPS433
 
         return str(current_auth_email(st.session_state) or "").strip()

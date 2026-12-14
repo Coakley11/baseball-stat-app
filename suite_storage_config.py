@@ -12,6 +12,7 @@ Environment fallback (local / CI):
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -173,7 +174,8 @@ def probe_secrets() -> SecretsProbe:
 
 
 @lru_cache(maxsize=1)
-def get_cloud_config() -> SuiteCloudConfig | None:
+def _configured_cloud_config() -> SuiteCloudConfig | None:
+    """Cloud store settings as configured, before the sign-in check below."""
     url = os.environ.get("SUITE_SUPABASE_URL", "").strip()
     key = os.environ.get("SUITE_SUPABASE_KEY", "").strip()
     if not url or not key:
@@ -185,12 +187,98 @@ def get_cloud_config() -> SuiteCloudConfig | None:
     return SuiteCloudConfig(url=url.rstrip("/"), key=key)
 
 
+# Legacy single-owner mode: with sign-in off, every visitor acts as the configured
+# ``suite_user_id``. Kept only behind this exact ``[suite_activity]`` key set to boolean true.
+SHARED_OWNER_OPT_IN_KEY = "allow_shared_owner_identity_without_signin"
+CLOUD_IDENTITY_NOTICE = "Cloud saving is off: sign-in is not configured for this deployment."
+_logger = logging.getLogger(__name__)
+_logged_states: set[str] = set()
+
+
+def _log_once(state: str, message: str) -> None:
+    if state in _logged_states:
+        return
+    _logged_states.add(state)
+    _logger.warning(message)
+
+
+def shared_owner_identity_opt_in() -> bool:
+    """True only for ``[suite_activity] allow_shared_owner_identity_without_signin = true``."""
+    try:
+        import streamlit as st  # noqa: WPS433
+
+        block = None
+        try:
+            block = st.secrets.get("suite_activity")
+        except Exception:
+            try:
+                block = st.secrets["suite_activity"]
+            except Exception:
+                block = None
+        if block is None or not hasattr(block, "get"):
+            return False
+        return block.get(SHARED_OWNER_OPT_IN_KEY) is True
+    except Exception:
+        return False
+
+
+def _sign_in_enabled() -> bool:
+    try:
+        from suite_auth import is_auth_enabled  # noqa: WPS433 (lazy: suite_auth imports this module)
+
+        return bool(is_auth_enabled())
+    except Exception:
+        return False
+
+
+def cloud_identity_misconfigured() -> bool:
+    """True when a cloud store is configured but sign-in is not enabled (and no legacy opt-in).
+
+    Without sign-in every visitor would otherwise act as the account named in the settings,
+    with its admin rights and cloud data. In this state the cloud store is treated as off
+    for the process, admin and workspace switching are unavailable, and each visitor gets
+    a private temporary workspace. Local runs without a cloud store are unaffected. If the
+    store check itself fails, the store counts as configured.
+    """
+    if _sign_in_enabled():
+        return False
+    try:
+        configured = _configured_cloud_config() is not None
+    except Exception:
+        configured = True
+    if not configured:
+        return False
+    if shared_owner_identity_opt_in():
+        _log_once(
+            "shared_owner",
+            "SHARED OWNER MODE: sign-in is off and %s is set, so every visitor acts as the "
+            "configured account, with its cloud data." % SHARED_OWNER_OPT_IN_KEY,
+        )
+        return False
+    _log_once(
+        "misconfigured",
+        "Cloud saving is off: a cloud store is configured but sign-in is not enabled for this "
+        "deployment. Visitors get temporary local workspaces.",
+    )
+    return True
+
+
+def get_cloud_config() -> SuiteCloudConfig | None:
+    """Cloud store settings, or None when no store is configured or sign-in is required first."""
+    if cloud_identity_misconfigured():
+        return None
+    return _configured_cloud_config()
+
+
+get_cloud_config.cache_clear = _configured_cloud_config.cache_clear  # type: ignore[attr-defined]
+
+
 def cloud_storage_enabled() -> bool:
     return get_cloud_config() is not None
 
 
 def reset_cloud_config_cache() -> None:
-    get_cloud_config.cache_clear()
+    _configured_cloud_config.cache_clear()
     get_auth_api_url.cache_clear()
     get_auth_api_key.cache_clear()
     try:

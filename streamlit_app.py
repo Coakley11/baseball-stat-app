@@ -14856,6 +14856,12 @@ except Exception:
     pass
 
 _render_baseball_sidebar_chrome(st)
+try:
+    from suite_auth import render_cloud_identity_notice
+
+    render_cloud_identity_notice(st)
+except ImportError:
+    pass
 
 # Portfolio Screenshot / Demo Mode are developer tools, not user-facing features.
 if developer_mode_enabled():

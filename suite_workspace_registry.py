@@ -63,6 +63,16 @@ def _is_admin_from_verified_locals(locals_: set[str]) -> bool:
     return bool(cleaned & ADMIN_EMAIL_LOCAL_PARTS)
 
 
+def _cloud_identity_misconfigured() -> bool:
+    """Sign-in off with a cloud store configured: no admin, no switching (True if it cannot be checked)."""
+    try:
+        from suite_storage_config import cloud_identity_misconfigured
+
+        return bool(cloud_identity_misconfigured())
+    except Exception:
+        return True
+
+
 def _session_mapping(session_state: Any) -> Any | None:
     """Accept dicts and Streamlit SessionState (mapping-like); reject None."""
     if session_state is None:
@@ -88,7 +98,10 @@ def is_admin_user(
     Workspace ids, display names, account slugs, query params, unsigned/demo
     workspaces, and forged session ``external_id`` values never grant admin.
     Bare external_id ``daniel`` is never sufficient without the daniel.cohen11 email.
+    Never admin while sign-in is off and a cloud store is configured.
     """
+    if _cloud_identity_misconfigured():
+        return False
     verified_locals: set[str] = set()
     auth_resolved = False
     ss = _session_mapping(session_state)
@@ -258,8 +271,8 @@ def can_switch_workspaces(*, session_state: dict[str, Any] | None = None) -> boo
         from suite_auth import is_auth_enabled, is_authenticated
 
         if not is_auth_enabled():
-            # Shared secrets / local multi-profile mode — picker stays available.
-            return True
+            # Local multi-profile mode — picker stays available. Not with a cloud store configured.
+            return not _cloud_identity_misconfigured()
         ss = _session_mapping(session_state)
         if ss is None or not is_authenticated(ss):
             return False
@@ -286,6 +299,16 @@ def list_owned_workspace_ids(*, session_state: dict[str, Any] | None = None) -> 
             return allowed_workspaces_for_session(session_state)
     except ImportError:
         pass
+    if _cloud_identity_misconfigured():
+        # No presets: only this visitor's own guest workspace.
+        if _session_mapping(session_state) is None:
+            return ()
+        try:
+            from suite_auth import allowed_workspaces_for_session
+
+            return tuple(allowed_workspaces_for_session(session_state))
+        except Exception:
+            return ()
     try:
         from suite_workspace import WORKSPACE_PRESETS
 
