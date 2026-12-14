@@ -173,7 +173,7 @@ class BrowserFlushWaitTests(unittest.TestCase):
 
         queue = _Queue()
         # The runtime flushes shortly after the queued callbacks run.
-        loop.call_soon_threadsafe(lambda: loop.call_later(0.05, queue.items.clear))
+        loop.call_soon_threadsafe(lambda: loop.call_later(0.1, queue.items.clear))
         session = mock.Mock(_event_loop=loop, _browser_queue=queue)
         runtime = mock.Mock()
         runtime._session_mgr.get_active_session_info.return_value = mock.Mock(session=session)
@@ -184,8 +184,9 @@ class BrowserFlushWaitTests(unittest.TestCase):
             return_value=mock.Mock(session_id="s1"),
         ):
             waited = wait_for_browser_flush(max_wait_sec=0.5)
+        # Returned only once the queue was flushed (Windows timers may fire up to ~16 ms early).
         self.assertTrue(queue.is_empty())
-        self.assertGreaterEqual(waited, 0.04)
+        self.assertGreaterEqual(waited, 0.05)
         self.assertLess(waited, 0.5)
 
     def test_wait_is_bounded(self) -> None:
