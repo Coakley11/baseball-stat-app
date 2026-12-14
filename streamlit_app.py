@@ -24915,6 +24915,7 @@ elif active_page == "Live Draft Room":
                             finalize_shared_room_create,
                             set_live_draft_setup_mode,
                             stamp_room_setup_mode,
+                            SETUP_MODE_SHARED,
                             SETUP_MODE_SOLO,
                         )
 
@@ -24927,7 +24928,13 @@ elif active_page == "Live Draft Room":
                             except ImportError:
                                 pass
 
-                        stamp_room_setup_mode(new_room, st.session_state)
+                        # The path decides the mode, never the saved next-draft preference: everything but
+                        # "Create Shared Room" (including a Simulator conversion) builds a Solo room.
+                        stamp_room_setup_mode(
+                            new_room,
+                            st.session_state,
+                            mode=SETUP_MODE_SHARED if _prepare_shared else SETUP_MODE_SOLO,
+                        )
                         # A new Solo draft leaves any Shared room (a leftover ended code made the
                         # new draft look ended after the next sync — owner QA 2026-11-29).
                         try:

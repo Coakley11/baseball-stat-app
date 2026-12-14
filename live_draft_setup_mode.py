@@ -631,8 +631,14 @@ def can_start_live_draft(session: dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
-def stamp_room_setup_mode(room: dict[str, Any], session: dict[str, Any]) -> None:
-    mode = get_live_draft_setup_mode(session)
+def stamp_room_setup_mode(room: dict[str, Any], session: dict[str, Any], *, mode: str | None = None) -> None:
+    """Stamp a new room's Solo/Shared mode.
+
+    Creation paths pass ``mode`` explicitly: the room is Solo or Shared because of the path that built it,
+    not because of the saved next-draft preference (a Simulator conversion under a Shared preference was
+    created as a Shared room without a room code and stalled once a leftover code reached the session).
+    """
+    mode = normalize_setup_mode(mode) if mode else get_live_draft_setup_mode(session)
     cfg = dict(room.get("config") or {})
     cfg[DRAFT_SETUP_MODE_CONFIG_KEY] = mode
     room["config"] = cfg
@@ -1021,7 +1027,7 @@ def finalize_shared_room_create(
         clear_private_baseball_simulator_runtime(session, reason="shared_room_create")
     except ImportError:
         pass
-    stamp_room_setup_mode(room, session)
+    stamp_room_setup_mode(room, session, mode=SETUP_MODE_SHARED)
     session["live_draft_room"] = room
     session["room_your_team"] = host_team
     try:
