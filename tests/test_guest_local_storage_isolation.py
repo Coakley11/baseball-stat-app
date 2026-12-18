@@ -240,3 +240,30 @@ class GuestLocalStorageIsolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_disk_scan_fallback_never_reads_shared_dir_for_guest():
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    import draft_room_participant_state as drps
+
+    class _NoRoot:
+        pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "ABCDEF.json").write_text(
+            json.dumps({"status": "in_progress", "participants": [{"participant_id": "p1"}]}),
+            encoding="utf-8",
+        )
+        with patch("draft_room_shared_state.get_local_shared_room_store", return_value=_NoRoot()), patch(
+            "draft_room_shared_state.shared_room_backend_name", return_value="local_file"
+        ), patch("draft_room_shared_state.DATA_DIR", Path(tmp)), patch(
+            "suite_guest_storage.guest_session", return_value=True
+        ):
+            out = drps._reattach_from_local_disk_participant_scan(
+                {}, participant_id="p1", authoritative_reattach=lambda *a, **k: "ABCDEF"
+            )
+    assert out == ""

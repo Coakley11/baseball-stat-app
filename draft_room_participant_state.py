@@ -1415,6 +1415,14 @@ def _reattach_from_local_disk_participant_scan(
     try:
         DATA_DIR = get_local_shared_room_store().root
     except Exception:
+        # Only for stub stores in tests; never for a signed-out/guest visitor.
+        try:
+            from suite_guest_storage import guest_session, misconfigured_deployment
+
+            if guest_session() or misconfigured_deployment():
+                return ""
+        except Exception:
+            return ""
         import draft_room_shared_state as _drss
 
         DATA_DIR = getattr(_drss, "DATA_DIR", None)
