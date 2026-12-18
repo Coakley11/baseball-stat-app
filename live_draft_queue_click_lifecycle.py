@@ -6,6 +6,7 @@ without requiring Stage1 diag query flags.
 """
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import json
 import time
@@ -16,7 +17,6 @@ LIFECYCLE_KEY = "_live_draft_queue_click_lifecycle"
 LIFECYCLE_LEDGER_KEY = "_live_draft_queue_click_lifecycle_ledger"
 PROBE_ELEMENT_ID = "ld-queue-click-lifecycle"
 _MAX_LEDGER = 48
-_LOG_PATH = Path(__file__).resolve().parent / "data" / "tb_probe" / "queue_click_lifecycle.jsonl"
 
 
 def _queue_names(session: dict[str, Any]) -> list[str]:
@@ -57,8 +57,8 @@ def note_queue_click_lifecycle(
     ledger.append(dict(row))
     session[LIFECYCLE_LEDGER_KEY] = ledger[-_MAX_LEDGER:]
     try:
-        _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with _LOG_PATH.open("a", encoding="utf-8") as fh:
+        (_guest_probe_dir() / "queue_click_lifecycle.jsonl").parent.mkdir(parents=True, exist_ok=True)
+        with (_guest_probe_dir() / "queue_click_lifecycle.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(row, default=str) + "\n")
     except Exception:
         pass

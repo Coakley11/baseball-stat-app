@@ -1,6 +1,7 @@
 """Canonical Live Draft Room state — JSON-safe persistence for board, pool, and settings."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import copy
 import json
@@ -1888,9 +1889,7 @@ def apply_cloud_live_draft_state_if_allowed(session: dict[str, Any], state: dict
             import time as _time
 
             out = (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "live_draft_apply_cloud.json"
             )
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -1937,9 +1936,7 @@ def apply_cloud_live_draft_state_if_allowed(session: dict[str, Any], state: dict
         import time as _time
 
         out = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "live_draft_apply_cloud.json"
         )
         out.parent.mkdir(parents=True, exist_ok=True)

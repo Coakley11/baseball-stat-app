@@ -1,6 +1,8 @@
 """Solo Ready-state contract — never present Start Draft on an unusable stub."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
+from suite_guest_storage import rooms_dir as _guest_rooms_dir
 
 from typing import Any
 
@@ -290,7 +292,7 @@ def _archive_room_file(draft_room_id: str) -> None:
         from pathlib import Path
         import time as _time
 
-        rooms = Path(__file__).resolve().parent / "data" / "draft_rooms"
+        rooms = _guest_rooms_dir()
         path = rooms / f"{rid}.json"
         if path.exists():
             dest = rooms / f"_archive_{rid}_{int(_time.time())}.json"
@@ -431,9 +433,7 @@ def ensure_ready_pool_warm(session: dict[str, Any], room: dict[str, Any] | None 
             import pandas as pd
 
             prewarm = (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "prewarm_unified_pool.parquet"
             )
             if prewarm.exists():

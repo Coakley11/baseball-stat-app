@@ -199,6 +199,10 @@ def _append(session: dict[str, Any], entry: dict[str, Any]) -> None:
     if str(session.get("active_page") or "") != "Live Draft Room":
         return
     try:
+        from suite_guest_storage import guest_session
+
+        if guest_session(session):
+            return  # shared trace folders never carry a signed-out visitor's data
         from suite_user_persistence import DATA_DIR
 
         ws = str(session.get("_suite_active_workspace_id") or "unknown").strip() or "unknown"

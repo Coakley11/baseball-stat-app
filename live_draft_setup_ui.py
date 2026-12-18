@@ -1,6 +1,7 @@
 """Live Draft Room setup UI — draft mode selector and shared-room workflow."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import action_icons as _icons
 
@@ -902,9 +903,7 @@ def render_solo_draft_ready_card(
                     "site": "ready_card_before_start_btn",
                 }
                 out = (
-                    Path(__file__).resolve().parent
-                    / "data"
-                    / "tb_probe"
+                    _guest_probe_dir()
                     / "ready_pool_warm_proof.json"
                 )
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -975,9 +974,7 @@ def render_solo_draft_ready_card(
             except Exception as _exc:
                 _probe["snap_probe_err"] = f"{type(_exc).__name__}:{_exc}"[:80]
             (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "solo_ready_contract_probe.json"
             ).write_text(_json.dumps(_probe, indent=2), encoding="utf-8")
         except Exception:
@@ -1126,9 +1123,7 @@ def render_solo_draft_ready_card(
                     "ts": _time.time(),
                 }
                 out = (
-                    Path(__file__).resolve().parent
-                    / "data"
-                    / "tb_probe"
+                    _guest_probe_dir()
                     / "start_draft_click_proof.json"
                 )
                 out.parent.mkdir(parents=True, exist_ok=True)

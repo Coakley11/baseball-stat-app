@@ -1,6 +1,8 @@
 """Pure live draft auto-pick selection — no Streamlit app imports."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
+from suite_guest_storage import rooms_dir as _guest_rooms_dir
 
 import time
 from pathlib import Path
@@ -20,7 +22,7 @@ from live_draft_timer_logic import live_draft_current_slot
 SOLO_AUTO_PICK_PLAN_KEY = "_solo_auto_pick_plan"
 AUTOPICK_WARM_KEY = "_live_draft_autopick_warm"
 WARM_CANDIDATE_LIMIT = 10
-_PROFILE_PATH = Path(__file__).resolve().parent / "data" / "tb_probe" / "solo_autopick_profile.jsonl"
+_PROFILE_PATH = _guest_probe_dir() / "solo_autopick_profile.jsonl"
 # Process-local backup — Streamlit session_state can drop large plan payloads
 # across fragment boundaries; expire still needs the prepared candidates.
 _PROCESS_WARM_PLANS: dict[str, dict[str, Any]] = {}
@@ -1049,9 +1051,7 @@ def live_draft_auto_pick(
                                 import json as _json
 
                                 probe = (
-                                    Path(__file__).resolve().parent
-                                    / "data"
-                                    / "tb_probe"
+                                    _guest_probe_dir()
                                     / "solo_persist_bg.jsonl"
                                 )
                                 probe.parent.mkdir(parents=True, exist_ok=True)
@@ -1090,7 +1090,7 @@ def live_draft_auto_pick(
                                     from pathlib import Path
                                     import json as _json
 
-                                    rooms_dir = Path(__file__).resolve().parent / "data" / "draft_rooms"
+                                    rooms_dir = _guest_rooms_dir()
                                     rooms_dir.mkdir(parents=True, exist_ok=True)
                                     (rooms_dir / f"{rid}.json").write_text(
                                         _json.dumps(blob, indent=2, default=str),

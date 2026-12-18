@@ -70,6 +70,9 @@ def workspace_label(workspace_id: str) -> str:
 
 
 def workspace_dir(workspace_id: str | None = None) -> Path:
+    own = _guest_own_workspace_id()
+    if own:
+        return DATA_DIR / "workspaces" / own  # never the default or another visitor's folder
     ws = normalize_workspace_id(workspace_id)
     return DATA_DIR / "workspaces" / ws
 
@@ -103,6 +106,9 @@ def load_persisted_workspace_id(*, session_state: dict[str, Any] | None = None) 
     account file directly and does NOT call back here). Unauthenticated/demo:
     resolves the legacy global workspace file with no delegation.
     """
+    own = _guest_own_workspace_id(session_state)
+    if own:
+        return own  # never the shared pointer file
     env_ws = env_workspace_id_override()
     if env_ws:
         return env_ws
@@ -174,12 +180,40 @@ def _anonymous_guest(session_state: Any = None) -> bool:
         return False
 
 
+def _guest_own_workspace_id(session_state: Any = None) -> str:
+    """A signed-out guest's own folder id, or "" when the caller is not a guest."""
+    try:
+        from suite_auth import guest_workspace_id
+
+        if session_state is None:
+            from streamlit.runtime.scriptrunner import get_script_run_ctx  # noqa: WPS433
+
+            if get_script_run_ctx(suppress_warning=True) is None:
+                return ""  # outside a visitor's script run there is no visitor to clamp
+        if not _anonymous_guest(session_state):
+            return ""
+        ss = session_state
+        if ss is None:
+            import streamlit as st_module  # noqa: WPS433
+
+            ss = st_module.session_state
+        return guest_workspace_id(ss)
+    except ImportError:
+        return ""
+    except Exception:
+        import secrets as _secrets
+
+        return f"guest_{_secrets.token_hex(8)}"
+
+
 def resolve_workspace_id(*, st: Any | None = None, explicit: str | None = None) -> str:
-    if explicit not in (None, ""):
-        return normalize_workspace_id(explicit)
     ss: dict[str, Any] | None = None
     if st is not None:
         ss = st.session_state
+    if explicit not in (None, ""):
+        # A guest has exactly one folder: its own. A requested "daniel", preset or any other
+        # id (URL parameter included) resolves to it.
+        return _guest_own_workspace_id(ss) or normalize_workspace_id(explicit)
     try:
         from suite_auth import guest_workspace_id
 

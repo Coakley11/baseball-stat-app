@@ -504,6 +504,13 @@ def persist_active_workspace_for_account(workspace_id: str, *, session_state: di
     from suite_workspace import _PERSISTED_FILE, normalize_workspace_id, workspace_label, _write_json
 
     ws = normalize_workspace_id(workspace_id)
+    try:
+        from suite_guest_storage import guest_session
+
+        if guest_session(session_state):
+            return False  # a guest never writes the shared pointer or an account file
+    except ImportError:
+        pass
     if _session_mapping(session_state) is not None and not workspace_access_allowed(ws, session_state=session_state):
         owned = get_owned_workspace_id(session_state)
         if owned:

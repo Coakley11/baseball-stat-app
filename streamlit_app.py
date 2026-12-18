@@ -11,6 +11,7 @@ except Exception:  # never block start-up
 import action_icons as _icons
 
 import streamlit as st
+from suite_guest_storage import probe_dir as _guest_probe_dir
 try:
     import solo_countdown_component  # noqa: F401 — register wake component at app import
 except ImportError:
@@ -14476,7 +14477,7 @@ except Exception as _prep_ws_exc:
         import time as _time
         import traceback as _tb
 
-        _out = Path(__file__).resolve().parent / "data" / "tb_probe" / "prepare_workspace_exc.json"
+        _out = _guest_probe_dir() / "prepare_workspace_exc.json"
         _out.parent.mkdir(parents=True, exist_ok=True)
         _out.write_text(
             _json.dumps(
@@ -14504,7 +14505,7 @@ try:
 
     _room_after = st.session_state.get("live_draft_room")
     _state_after = st.session_state.get("live_draft_state")
-    _out2 = Path(__file__).resolve().parent / "data" / "tb_probe" / "prepare_workspace_after.json"
+    _out2 = _guest_probe_dir() / "prepare_workspace_after.json"
     _out2.parent.mkdir(parents=True, exist_ok=True)
     _out2.write_text(
         _json.dumps(
@@ -27942,9 +27943,7 @@ elif active_page == "Live Draft Room":
                     import json as _json
 
                     _out = (
-                        Path(__file__).resolve().parent
-                        / "data"
-                        / "tb_probe"
+                        _guest_probe_dir()
                         / "start_paint_marks.json"
                     )
                     _out.parent.mkdir(parents=True, exist_ok=True)
@@ -28077,9 +28076,7 @@ elif active_page == "Live Draft Room":
                         import json as _json2
 
                         (
-                            _Path(__file__).resolve().parent
-                            / "data"
-                            / "tb_probe"
+                            _guest_probe_dir()
                             / "start_paint_marks.json"
                         ).write_text(
                             _json2.dumps(_start_paint_marks, indent=2, default=str),
@@ -28087,9 +28084,7 @@ elif active_page == "Live Draft Room":
                         )
                         # Keep first flush marks from being overwritten by later ScriptRuns.
                         _jl = (
-                            _Path(__file__).resolve().parent
-                            / "data"
-                            / "tb_probe"
+                            _guest_probe_dir()
                             / "start_paint_marks.jsonl"
                         )
                         with _jl.open("a", encoding="utf-8") as _fh:
@@ -30292,9 +30287,7 @@ elif active_page == "Live Draft Room":
                 ),
             }
             gpath = (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "ready_warm_gate.json"
             )
             gpath.parent.mkdir(parents=True, exist_ok=True)
@@ -30356,9 +30349,7 @@ elif active_page == "Live Draft Room":
                                 "site": "end_of_page_ready_lobby",
                             }
                             outp = (
-                                Path(__file__).resolve().parent
-                                / "data"
-                                / "tb_probe"
+                                _guest_probe_dir()
                                 / "ready_pool_warm_proof.json"
                             )
                             outp.parent.mkdir(parents=True, exist_ok=True)
@@ -30418,9 +30409,7 @@ elif active_page == "Live Draft Room":
                 import time as _time
 
                 _out = (
-                    Path(__file__).resolve().parent
-                    / "data"
-                    / "tb_probe"
+                    _guest_probe_dir()
                     / "solo_rerun_blocked.jsonl"
                 )
                 _out.parent.mkdir(parents=True, exist_ok=True)

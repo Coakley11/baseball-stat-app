@@ -5,6 +5,7 @@ not on the first in_progress ScriptRun after Start Draft.
 """
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import json
 import time
@@ -33,7 +34,7 @@ def _probe_write(name: str, payload: dict[str, Any]) -> None:
     except Exception:
         return
     try:
-        out = Path(__file__).resolve().parent / "data" / "tb_probe" / name
+        out = _guest_probe_dir() / name
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
     except Exception:

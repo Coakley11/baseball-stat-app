@@ -6,6 +6,8 @@ back on the shared document.
 """
 
 from __future__ import annotations
+from suite_guest_storage import pools_dir as _guest_pools_dir
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import json
 import time
@@ -26,7 +28,7 @@ def _local_pool_disk_path(room_code: str) -> Any:
     from pathlib import Path
 
     code = str(room_code or "").strip().upper()
-    root = Path(__file__).resolve().parent / "data" / "draft_room_local_pools"
+    root = _guest_pools_dir()
     root.mkdir(parents=True, exist_ok=True)
     return root / f"{code}.pkl"
 
@@ -83,7 +85,7 @@ def save_local_pool_disk(room_code: str, pool: Any) -> None:
 try:
     from pathlib import Path as _PoolPath
 
-    _marker = _PoolPath(__file__).resolve().parent / "data" / "tb_probe" / "shared_pool_module_loaded.txt"
+    _marker = _guest_probe_dir() / "shared_pool_module_loaded.txt"
     _marker.parent.mkdir(parents=True, exist_ok=True)
     _marker.write_text(f"loaded ts={time.time()} file={__file__}\n", encoding="utf-8")
 except Exception:
@@ -102,8 +104,7 @@ def _live_pool_diag(event: str, **fields: Any) -> None:
         from pathlib import Path
 
         roots = [
-            Path(__file__).resolve().parent / "data" / "tb_probe" / "pool_live_diag.jsonl",
-            Path.cwd() / "data" / "tb_probe" / "pool_live_diag.jsonl",
+            _guest_probe_dir() / "pool_live_diag.jsonl",
         ]
         seen: set[str] = set()
         for path in roots:

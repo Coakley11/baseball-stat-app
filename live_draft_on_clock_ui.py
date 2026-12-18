@@ -6,6 +6,7 @@ Shared: ``components.html`` iframe countdown (unchanged).
 """
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import html as html_lib
 import json
@@ -394,7 +395,7 @@ def _note_solo_expire_txn(payload: dict[str, Any]) -> None:
         from pathlib import Path
         import json as _json
 
-        out = Path(__file__).resolve().parent / "data" / "tb_probe" / "solo_expire_txn.jsonl"
+        out = _guest_probe_dir() / "solo_expire_txn.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("a", encoding="utf-8") as fh:
             fh.write(_json.dumps(payload, ensure_ascii=True) + "\n")
@@ -409,9 +410,7 @@ def _note_solo_fragment_lifecycle(payload: dict[str, Any]) -> None:
         import json as _json
 
         out = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "solo_fragment_lifecycle.jsonl"
         )
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -561,7 +560,7 @@ def _solo_on_clock_fragment_tick() -> None:
     # Optional durability poke: force deadline into the past once per token.
     try:
         poke_path = (
-            Path(__file__).resolve().parent / "data" / "tb_probe" / "force_expire_poke.json"
+            _guest_probe_dir() / "force_expire_poke.json"
         )
         if poke_path.is_file():
             poke = json.loads(poke_path.read_text(encoding="utf-8"))
@@ -1044,9 +1043,7 @@ def render_live_on_clock_banner(
         import json as _json
 
         _probe = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "on_clock_banner_enter.json"
         )
         _probe.parent.mkdir(parents=True, exist_ok=True)

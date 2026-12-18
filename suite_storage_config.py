@@ -187,10 +187,10 @@ def _configured_cloud_config() -> SuiteCloudConfig | None:
     return SuiteCloudConfig(url=url.rstrip("/"), key=key)
 
 
-# Legacy single-owner mode: with sign-in off, every visitor acts as the configured
-# ``suite_user_id``. Kept only behind this exact ``[suite_activity]`` key set to boolean true.
-SHARED_OWNER_OPT_IN_KEY = "allow_shared_owner_identity_without_signin"
-CLOUD_IDENTITY_NOTICE = "Cloud saving is off: sign-in is not configured for this deployment."
+CLOUD_IDENTITY_NOTICE = (
+    "Cloud saving is off: sign-in is not configured. Work in this tab is temporary and will be "
+    "lost when the tab closes or the server restarts."
+)
 _logger = logging.getLogger(__name__)
 _logged_states: set[str] = set()
 
@@ -200,26 +200,6 @@ def _log_once(state: str, message: str) -> None:
         return
     _logged_states.add(state)
     _logger.warning(message)
-
-
-def shared_owner_identity_opt_in() -> bool:
-    """True only for ``[suite_activity] allow_shared_owner_identity_without_signin = true``."""
-    try:
-        import streamlit as st  # noqa: WPS433
-
-        block = None
-        try:
-            block = st.secrets.get("suite_activity")
-        except Exception:
-            try:
-                block = st.secrets["suite_activity"]
-            except Exception:
-                block = None
-        if block is None or not hasattr(block, "get"):
-            return False
-        return block.get(SHARED_OWNER_OPT_IN_KEY) is True
-    except Exception:
-        return False
 
 
 def _sign_in_enabled() -> bool:
@@ -232,7 +212,7 @@ def _sign_in_enabled() -> bool:
 
 
 def cloud_identity_misconfigured() -> bool:
-    """True when a cloud store is configured but sign-in is not enabled (and no legacy opt-in).
+    """True when a cloud store is configured but sign-in is not enabled.
 
     Without sign-in every visitor would otherwise act as the account named in the settings,
     with its admin rights and cloud data. In this state the cloud store is treated as off
@@ -248,17 +228,10 @@ def cloud_identity_misconfigured() -> bool:
         configured = True
     if not configured:
         return False
-    if shared_owner_identity_opt_in():
-        _log_once(
-            "shared_owner",
-            "SHARED OWNER MODE: sign-in is off and %s is set, so every visitor acts as the "
-            "configured account, with its cloud data." % SHARED_OWNER_OPT_IN_KEY,
-        )
-        return False
     _log_once(
         "misconfigured",
         "Cloud saving is off: a cloud store is configured but sign-in is not enabled for this "
-        "deployment. Visitors get temporary local workspaces.",
+        "deployment. Each visitor's work stays in its own browser session.",
     )
     return True
 

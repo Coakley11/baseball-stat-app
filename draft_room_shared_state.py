@@ -5,6 +5,7 @@ pick engines, board sync, and AMI board context work without rewrites.
 """
 
 from __future__ import annotations
+from suite_guest_storage import rooms_dir as _guest_rooms_dir
 
 import copy
 import json
@@ -705,7 +706,16 @@ class LocalFileSharedRoomStore:
     """Dev/test backend — one JSON file per room code."""
 
     def __init__(self, root: Path | None = None) -> None:
-        self.root = root or DATA_DIR
+        self._root = root
+
+    @property
+    def root(self) -> Path:
+        # Misconfigured sign-in: each visitor's rooms stay in a private temporary folder.
+        return self._root or _guest_rooms_dir()
+
+    @root.setter
+    def root(self, value: Path) -> None:
+        self._root = value
 
     def _path(self, room_code: str) -> Path:
         code = str(room_code or "").strip().upper()

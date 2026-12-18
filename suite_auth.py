@@ -193,7 +193,9 @@ def guest_workspace_id(session_state: Any) -> str:
             session_state[GUEST_WORKSPACE_KEY] = ws
         return ws
     except Exception:
-        return "guest_unscoped"
+        import secrets as _secrets
+
+        return f"guest_{_secrets.token_hex(8)}"  # no session: a fresh private id, never a shared folder
 
 
 def auth_session_complete(session_state: dict[str, Any]) -> bool:

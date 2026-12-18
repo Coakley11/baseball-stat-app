@@ -1403,7 +1403,7 @@ def _reattach_from_local_disk_participant_scan(
     if not pid:
         return ""
     try:
-        from draft_room_shared_state import DATA_DIR, shared_room_backend_name
+        from draft_room_shared_state import get_local_shared_room_store, shared_room_backend_name
         from shared_room_membership_gate import participant_in_document
     except ImportError:
         return ""
@@ -1412,6 +1412,7 @@ def _reattach_from_local_disk_participant_scan(
             return ""
     except Exception:
         return ""
+    DATA_DIR = get_local_shared_room_store().root
     if DATA_DIR is None or not getattr(DATA_DIR, "is_dir", lambda: False)():
         return ""
 

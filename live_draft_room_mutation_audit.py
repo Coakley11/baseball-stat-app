@@ -1,6 +1,7 @@
 """Append-only audit for live_draft_room session mutations (diagnostic-only, query-gated)."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import base64
 import inspect
@@ -264,9 +265,7 @@ def audited_pop_live_draft_room(
             prev_id = str(prev.get("draft_room_id") or "")
             prev_board = len(prev.get("draft_board") or [])
         out = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "live_draft_room_pop.json"
         )
         out.parent.mkdir(parents=True, exist_ok=True)

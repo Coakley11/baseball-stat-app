@@ -5,6 +5,7 @@ Repainting ``components.html`` every second caused ghost/stale timer iframes on 
 """
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import time
 from typing import Any
@@ -758,9 +759,7 @@ def _after_expire_success(
             import json as _json
 
             out = (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "solo_after_expire_entered.json"
             )
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -897,9 +896,7 @@ def _after_expire_success(
                 import json as _json
 
                 out = (
-                    Path(__file__).resolve().parent
-                    / "data"
-                    / "tb_probe"
+                    _guest_probe_dir()
                     / "solo_expire_disk_save.json"
                 )
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -1034,9 +1031,7 @@ def run_solo_expire_tick(st: Any, session: dict[str, Any], *, source: str = "hea
             "board_len": len(tick_room.get("draft_board") or []),
         }
         out = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "solo_expire_result.json"
         )
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1289,9 +1284,7 @@ def render_solo_live_draft_heartbeat(st: Any, session: dict[str, Any], room: dic
                 "status": str((tick_room or {}).get("status") or ""),
             }
             out = (
-                Path(__file__).resolve().parent
-                / "data"
-                / "tb_probe"
+                _guest_probe_dir()
                 / "solo_heartbeat_tick.json"
             )
             out.parent.mkdir(parents=True, exist_ok=True)

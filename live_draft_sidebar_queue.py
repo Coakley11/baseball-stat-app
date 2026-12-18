@@ -1,13 +1,13 @@
 """Paint the Live Draft nav-sidebar queue mirror from canonical session layers."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import json
 import time
 from pathlib import Path
 from typing import Any
 
-_PAINT_LOG = Path(__file__).resolve().parent / "data" / "tb_probe" / "sidebar_queue_paint.jsonl"
 
 
 def resolve_sidebar_queue_names(session: dict[str, Any]) -> tuple[list[str], str]:
@@ -65,8 +65,8 @@ def paint_live_draft_sidebar_queue_mirror(st: Any, session: dict[str, Any]) -> l
         session["draft_queue"] = list(names)
         session["_live_draft_queue_last_good"] = list(names)
     try:
-        _PAINT_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with _PAINT_LOG.open("a", encoding="utf-8") as fh:
+        (_guest_probe_dir() / "sidebar_queue_paint.jsonl").parent.mkdir(parents=True, exist_ok=True)
+        with (_guest_probe_dir() / "sidebar_queue_paint.jsonl").open("a", encoding="utf-8") as fh:
             fh.write(
                 json.dumps(
                     {

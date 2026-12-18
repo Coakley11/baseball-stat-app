@@ -113,13 +113,23 @@ def _record_via_cloud(
         return False
 
 
+def _guest_blocked() -> bool:
+    """A signed-out or misconfigured guest never reads or writes the shared files in data/."""
+    try:
+        from suite_guest_storage import guest_session
+
+        return guest_session()
+    except Exception:
+        return True
+
+
 def _fallback_path(app: str, metrics: dict[str, Any] | None = None) -> Path:
     LOCAL_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
     try:
         from suite_workspace import normalize_workspace_id, scoped_cloud_app_id
 
         ws = ""
-        if metrics:
+        if metrics and not _guest_blocked():
             ws = str(metrics.get("workspace_id") or "").strip()
         if ws:
             scoped = scoped_cloud_app_id(app, normalize_workspace_id(ws))
@@ -156,6 +166,8 @@ def _fallback_append(app: str, event: str, page: str, metrics: dict[str, Any], s
 
 def save_local_app_state(app: str, state: dict[str, Any]) -> None:
     """Per-app JSON snapshot for reload persistence within a single deployment."""
+    if _guest_blocked():
+        return
     LOCAL_FALLBACK_DIR.mkdir(parents=True, exist_ok=True)
     path = LOCAL_FALLBACK_DIR / "app_state.json"
     payload: dict[str, Any] = {}
@@ -174,6 +186,8 @@ def save_local_app_state(app: str, state: dict[str, Any]) -> None:
 
 
 def load_local_app_state(app: str) -> dict[str, Any]:
+    if _guest_blocked():
+        return {}
     path = LOCAL_FALLBACK_DIR / "app_state.json"
     if not path.is_file():
         return {}

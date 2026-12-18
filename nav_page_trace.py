@@ -397,6 +397,10 @@ def _trim(session: dict[str, Any]) -> None:
 
 def _append_disk(session: dict[str, Any], entry: dict[str, Any]) -> None:
     try:
+        from suite_guest_storage import guest_session
+
+        if guest_session(session):
+            return  # shared trace folders never carry a signed-out visitor's data
         from suite_user_persistence import DATA_DIR
 
         ws = _ws_id(session) or "unknown"

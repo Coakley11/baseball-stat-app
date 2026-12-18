@@ -1,6 +1,7 @@
 """Live draft lifecycle reconcile, safe mode, and rerun gating."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -472,9 +473,7 @@ def is_rerun_allowed(session: dict[str, Any], source: str, *, room: dict[str, An
                 import time as _time
 
                 out = (
-                    Path(__file__).resolve().parent
-                    / "data"
-                    / "tb_probe"
+                    _guest_probe_dir()
                     / "solo_rerun_blocked.jsonl"
                 )
                 out.parent.mkdir(parents=True, exist_ok=True)

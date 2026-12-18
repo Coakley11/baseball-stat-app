@@ -204,6 +204,12 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _guest_session(ss: Any) -> bool:
+    from suite_guest_storage import guest_session
+
+    return guest_session(ss)
+
+
 def _get_device_id(st: Any) -> str:
     ss = st.session_state
     key = "_suite_device_id"
@@ -217,6 +223,12 @@ def _get_device_id(st: Any) -> str:
     existing = ss.get(key)
     if existing:
         return str(existing)
+    if _guest_session(ss):
+        # A signed-out visitor's device id lives in its own session: the shared file would give
+        # every visitor the same id.
+        did = uuid.uuid4().hex[:12]
+        ss[key] = did
+        return did
     try:
         if _DEVICE_ID_FILE.is_file():
             did = _DEVICE_ID_FILE.read_text(encoding="utf-8").strip()

@@ -5,8 +5,8 @@ Without sign-in every visitor used to act as the account named in the settings
 account's cloud workspace. Now, when a cloud store is configured and sign-in is not enabled
 (flag missing, false or mistyped), the cloud store is treated as off for the process and each
 visitor gets a private guest workspace. Local runs without a cloud store keep the developer
-behaviour, sign-in on is unchanged, and the old single-owner mode needs the exact opt-in
-``[suite_activity] allow_shared_owner_identity_without_signin = true``.
+behaviour and sign-in on is unchanged. There is no opt-in: a misconfigured deployment always
+fails closed.
 
 Settings are given as in-memory Streamlit secrets with placeholder values; nothing is read
 from disk and no request leaves the process.
@@ -27,7 +27,6 @@ import suite_workspace_registry as reg
 
 PLACEHOLDER_STORE = {"supabase_url": "https://cloud-store.example.invalid", "supabase_key": "placeholder"}
 OWNER = {"suite_user_id": "daniel", "suite_user_email": "daniel.cohen11@yahoo.com"}
-OPT_IN = "allow_shared_owner_identity_without_signin"
 _ENV_KEYS = (
     "SUITE_AUTH_ENABLED",
     "SUITE_SUPABASE_URL",
@@ -190,7 +189,9 @@ class SignInOffWithCloudStore(_Deployment):
             self.assertTrue(suite_auth.render_cloud_identity_notice(st))
         self.assertEqual(st.warnings, [ssc.CLOUD_IDENTITY_NOTICE])
         self.assertEqual(
-            ssc.CLOUD_IDENTITY_NOTICE, "Cloud saving is off: sign-in is not configured for this deployment."
+            ssc.CLOUD_IDENTITY_NOTICE,
+            "Cloud saving is off: sign-in is not configured. Work in this tab is temporary and will be "
+            "lost when the tab closes or the server restarts.",
         )
         self.assertEqual(len(logs.records), 1)
         self.assertNotIn(PLACEHOLDER_STORE["supabase_url"], logs.output[0])
@@ -206,45 +207,32 @@ class SignInOffWithCloudStore(_Deployment):
             self.assertFalse(ssc.cloud_storage_enabled())
 
 
-class SharedOwnerOptIn(_Deployment):
+# What the local developer run (no cloud store) shows.
+OLD_SINGLE_OWNER_VIEW = {
+    "admin": True,
+    "admin_no_session": True,
+    "can_switch": True,
+    "owned": ("daniel", "ariel", "guest", "test_user"),
+    "allowed": ("daniel", "ariel", "guest", "test_user"),
+    "external_id": "daniel",
+    "guest": False,
+    "suite_user_id": "daniel",
+    "suite_user_email": "daniel.cohen11@yahoo.com",
+    "workspace": "daniel",
+}
+
+
+class FormerOptInIsGone(_Deployment):
     # What the single-owner mode gave every visitor before this change (no cloud store needed
     # to see it: the cloud store does not change these answers).
-    OLD = {
-        "admin": True,
-        "admin_no_session": True,
-        "can_switch": True,
-        "owned": ("daniel", "ariel", "guest", "test_user"),
-        "allowed": ("daniel", "ariel", "guest", "test_user"),
-        "external_id": "daniel",
-        "guest": False,
-        "suite_user_id": "daniel",
-        "suite_user_email": "daniel.cohen11@yahoo.com",
-        "workspace": "daniel",
-    }
 
-    def test_opt_in_restores_single_owner_mode(self):
-        session = self.deploy({**PLACEHOLDER_STORE, **OWNER, OPT_IN: True})
-        with mock.patch("suite_workspace._PERSISTED_FILE", suite_workspace._PERSISTED_FILE.with_name("_absent_.json")):
-            self.assertEqual(self.old_single_owner_view(session), self.OLD)
-        self.assertTrue(ssc.cloud_storage_enabled())
-        self.assertFalse(suite_auth.render_cloud_identity_notice(FakeSt(session)))
-
-    def test_opt_in_is_logged(self):
-        self.deploy({**PLACEHOLDER_STORE, **OWNER, OPT_IN: True})
-        with mock.patch.object(ssc, "_logged_states", set()), self.assertLogs(
-            "suite_storage_config", level="WARNING"
-        ) as logs:
-            ssc.cloud_identity_misconfigured()
-            ssc.cloud_identity_misconfigured()
-        self.assertEqual(len(logs.records), 1)
-        self.assertIn("SHARED OWNER MODE", logs.output[0])
-
-    def test_misspelled_or_non_boolean_opt_in_is_ignored(self):
+    def test_former_or_misspelled_opt_in_key_does_not_enable_owner_mode(self):
         for label, extra in {
+            "former_key_true": {"allow_shared_owner_identity_without_signin": True},
             "misspelled": {"allow_shared_owner_identity_without_sign_in": True},
-            "text_true": {OPT_IN: "true"},
-            "one": {OPT_IN: 1},
-            "false": {OPT_IN: False},
+            "text_true": {"allow_shared_owner_identity_without_signin": "true"},
+            "one": {"allow_shared_owner_identity_without_signin": 1},
+            "false": {"allow_shared_owner_identity_without_signin": False},
         }.items():
             with self.subTest(opt_in=label):
                 session = self.deploy({**PLACEHOLDER_STORE, **OWNER, **extra})
@@ -252,13 +240,18 @@ class SharedOwnerOptIn(_Deployment):
                 self.assertFalse(reg.can_switch_workspaces(session_state=session), label)
                 self.assertTrue(suite_auth.resolve_auth_external_id(session).startswith("guest_"), label)
                 self.assertFalse(ssc.cloud_storage_enabled(), label)
+                self.assertTrue(ssc.cloud_identity_misconfigured(), label)
+
+    def test_opt_in_helpers_are_removed(self):
+        self.assertFalse(hasattr(ssc, "shared_owner_identity_opt_in"))
+        self.assertFalse(hasattr(ssc, "SHARED_OWNER_OPT_IN_KEY"))
 
 
 class LocalRunWithoutCloudStore(_Deployment):
     def test_local_developer_mode_unchanged(self):
         session = self.deploy(dict(OWNER))
         with mock.patch("suite_workspace._PERSISTED_FILE", suite_workspace._PERSISTED_FILE.with_name("_absent_.json")):
-            self.assertEqual(self.old_single_owner_view(session), SharedOwnerOptIn.OLD)
+            self.assertEqual(self.old_single_owner_view(session), OLD_SINGLE_OWNER_VIEW)
         self.assertFalse(ssc.cloud_storage_enabled())
         st = FakeSt(session)
         self.assertFalse(suite_auth.render_cloud_identity_notice(st))

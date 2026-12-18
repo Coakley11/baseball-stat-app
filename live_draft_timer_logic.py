@@ -1,6 +1,7 @@
 """Pure live draft timer helpers — no Streamlit imports or side effects."""
 
 from __future__ import annotations
+from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import math
 import time
@@ -358,9 +359,7 @@ def _note_timer_rearm(room: dict[str, Any], *, reason: str, live_board_ready: bo
         import json as _json
 
         out = (
-            Path(__file__).resolve().parent
-            / "data"
-            / "tb_probe"
+            _guest_probe_dir()
             / "timer_rearm_events.jsonl"
         )
         out.parent.mkdir(parents=True, exist_ok=True)
