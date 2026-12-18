@@ -1412,7 +1412,12 @@ def _reattach_from_local_disk_participant_scan(
             return ""
     except Exception:
         return ""
-    DATA_DIR = get_local_shared_room_store().root
+    try:
+        DATA_DIR = get_local_shared_room_store().root
+    except Exception:
+        import draft_room_shared_state as _drss
+
+        DATA_DIR = getattr(_drss, "DATA_DIR", None)
     if DATA_DIR is None or not getattr(DATA_DIR, "is_dir", lambda: False)():
         return ""
 
