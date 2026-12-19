@@ -123,6 +123,7 @@ class LiveDraftActivationLifecycleTests(unittest.TestCase):
         daniel["live_draft_room"] = room
         daniel["active_shared_draft_room_code"] = "TEAM02"
         daniel["live_draft_setup_mode"] = "shared_multiplayer"
+        daniel["_live_lobby_entered_code"] = "TEAM02"  # the user created this room themselves
         daniel["draft_room_participant_team"] = "Team 1"
         daniel["draft_room_participant_membership"] = {
             "TEAM02": {"user:daniel": {"participant_id": "user:daniel", "assigned_team": "Team 1"}}
@@ -163,6 +164,7 @@ class LiveDraftActivationLifecycleTests(unittest.TestCase):
             ss["live_draft_room"] = dict(room)
             ss["active_shared_draft_room_code"] = "TEAM02"
             ss["live_draft_setup_mode"] = "shared_multiplayer"
+            ss["_live_lobby_entered_code"] = "TEAM02"  # the user joined this room themselves
             ss["draft_room_participant_team"] = team
             ss["draft_room_participant_membership"] = {
                 "TEAM02": {
