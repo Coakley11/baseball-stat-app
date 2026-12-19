@@ -44,6 +44,19 @@ _SHARED_WRITE_REFUSAL_MESSAGES = {
     "room_closed": "This shared room was cancelled or deleted, so the draft can't continue. Nothing was changed.",
 }
 
+LOBBY_ENTERED_KEY = "_live_lobby_entered_code"
+
+
+def mark_lobby_entered(session: dict[str, Any], room_code: str) -> None:
+    """Record that the user themselves created or joined this room in this session (an explicit action).
+
+    Shared-room membership that merely exists (restored from the account, a refresh, a stale code) never
+    does this, so it cannot take the sidebar's primary card away from the user's Simulator."""
+    code = str(room_code or "").strip().upper()
+    if code:
+        session[LOBBY_ENTERED_KEY] = code
+
+
 def abort_shared_room_create(
     session: dict[str, Any],
     *,
@@ -1052,6 +1065,7 @@ def create_and_host_shared_room(
             log_live_draft_room_created(live, session=session)
     except Exception:
         pass
+    mark_lobby_entered(session, saved_code)
     return saved_code, saved
 
 
@@ -1419,6 +1433,7 @@ def join_shared_draft_room(
                 return False, f"Unable to save participant: {exc}", None
             raise
     session[ACTIVE_SHARED_ROOM_CODE_KEY] = code
+    mark_lobby_entered(session, code)
     # Explicit re-enter clears any stale local left_at from a soft disconnect.
     try:
         from draft_room_participant_state import clear_participant_left_room

@@ -1161,6 +1161,12 @@ def _freeze_simulator_resume_identity(session: dict[str, Any], status: dict[str,
     return identity
 
 
+def _lobby_entered_by_user(session: dict[str, Any], lobby_ctx: dict[str, Any]) -> bool:
+    """True only when this session's user created or joined this very room themselves."""
+    code = str(lobby_ctx.get("room_code") or "").strip().upper()
+    return bool(code) and str(session.get("_live_lobby_entered_code") or "").strip().upper() == code
+
+
 def get_draft_return_context(session: dict[str, Any]) -> dict[str, Any] | None:
     """Primary sidebar card: Live Draft (active or lobby), else owned Simulator.
 
@@ -1190,6 +1196,10 @@ def get_draft_return_context(session: dict[str, Any]) -> dict[str, Any] | None:
         return started_ctx
 
     lobby_ctx = get_live_draft_lobby_return_context(session)
+    if lobby_ctx is not None and not _lobby_entered_by_user(session, lobby_ctx):
+        # Membership alone (restored, refreshed, stale) never replaces the Simulator as the primary card;
+        # the lobby stays reachable as the secondary card until the user creates or joins the room.
+        lobby_ctx = None
     if lobby_ctx is not None:
         _set_resume_diag(
             session,
