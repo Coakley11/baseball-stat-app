@@ -509,7 +509,7 @@ def ensure_rv1_production_solo_room(
         from live_draft_setup_mode import SETUP_MODE_SOLO, stamp_room_setup_mode
 
         reset_context_for_new_live_draft(session)
-        stamp_room_setup_mode(new_room, session)
+        stamp_room_setup_mode(new_room, session, mode=SETUP_MODE_SOLO)
     except ImportError:
         pass
 
