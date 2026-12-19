@@ -1,0 +1,143 @@
+"""Command Center reporting for the Live Draft lifecycle: milestones, one updating card, no write per pick,
+completed/ended drafts stop being current work, and a reporting failure never reaches the draft."""
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+import baseball_live_draft_progress as P
+
+
+def _room(picks: int, *, status: str = "in_progress", teams: int = 12, rounds: int = 5, rid: str = "ROOM1") -> dict:
+    names = [f"Team {i + 1}" for i in range(teams)]
+    return {"draft_room_id": rid, "status": status, "teams": names, "pick_order": [{"Pick": i + 1} for i in range(teams * rounds)],
+            "draft_board": [{"Pick": i + 1} for i in range(picks)],
+            "config": {"league_name": "QA League", "your_team": "Team 3"}}
+
+
+class _Writers:
+    def __init__(self) -> None:
+        self.cards: list[tuple[str, str, str]] = []
+        self.events: list[str] = []
+        self.invalidated: list[str] = []
+
+    def __enter__(self):
+        self._p = [
+            mock.patch.object(P, "_write_card", side_effect=lambda rid, t, s: self.cards.append((rid, t, s)) or True),
+            mock.patch.object(P, "_write_event", side_effect=lambda ses, room, ev, facts: self.events.append(ev) or True),
+            mock.patch.object(P, "_invalidate", side_effect=lambda rid: self.invalidated.append(rid)),
+        ]
+        for p in self._p:
+            p.start()
+        return self
+
+    def __exit__(self, *a):
+        for p in reversed(self._p):
+            p.stop()
+
+
+class LiveDraftProgressReportingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = [1000.0]
+        self._c = mock.patch.object(P, "_now", side_effect=lambda: self.clock[0])
+        self._c.start()
+
+    def tearDown(self) -> None:
+        self._c.stop()
+
+    def _run_draft(self, session: dict, total: int = 60) -> None:
+        P.sync_live_draft_activity(session, _room(0, status="not_started"))
+        for n in range(0, total + 1):
+            self.clock[0] += 30  # a pick every 30 s
+            status = "complete" if n == total else "in_progress"
+            P.sync_live_draft_activity(session, _room(n, status=status))
+
+    def test_a_60_pick_draft_writes_far_less_than_one_write_per_pick(self) -> None:
+        session: dict = {}
+        with _Writers() as w:
+            self._run_draft(session)
+        new_writes = len(w.cards) + len(w.events) + len(w.invalidated)
+        old_writes = 60 * 2 + 3  # the previous behaviour: a card upsert and an event row for every pick, plus completion
+        self.assertLessEqual(new_writes, old_writes // 4, (len(w.cards), w.events, w.invalidated))
+        self.assertEqual(w.events, ["live_draft_started", "completed_live_draft"])
+        self.assertEqual(w.invalidated, ["ROOM1"])
+
+    def test_card_is_updated_in_place_with_league_team_and_progress(self) -> None:
+        session: dict = {}
+        with _Writers() as w:
+            self._run_draft(session, total=24)
+        rid, title, subtitle = w.cards[-1]
+        self.assertEqual({c[0] for c in w.cards}, {"ROOM1"})  # one draft, one card
+        self.assertEqual(title, "Continue Live Draft")
+        self.assertIn("QA League", subtitle)
+        self.assertIn("Team 3", subtitle)
+        self.assertIn("of 60 picks", subtitle)
+
+    def test_pause_and_resume_are_recorded_immediately(self) -> None:
+        session: dict = {}
+        with _Writers() as w:
+            P.sync_live_draft_activity(session, _room(3))
+            self.clock[0] += 1
+            P.sync_live_draft_activity(session, _room(3, status="paused"))
+            self.clock[0] += 1
+            P.sync_live_draft_activity(session, _room(3))
+        self.assertEqual(w.events, ["live_draft_paused", "live_draft_resumed"])
+        self.assertEqual(w.cards[1][1], "Resume Live Draft")
+
+    def test_a_refresh_shows_the_card_once_and_records_no_new_event(self) -> None:
+        with _Writers() as w:
+            P.sync_live_draft_activity({}, _room(7))  # a brand new server session meets a running draft
+        self.assertEqual(len(w.cards), 1)
+        self.assertEqual(w.events, [])
+
+    def test_a_completed_draft_met_after_refresh_is_not_current_work_and_not_re_recorded(self) -> None:
+        with _Writers() as w:
+            P.sync_live_draft_activity({}, _room(60, status="complete"))
+        self.assertEqual(w.invalidated, ["ROOM1"])
+        self.assertEqual(w.events, [])
+        self.assertEqual(w.cards, [])
+
+    def test_nothing_more_is_written_once_the_draft_is_closed(self) -> None:
+        session: dict = {}
+        with _Writers() as w:
+            P.sync_live_draft_activity(session, _room(59))
+            P.sync_live_draft_activity(session, _room(60, status="complete"))
+            n = (len(w.cards), len(w.events), len(w.invalidated))
+            for _ in range(5):
+                self.clock[0] += 60
+                P.sync_live_draft_activity(session, _room(60, status="complete"))
+        self.assertEqual((len(w.cards), len(w.events), len(w.invalidated)), n)
+
+    def test_ending_a_draft_invalidates_its_resume_link_and_a_rejoin_is_a_first_look(self) -> None:
+        session: dict = {}
+        with _Writers() as w:
+            P.sync_live_draft_activity(session, _room(4))
+            P.forget_live_draft(session, "ROOM1")
+            P.sync_live_draft_activity(session, _room(4))
+        self.assertEqual(w.invalidated, ["ROOM1"])
+        self.assertEqual(w.events, [])
+        self.assertEqual(len(w.cards), 2)
+
+    def test_a_reporting_failure_never_reaches_the_draft(self) -> None:
+        boom = mock.Mock(side_effect=RuntimeError("storage down"))
+        with mock.patch.object(P, "_write_card", boom), mock.patch.object(P, "_invalidate", boom):
+            out = P.sync_live_draft_activity({}, _room(5))
+            P.forget_live_draft({}, "ROOM1")
+        self.assertIn("card", out)
+
+    def test_each_account_session_keeps_its_own_markers(self) -> None:
+        a: dict = {}
+        b: dict = {}
+        with _Writers() as w:
+            P.sync_live_draft_activity(a, _room(2))
+            P.sync_live_draft_activity(b, _room(2))
+        self.assertIsNot(a[P.MARK_KEY], b[P.MARK_KEY])
+        self.assertEqual(len(w.cards), 2)
+
+    def test_guests_write_nothing(self) -> None:
+        with mock.patch("suite_guest_storage.guest_session", return_value=True):
+            self.assertFalse(P._write_card("ROOM1", "t", "s"))
+
+
+if __name__ == "__main__":
+    unittest.main()
