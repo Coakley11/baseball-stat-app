@@ -194,6 +194,38 @@ class TwoTabsOfOneAccountTests(unittest.TestCase):
         self.assertEqual(self.events, ["live_draft_paused", "live_draft_resumed", "completed_live_draft"])
         self.assertEqual(self.card, {})
 
+    def test_repeated_pause_resume_cycles_are_each_recorded_once(self) -> None:
+        a: dict = {}
+        b: dict = {}
+        self._both(a, b, _room(3))
+        for _ in range(3):
+            self._both(a, b, _room(3, status="paused"))
+            self._both(a, b, _room(3))
+        self.assertEqual(self.events, ["live_draft_paused", "live_draft_resumed"] * 3)
+
+    def test_one_tab_alone_records_repeated_cycles(self) -> None:
+        a: dict = {}
+        P.sync_live_draft_activity(a, _room(3))
+        for _ in range(3):
+            self.clock[0] += 1
+            P.sync_live_draft_activity(a, _room(3, status="paused"))
+            self.clock[0] += 1
+            P.sync_live_draft_activity(a, _room(3))
+        self.assertEqual(self.events, ["live_draft_paused", "live_draft_resumed"] * 3)
+
+    def test_truly_simultaneous_tabs_are_best_effort_at_most_doubled_never_lost(self) -> None:
+        a: dict = {}
+        b: dict = {}
+        self._both(a, b, _room(3))
+        stale = list(self.card.items())  # both tabs read the card before either has written
+        with mock.patch("suite_storage_supabase.load_active_resume_items",
+                        side_effect=lambda limit=8, app=None: [{"item_key": P.resume_key(k), "subtitle": v} for k, v in stale]):
+            self.clock[0] += 1
+            P.sync_live_draft_activity(a, _room(3, status="paused"))
+            P.sync_live_draft_activity(b, _room(3, status="paused"))
+        self.assertIn(self.events.count("live_draft_paused"), (1, 2))
+        self.assertGreaterEqual(self.events.count("live_draft_paused"), 1)
+
     def test_a_failed_check_never_loses_a_transition(self) -> None:
         a: dict = {}
         P.sync_live_draft_activity(a, _room(3))
