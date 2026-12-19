@@ -234,3 +234,30 @@ def get_league_discussion_store() -> LeagueDiscussionStore:
 
 def store_mode(store: Any) -> str:
     return "league database" if isinstance(store, SupabaseLeagueDiscussionStore) else "this device only"
+
+
+def league_discussion_enabled() -> bool:
+    """Whether the League Discussion Room is offered at all.
+
+    Its messages live in a table that is installed only where the owner has approved the database change,
+    so with cloud storage configured the room stays hidden until ``BASEBALL_LEAGUE_DISCUSSION_ENABLED`` is set
+    (an environment variable or an app secret). Without cloud storage (local development) the room uses its
+    local file store and is always available. Nothing of drafting, leagues or invitations depends on it."""
+    if os.environ.get("BASEBALL_LEAGUE_DISCUSSION_STORE", "").strip().lower() == "local":
+        return True
+    try:
+        from suite_storage_config import cloud_storage_enabled
+
+        if not cloud_storage_enabled():
+            return True
+    except ImportError:
+        return True
+    raw = os.environ.get("BASEBALL_LEAGUE_DISCUSSION_ENABLED", "")
+    if not raw:
+        try:
+            import streamlit as st  # noqa: WPS433
+
+            raw = str(st.secrets.get("BASEBALL_LEAGUE_DISCUSSION_ENABLED", "") or "")
+        except Exception:
+            raw = ""
+    return raw.strip().lower() in {"1", "true", "yes", "on"}

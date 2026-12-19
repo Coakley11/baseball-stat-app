@@ -25559,6 +25559,13 @@ elif active_page == "Live Draft Room":
             render_room_entry_compact(st, st.session_state)
     except ImportError:
         pass
+    try:  # a stale "room open" flag never hides the draft while the room is not offered
+        from league_discussion_store import league_discussion_enabled
+
+        if not league_discussion_enabled():
+            st.session_state.pop("_league_discussion_open", None)
+    except ImportError:
+        pass
     if st.session_state.get("_league_discussion_open") and _live_draft_lifecycle != LIFECYCLE_DELETING:
         try:
             from league_discussion_ui import render_league_discussion_room

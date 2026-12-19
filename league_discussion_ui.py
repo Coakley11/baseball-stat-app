@@ -242,6 +242,11 @@ def _close(session: dict[str, Any]) -> None:
 
 def render_entry_choice(st: Any, session: dict[str, Any]) -> None:
     """Two ways in from the Live Draft setup page."""
+    from league_discussion_store import league_discussion_enabled
+
+    if not league_discussion_enabled():
+        session.pop(MODE_KEY, None)
+        return
     c1, c2 = st.columns(2)
     with c1:
         st.button("Configure or Resume Live Draft", key="lgd_entry_draft", type="primary",
@@ -381,6 +386,11 @@ def _running_draft_note(st: Any, session: dict[str, Any]) -> None:
 
 
 def render_league_discussion_room(st: Any, session: dict[str, Any]) -> None:
+    from league_discussion_store import league_discussion_enabled
+
+    if not league_discussion_enabled():
+        session.pop(MODE_KEY, None)
+        return
     if session.pop(_RESET_PICK, False):
         session.pop("lgd_league_pick", None)  # safe here: the picker hasn't been drawn in this run yet
     st.markdown(_CSS, unsafe_allow_html=True)
@@ -971,5 +981,10 @@ def _active_league_note(st: Any, session: dict[str, Any], access: ld.RoomAccess)
 
 def render_room_entry_compact(st: Any, session: dict[str, Any]) -> None:
     """A small way into the room from a draft screen (the setup screen has the full two-button choice)."""
+    from league_discussion_store import league_discussion_enabled
+
+    if not league_discussion_enabled():
+        session.pop(MODE_KEY, None)
+        return
     st.button("💬 League Discussion Room", key="lgd_entry_compact", on_click=_open, args=(session,),
               help="Your league's room. Your draft stays exactly where it is; come back with Back to Live Draft.")

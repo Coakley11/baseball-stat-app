@@ -3947,7 +3947,13 @@ def render_live_draft_completion_panel(
     # result (browser QA 2026-12-11, F15: the room button was checked before the league existed and never redrawn).
     _process_live_draft_shared_league_create_request(st, session, room)
     room_league, league_stored = "", False
-    if not _solo_complete:
+    try:  # the League Discussion Room is offered only where its database table is approved and installed
+        from league_discussion_store import league_discussion_enabled
+
+        _lgd_on = bool(league_discussion_enabled())
+    except Exception:
+        _lgd_on = False
+    if not _solo_complete and _lgd_on:
         try:
             from league_discussion_ui import completed_draft_room_league, room_league_stored
 
@@ -4040,7 +4046,7 @@ def render_live_draft_completion_panel(
                      "year-round. This completed draft stays in your history.",
             )
             st.caption("You are already a member of this league: no invitation needed.")
-        elif not _solo_complete and not league_stored:
+        elif not _solo_complete and not league_stored and _lgd_on:
             try:  # until the commissioner creates it: a light check that redraws the page once it exists
                 from league_discussion_ui import render_room_league_watch
 
