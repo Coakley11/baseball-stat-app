@@ -56,14 +56,12 @@ class TestBaseballDraftActivity(unittest.TestCase):
         self.assertEqual(kwargs["page"], "Draft Lab / Simulation")
         self.assertEqual(kwargs["metrics"]["teams"], ["Daniel", "Ariel"])
 
-    @patch("baseball_draft_activity.log_completed_live_draft")
-    @patch("baseball_draft_activity.log_live_draft_pick")
-    def test_after_pick_committed_logs_completion(self, pick_mock, complete_mock) -> None:
+    @patch("baseball_live_draft_progress.sync_live_draft_activity")
+    def test_after_pick_committed_reports_milestones_not_every_pick(self, sync_mock) -> None:
         session: dict = {}
         room = _sample_room(complete=True, picks=4)
         after_live_draft_pick_committed(session, room)
-        pick_mock.assert_called_once()
-        complete_mock.assert_called_once()
+        sync_mock.assert_called_once_with(session, room)
 
     @patch("suite_activity_client.record_activity")
     def test_room_created_deduped_per_session(self, record_mock) -> None:
