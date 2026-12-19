@@ -49,7 +49,7 @@ class SignInOffNoticeRealAppTests(unittest.TestCase):
                     "supabase_url": f"https://{STORE_HOST}",
                     "supabase_key": "placeholder",
                     "suite_user_id": "daniel",
-                    "suite_user_email": "daniel.cohen11@yahoo.com",
+                    "suite_user_email": "daniel.cohen11@example.com",
                 }
                 at.run()
             self.assertFalse(at.exception, [str(e.value)[:200] for e in at.exception])

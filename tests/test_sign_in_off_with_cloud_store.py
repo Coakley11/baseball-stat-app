@@ -26,7 +26,7 @@ import suite_workspace
 import suite_workspace_registry as reg
 
 PLACEHOLDER_STORE = {"supabase_url": "https://cloud-store.example.invalid", "supabase_key": "placeholder"}
-OWNER = {"suite_user_id": "daniel", "suite_user_email": "daniel.cohen11@yahoo.com"}
+OWNER = {"suite_user_id": "daniel", "suite_user_email": "daniel.cohen11@example.com"}
 _ENV_KEYS = (
     "SUITE_AUTH_ENABLED",
     "SUITE_SUPABASE_URL",
@@ -101,7 +101,7 @@ class SignInOffWithCloudStore(_Deployment):
     def assert_fails_closed(self, session: dict, label: str) -> None:
         self.assertFalse(reg.is_admin_user(session_state=session), label)
         self.assertFalse(reg.is_admin_user(), label)
-        self.assertFalse(reg.is_admin_user(session_state=session, email="daniel.cohen11@yahoo.com"), label)
+        self.assertFalse(reg.is_admin_user(session_state=session, email="daniel.cohen11@example.com"), label)
         self.assertFalse(reg.can_switch_workspaces(session_state=session), label)
 
         ext = suite_auth.resolve_auth_external_id(session)
@@ -217,7 +217,7 @@ OLD_SINGLE_OWNER_VIEW = {
     "external_id": "daniel",
     "guest": False,
     "suite_user_id": "daniel",
-    "suite_user_email": "daniel.cohen11@yahoo.com",
+    "suite_user_email": "daniel.cohen11@example.com",
     "workspace": "daniel",
 }
 
@@ -264,7 +264,7 @@ class LocalRunWithoutCloudStore(_Deployment):
 
 
 class _Users:
-    EXISTING = {"daniel": "daniel.cohen11@yahoo.com", "coakley11": "coakley11@aol.com"}
+    EXISTING = {"daniel": "daniel.cohen11@example.com", "coakley11": "coakley11@example.net"}
 
     def __init__(self):
         self.rows = {k: (f"uuid-{k}", v) for k, v in self.EXISTING.items()}
@@ -308,7 +308,7 @@ class SignInOn(_Deployment):
         self.assertFalse(suite_auth.render_cloud_identity_notice(FakeSt(self.session)))
 
     def test_admin_only_by_existing_rule(self):
-        admin = self.sign_in("coakley11@aol.com", "auth-coakley")
+        admin = self.sign_in("coakley11@example.net", "auth-coakley")
         self.assertTrue(reg.is_admin_user(session_state=admin))
         self.assertTrue(reg.can_switch_workspaces(session_state=admin))
         member = self.sign_in("member@example.com", "auth-member")

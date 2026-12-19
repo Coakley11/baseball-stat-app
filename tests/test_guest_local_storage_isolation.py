@@ -30,7 +30,7 @@ import suite_workspace as sw
 import suite_workspace_registry as reg
 
 STORE = {"supabase_url": "https://cloud-store.example.invalid", "supabase_key": "placeholder"}
-OWNER = {"suite_user_id": "daniel", "suite_user_email": "daniel.cohen11@yahoo.com"}
+OWNER = {"suite_user_id": "daniel", "suite_user_email": "daniel.cohen11@example.com"}
 _ENV = ("SUITE_AUTH_ENABLED", "SUITE_SUPABASE_URL", "SUITE_SUPABASE_KEY", "SUITE_SUPABASE_ANON_KEY",
         "SUITE_USER_ID", "SUITE_USER_EMAIL", "SUITE_WORKSPACE_ID", "BASEBALL_WORKSPACE_ID", "BASEBALL_DEVICE_ID",
         "BASEBALL_SHARED_DRAFT_ROOM_BACKEND")
