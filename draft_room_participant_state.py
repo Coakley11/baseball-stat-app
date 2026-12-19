@@ -35,12 +35,10 @@ def _utc_now_iso() -> str:
 def resolve_participant_id(session: dict[str, Any]) -> str:
     """Stable participant key — auth user id when Real Accounts is on, else workspace (dev)."""
     try:
-        from suite_auth import AUTH_USER_ID_KEY, auth_session_complete, is_auth_enabled, is_authenticated
+        from suite_auth import AUTH_USER_ID_KEY, is_auth_enabled, is_authenticated
 
         if is_auth_enabled():
             auth_id = str(session.get(AUTH_USER_ID_KEY) or "").strip()
-            if auth_id and not auth_session_complete(session):
-                auth_id = ""  # a bare user id without a complete sign-in is not an identity (never inherit an account)
             if auth_id:
                 stale = str(session.get(ACTIVE_PARTICIPANT_ID_KEY) or "").strip()
                 if stale and stale != auth_id:
