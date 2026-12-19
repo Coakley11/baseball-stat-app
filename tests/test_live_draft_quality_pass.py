@@ -1050,9 +1050,9 @@ class TimerLeaseRenewalCadenceTests(_SharedDraftCase):
         writes: list[int] = []
         real_save = self.store.save_if_revision
 
-        def counting_save(doc, *, expected_revision):
+        def counting_save(doc, **how):
             writes.append(1)
-            return real_save(doc, expected_revision=expected_revision)
+            return real_save(doc, **how)
 
         with mock.patch.object(self.store, "save_if_revision", side_effect=counting_save):
             for _ in range(5):  # five timer ticks inside the heartbeat interval

@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
+import threading
+import time
 from datetime import datetime, timezone
 from typing import Any
 
 from draft_room_json_sanitize import SharedRoomJsonSerializeError, prepare_supabase_json_body
 from draft_room_supabase_errors import SharedRoomSupabaseError, shared_room_supabase_error_from_runtime
 from draft_room_shared_state import (
+    WRITE_ID_KEY,
     preserve_shared_room_sidecars,
     public_participant_fields,
     sanitize_shared_room_document,
+    stamp_shared_room_write,
 )
 
 _TABLE = "baseball_shared_draft_rooms"
@@ -31,15 +36,61 @@ def _host_user_id() -> str:
         return ""
 
 
+# One page run of a waiting lobby read the same room about ten times, each over a new connection (3-4 of its 6 server
+# seconds, QA 2026-12-10). Reads within WAITING_REUSE_SEC share one copy, for this whole server process, so a write by any
+# manager on it is seen at once. Only a room waiting to start: never a running draft or one that is about to start. Every
+# write still compares the stored revision.
+WAITING_REUSE_SEC = 1.0
+_waiting_lock = threading.Lock()
+_waiting: dict[str, tuple[float, str]] = {}
+_waiting_version = 0
+
+
+def forget_waiting_rooms() -> None:
+    global _waiting_version
+    with _waiting_lock:
+        _waiting_version += 1
+        _waiting.clear()
+
+
+def _reusable(row: dict[str, Any]) -> bool:
+    doc = row.get("shared_room_json")
+    if not isinstance(doc, dict) or str(row.get("status") or "") != "not_started":
+        return False
+    room = doc.get("room") if isinstance(doc.get("room"), dict) else {}
+    starting = any("countdown" in str(k) and v for k, v in [*doc.items(), *room.items()])
+    return str(room.get("status") or "not_started") == "not_started" and not doc.get("termination") and not starting
+
+
+def _room_rows(code: str, params: dict[str, str]) -> Any:
+    with _waiting_lock:
+        version, hit = _waiting_version, _waiting.get(code)
+    if hit is not None and time.monotonic() - hit[0] <= WAITING_REUSE_SEC:
+        return [json.loads(hit[1])]
+    rows = _request("GET", _TABLE, params=params, prefer="return=representation")
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and _reusable(rows[0]):
+        text = json.dumps(rows[0])
+        with _waiting_lock:
+            if version == _waiting_version:  # nothing was written while this read was under way
+                _waiting[code] = (time.monotonic(), text)
+    return rows
+
+
 def _request(method: str, path: str, **kwargs: Any) -> Any:
     from suite_storage_supabase import _invalidate_read_cache_for_table, _request as supabase_request
 
     # Shared rooms are multi-writer — never serve GET from the session read cache.
     kwargs.setdefault("use_cache", False)
+    writes = method.upper() != "GET"
+    if writes:
+        forget_waiting_rooms()
     try:
         result = supabase_request(method, path, **kwargs)
     except RuntimeError as exc:
         raise shared_room_supabase_error_from_runtime(exc) from exc
+    finally:
+        if writes:
+            forget_waiting_rooms()
     if method.upper() != "GET":
         _invalidate_read_cache_for_table(_TABLE)
     return result
@@ -167,13 +218,14 @@ class SupabaseSharedRoomStore:
                         # Plus the live-room fields the poller compares, projected out of the
                         # JSON (same keys as the local store's head) so the probe stays small.
                         "select": (
-                            "room_code,revision,status,updated_at,"
+                            "room_code,revision,status,updated_at,write_id:shared_room_json->>write_id,"
                             "room_status:shared_room_json->room->>status,"
                             "room_pick_index:shared_room_json->room->current_pick_index,"
                             "room_timer_deadline:shared_room_json->room->timer_deadline,"
                             "legacy_status:shared_room_json->live_room->>status,"
                             "legacy_pick_index:shared_room_json->live_room->current_pick_index,"
-                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline"
+                            "legacy_timer_deadline:shared_room_json->live_room->timer_deadline,"
+                            "chat_revision:shared_room_json->chat->chat_revision"  # the chat poll's cheap probe
                         ),
                         "room_code": f"eq.{code}",
                         "limit": "1",
@@ -191,6 +243,8 @@ class SupabaseSharedRoomStore:
             "revision": int(row.get("revision") or 1),
             "status": str(row.get("status") or ""),
             "updated_at": str(row.get("updated_at") or ""),
+            "write_id": str(row.get("write_id") or ""),
+            "chat_revision": int(row["chat_revision"]) if row.get("chat_revision") is not None else None,
         }
 
     def list_completed_room_heads(self, *, limit: int = 200) -> list[dict[str, Any]]:
@@ -308,16 +362,11 @@ class SupabaseSharedRoomStore:
             if note_egress_kind:
                 note_egress_kind("full_room")
             try:
-                rows = _request(
-                    "GET",
-                    _TABLE,
-                    params={
-                        "select": "room_code,host_user_id,shared_room_json,revision,status,created_at,updated_at",
-                        "room_code": f"eq.{code}",
-                        "limit": "1",
-                    },
-                    prefer="return=representation",
-                )
+                rows = _room_rows(code, {
+                    "select": "room_code,host_user_id,shared_room_json,revision,status,created_at,updated_at",
+                    "room_code": f"eq.{code}",
+                    "limit": "1",
+                })
             except RuntimeError as exc:
                 return {
                     "found": False,
@@ -360,7 +409,7 @@ class SupabaseSharedRoomStore:
         if not code:
             raise ValueError("shared room document missing room_code")
         existing = self.load(code) if self.exists(code) else None
-        payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing))
+        payload = stamp_shared_room_write(sanitize_shared_room_document(preserve_shared_room_sidecars(document, existing)))
         try:
             row = document_to_row(payload, created=existing is None)
         except SharedRoomJsonSerializeError as exc:
@@ -391,68 +440,64 @@ class SupabaseSharedRoomStore:
         document: dict[str, Any],
         *,
         expected_revision: int | None,
+        exact: bool = False,
     ) -> tuple[bool, dict[str, Any] | None]:
+        """Compare-and-swap on the room row: ``(False, current document)`` when someone else's save came first.
+
+        Chat and presence saves keep the board ``revision``, so the revision alone cannot tell two of them apart: the
+        row must also still hold the ``write_id`` of the copy being replaced. When only such a side save came first,
+        its chat, seats and timer lease are merged in and the write repeats; with ``exact`` (a chat change, which
+        cannot be merged into other chat changes) it is a conflict and the caller applies its change again.
+
+        The row id comes back with the write: a PATCH that matched no row also succeeds, with nothing in it
+        (2026-12-10: such a write was reported as saved, and messages and seats were lost)."""
         code = str(document.get("room_code") or "").strip().upper()
         if not code:
             return False, None
         head = self.load_head(code)
         if head is None:
-            saved = self.save(document)
-            return True, saved
-
-        current_rev = int(head.get("revision") or 0)
-        if expected_revision is not None and current_rev != int(expected_revision):
-            return False, self.load(code)
-
-        # Callers (chat/presence) already hold a just-loaded full document. Reuse it
-        # when it looks complete so routine writes do not pay a second full-room GET.
-        looks_complete = isinstance(document, dict) and (
-            isinstance(document.get("room"), dict)
-            or isinstance(document.get("participants"), dict)
-            or "chat" in document
-            or "joined_participants" in document
-        )
-        if looks_complete:
-            current = document
-        else:
-            current = self.load(code)
-            if not isinstance(current, dict):
+            return True, self.save(document)
+        outgoing = document
+        for _attempt in range(6):
+            current_rev = int(head.get("revision") or 0)
+            if expected_revision is not None and current_rev != int(expected_revision):
+                return False, self.load(code)
+            base_id = str(outgoing.get(WRITE_ID_KEY) or "")
+            if str(head.get("write_id") or "") != base_id:
+                # Our copy is older than the row (the full room is only downloaded in this case).
+                current = self.load(code)
+                if not isinstance(current, dict) or exact:
+                    return False, current
+                if int(current.get("revision") or 0) != current_rev:
+                    return False, current
+                outgoing = preserve_shared_room_sidecars(document, current)
+                base_id = str(current.get(WRITE_ID_KEY) or "")
+            payload = stamp_shared_room_write(sanitize_shared_room_document(outgoing))
+            try:
+                patch_body = _supabase_write_body(document_to_row(payload), patch=True)
+            except SharedRoomJsonSerializeError as exc:
+                raise ValueError(str(exc)) from exc
+            try:
+                rows = _request(
+                    "PATCH",
+                    _TABLE,
+                    params={
+                        "room_code": f"eq.{code}",
+                        "revision": f"eq.{current_rev}",
+                        f"shared_room_json->>{WRITE_ID_KEY}": f"eq.{base_id}" if base_id else "is.null",
+                        "select": "room_code,revision",  # proof that a row was written, without the room body
+                    },
+                    json_body=patch_body,
+                    prefer="return=representation",
+                )
+            except RuntimeError:
+                return False, self.load(code)
+            if isinstance(rows, list) and rows:
+                return True, payload
+            head = self.load_head(code)
+            if head is None:
                 return False, None
-
-        payload = sanitize_shared_room_document(preserve_shared_room_sidecars(document, current))
-        row = document_to_row(payload)
-        try:
-            patch_body = _supabase_write_body(row, patch=True)
-        except SharedRoomJsonSerializeError as exc:
-            raise ValueError(str(exc)) from exc
-        try:
-            rows = _request(
-                "PATCH",
-                _TABLE,
-                params={
-                    "room_code": f"eq.{code}",
-                    "revision": f"eq.{current_rev}",
-                },
-                json_body=patch_body,
-                # Frequent chat/presence writers do not need the returned row body.
-                prefer="return=minimal",
-            )
-        except SharedRoomSupabaseError:
-            refreshed = self.load(code)
-            return False, refreshed
-        except RuntimeError:
-            refreshed = self.load(code)
-            return False, refreshed
-
-        # Minimal responses are empty on success — trust the submitted payload.
-        if rows is None or rows == [] or (isinstance(rows, list) and not rows):
-            return True, payload
-        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            saved = row_to_document(rows[0])
-            return True, saved or payload
-
-        refreshed = self.load(code)
-        return False, refreshed
+        return False, self.load(code)
 
     def load_by_draft_room_id(self, draft_room_id: str) -> dict[str, Any] | None:
         """Load shared room document when only internal draft_room_id is known."""

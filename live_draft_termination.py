@@ -1059,13 +1059,24 @@ def handle_shared_document_terminal(
     ).strip()
     persist_durable_tombstones(session, draft_id=draft_id, room_id=draft_id, room_code=code)
     apply_guest_ended_room_notice(session, room_code=code)
+    cancelled = str(document.get("termination") or "") == "cancelled_before_start"
+    if cancelled:
+        session[GUEST_ENDED_NOTICE_KEY]["message"] = (
+            f"The commissioner cancelled shared room {code} before the draft started."
+        )
     _mark_membership_left(session, code)
-    _clear_runtime_pointers(session, clear_queues=True)
+    # A lobby cancelled before the draft used nobody's queue: it is the user's, so it stays.
+    _clear_runtime_pointers(session, clear_queues=not cancelled)
     bump_live_draft_page_epoch(session)
     session[DELETING_STATUS_KEY] = "done"
     session["_live_draft_force_setup_after_delete"] = True
     session[SUPPRESS_FRAGMENTS_KEY] = int(session.get(PAGE_FRAGMENT_EPOCH_KEY) or 1)
     session["_live_draft_exit_deleted_room"] = True
+    if cancelled:  # the guest's saved account kept the cancelled room (QA 2026-12-10, room 1NBCZ3)
+        from shared_lobby_exit import save_without_room
+
+        session.pop("live_draft_state", None)
+        save_without_room(session)
     try:
         from live_draft_delete_authority import note_delete_trace
 

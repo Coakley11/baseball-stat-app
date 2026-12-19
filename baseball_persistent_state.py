@@ -598,6 +598,11 @@ def build_baseball_disk_state(st: Any) -> dict[str, Any]:
         state = sanitize_draft_room(state, copy_input=False)
     except ImportError:
         pass
+    if ss.get("_shared_lobby_exit_save"):
+        # Left or cancelled a waiting Shared room: say "no room" in the save. The cloud write merges onto the stored
+        # record, so a missing key kept the old room; the next sign-in restored it, opened it again and disabled
+        # Create Shared Draft Room (QA room DUU1M5, 2026-12-10).
+        state["live_draft_state"], state["live_draft_room"] = {}, {}
     try:
         import json
 

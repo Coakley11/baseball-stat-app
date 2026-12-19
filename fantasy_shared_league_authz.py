@@ -302,7 +302,7 @@ LOAD_MISSING = "missing"
 LOAD_ERROR = "error"
 
 
-def checked_load(league_id: str, store: Any = None) -> tuple[str, dict[str, Any] | None]:
+def checked_load(league_id: str, store: Any = None, *, fresh: bool = False) -> tuple[str, dict[str, Any] | None]:
     """(found | missing | error, document). The stores' load() returns None both for "no such
     league" and for a failed request, and an authorization decision must not mistake one for the
     other."""
@@ -316,7 +316,10 @@ def checked_load(league_id: str, store: Any = None) -> tuple[str, dict[str, Any]
     loader = getattr(store, "load_checked", None)
     if callable(loader):
         try:
-            result = loader(lid)
+            try:
+                result = loader(lid, fresh=True) if fresh else loader(lid)
+            except TypeError:  # a store without the fresh option
+                result = loader(lid)
         except Exception:
             return LOAD_ERROR, None
         if isinstance(result, tuple) and len(result) == 2 and result[0] in (LOAD_FOUND, LOAD_MISSING, LOAD_ERROR):
