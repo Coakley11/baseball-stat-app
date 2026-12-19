@@ -139,5 +139,69 @@ class LiveDraftProgressReportingTests(unittest.TestCase):
             self.assertFalse(P._write_card("ROOM1", "t", "s"))
 
 
+class TwoTabsOfOneAccountTests(unittest.TestCase):
+    """Two browser tabs are two server sessions with the same account: a transition both see is reported once."""
+
+    def setUp(self) -> None:
+        self.clock = [1000.0]
+        self._c = mock.patch.object(P, "_now", side_effect=lambda: self.clock[0])
+        self._c.start()
+        self.card: dict = {}
+        self.events: list[str] = []
+
+        def write_card(rid, title, subtitle):
+            self.card[rid] = subtitle
+            return True
+
+        def write_event(ses, room, ev, facts):
+            self.events.append(ev)
+            return True
+
+        def invalidate(rid):
+            self.card.pop(rid, None)
+
+        def rows(limit=8, app=None):
+            return [{"item_key": P.resume_key(k), "subtitle": v} for k, v in self.card.items()]
+
+        self._p = [
+            mock.patch.object(P, "_write_card", side_effect=write_card),
+            mock.patch.object(P, "_write_event", side_effect=write_event),
+            mock.patch.object(P, "_invalidate", side_effect=invalidate),
+            mock.patch("suite_guest_storage.guest_session", return_value=False),
+            mock.patch("suite_storage_config.cloud_storage_enabled", return_value=True),
+            mock.patch("suite_storage_supabase.load_active_resume_items", side_effect=rows),
+        ]
+        for p in self._p:
+            p.start()
+
+    def tearDown(self) -> None:
+        for p in reversed(self._p):
+            p.stop()
+        self._c.stop()
+
+    def _both(self, a: dict, b: dict, room: dict) -> None:
+        self.clock[0] += 1
+        P.sync_live_draft_activity(a, room)
+        P.sync_live_draft_activity(b, room)
+
+    def test_a_pause_resume_and_completion_seen_by_two_tabs_is_recorded_once(self) -> None:
+        a: dict = {}
+        b: dict = {}
+        self._both(a, b, _room(3))
+        self._both(a, b, _room(3, status="paused"))
+        self._both(a, b, _room(3))
+        self._both(a, b, _room(60, status="complete"))
+        self.assertEqual(self.events, ["live_draft_paused", "live_draft_resumed", "completed_live_draft"])
+        self.assertEqual(self.card, {})
+
+    def test_a_failed_check_never_loses_a_transition(self) -> None:
+        a: dict = {}
+        P.sync_live_draft_activity(a, _room(3))
+        with mock.patch("suite_storage_supabase.load_active_resume_items", side_effect=RuntimeError("down")):
+            self.clock[0] += 1
+            P.sync_live_draft_activity(a, _room(3, status="paused"))
+        self.assertEqual(self.events, ["live_draft_paused"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -124,6 +124,33 @@ def _write_event(session: dict[str, Any], room: dict[str, Any], event: str, fact
         return False
 
 
+def _peer_reported(rid: str, event: str, facts: dict[str, Any]) -> bool:
+    """True when another tab of the same account has evidently reported this transition already.
+
+    The account's own card is the shared record (no new table): a status event is a duplicate when the card
+    already carries the new status; a completion is a duplicate when the card is already gone. One read per
+    transition, never per pick. Any doubt (no cloud, a failed read) answers False, so a transition is at worst
+    reported twice and never lost."""
+    try:
+        from suite_guest_storage import guest_session
+        from suite_storage_config import cloud_storage_enabled
+        from suite_storage_supabase import load_active_resume_items
+
+        if guest_session() or not cloud_storage_enabled():
+            return False
+        rows = load_active_resume_items(limit=30, app="baseball")
+        if not isinstance(rows, list):
+            return False
+        card = next((r for r in rows if r.get("item_key") == resume_key(rid)), None)
+        if event == "completed_live_draft":
+            return card is None
+        if card is None:
+            return False
+        return str(card.get("subtitle") or "").endswith(_LABEL.get(facts["status"], "\0"))
+    except Exception:
+        return False
+
+
 def _invalidate(rid: str) -> None:
     try:
         from suite_activity_client import invalidate_resume_item
@@ -150,6 +177,13 @@ def sync_live_draft_activity(session: dict[str, Any], room: dict[str, Any] | Non
         prev = marks.get(rid)
         now = _now()
         card, event = decide(prev, facts, now)
+        if event and _peer_reported(rid, event, facts):
+            _stat(session, "peer_already_reported")
+            event = ""
+            if card in {"write", "invalidate"}:
+                card = ""
+                marks[rid] = {"status": facts["status"], "picks": facts["picks"], "written_picks": facts["picks"],
+                              "t": now, **({"closed": True} if facts["status"] in _TERMINAL else {})}
         if card == "write":
             title, subtitle = _card_text(facts)
             if _write_card(rid, title, subtitle):
