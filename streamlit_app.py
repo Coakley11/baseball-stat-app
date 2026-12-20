@@ -28320,6 +28320,14 @@ elif active_page == "Live Draft Room":
             _pause_resume_pending = False
         if _pause_resume_pending:
             _process_expired_or_timer = False
+        # A post-auto-pick refresh deferred by an earlier run that was itself stopped by
+        # another rerun is stale: that rerun already refreshed the page.
+        try:
+            from live_draft_deferred_rerun import clear_stale_deferred_autopick_rerun
+
+            clear_stale_deferred_autopick_rerun(st.session_state)
+        except ImportError:
+            pass
         _expired_result = None
         _solo_expire = None
         _timer_bar_fallback = None  # "caption" | "recovery" | None
@@ -28614,12 +28622,26 @@ elif active_page == "Live Draft Room":
                         )
                     except ImportError:
                         pass
-                    request_live_draft_rerun(
-                        st,
-                        st.session_state,
-                        "solo_expire" if _solo_expire is not None else "page_autopick",
-                        room=room,
-                    )
+                    _expire_rerun_source = "solo_expire" if _solo_expire is not None else "page_autopick"
+                    # Shared drafting screen: the chat is painted below the board. The pick is
+                    # already committed; refresh only after the board column (and its chat) has
+                    # painted, so an auto-pick chain cannot keep the chat from updating.
+                    _deferred_rerun_ok = False
+                    if _shared_drafting_view:
+                        try:
+                            from live_draft_deferred_rerun import defer_autopick_rerun
+
+                            defer_autopick_rerun(st.session_state, _expire_rerun_source)
+                            _deferred_rerun_ok = True
+                        except ImportError:
+                            _deferred_rerun_ok = False
+                    if not _deferred_rerun_ok:
+                        request_live_draft_rerun(
+                            st,
+                            st.session_state,
+                            _expire_rerun_source,
+                            room=room,
+                        )
             except ImportError:
                 _timer_bar_fallback = "caption"
 
@@ -28654,10 +28676,19 @@ elif active_page == "Live Draft Room":
 
         # Solo cards already painted above Control Center for first-viewport landing.
         board_col, rec_col = st.columns([1.45, 1.0])
+        try:
+            from live_draft_deferred_rerun import DeferredAutopickRerunPoint as _DeferredAutopickRerunPoint
+        except ImportError:
+            from contextlib import nullcontext as _ld_null_ctx
+
+            def _DeferredAutopickRerunPoint(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
+                return _ld_null_ctx()
         # Queue fragment MUST mount inside board_col (same container it paints).
         # Phase 6A bug: mounting under rec_col while writing into board_col left Add
         # mutating session without updating the visible queue on fragment reruns.
-        with board_col:
+        # The chat is the last element of board_col: a post-auto-pick refresh deferred
+        # above is requested when this column exits (also when it raised).
+        with board_col, _DeferredAutopickRerunPoint(st, st.session_state, room):
             try:
                 from live_draft_render_checkpoints import note_live_draft_render_checkpoint
 
