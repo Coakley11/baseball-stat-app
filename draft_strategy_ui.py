@@ -116,13 +116,16 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
             import ui_hierarchy as u1
 
             where = {"official": "Active league", "temporary": "Temporary Simulator draft"}.get(eff.source, "App settings")
-            tiles = [(f"🏟️ {where}", eff.league_name or eff.source_label, "where these settings come from")]
-            if eff.team_count:
-                tiles.append(("👥 Teams", eff.team_count, f"{eff.rounds} rounds" if eff.rounds else ""))
-            tiles += [("📊 Scoring", eff.scoring_format, "points per stat" if eff.is_points else "category scoring"),
-                      ("🗓️ Projection window", f"{eff.projection_window} seasons", "history used for projections"),
-                      ("🔮 Projection style", eff.projection_style, "")]
-            u1.metric_tiles(st, tiles, feature="Draft Strategy Assistant")
+            u1.identity_banner(st, "🏟️", eff.league_name or eff.source_label, tag=where,
+                               pills=[f"{eff.team_count} teams" if eff.team_count else "",
+                                      f"{eff.rounds} rounds" if eff.rounds else ""])
+            left, right = st.columns(2)
+            with left:
+                u1.kv_grid(st, [("📊 Scoring", f"{eff.scoring_format} · {'points' if eff.is_points else 'categories'}"),
+                                ("👥 Teams", eff.team_count or ""), ("🔁 Rounds", eff.rounds or "")])
+            with right:
+                u1.kv_grid(st, [("🗓️ Projection window", f"{eff.projection_window} seasons"),
+                                ("🔮 Projection style", eff.projection_style)])
             scored = ([(f"{k} {v:g}", "") for k, v in list(eff.points_weights.items())[:10]] if eff.is_points
                       else [(str(c), "") for c in eff.categories])
             if scored:
@@ -136,15 +139,9 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
 
                     restore_league_defaults(session, source_page="Draft Strategy Assistant")
                     st.rerun()
-            if eff.source == "official":
-                st.caption("Your Active League's saved settings (choose another league in **Saved Draft Library**). "
-                           "Saved strategies keep the settings they were built with.")
-            elif eff.source == "temporary":
-                st.caption("A temporary Simulator mock draft is in use; turn its override off to return to your Active "
-                           "League's settings. Nothing is saved to the league.")
-            else:
-                st.caption("No Active League: these are the app's draft settings. Choose a league in **Saved Draft "
-                           "Library** to use its settings everywhere.")
+            st.caption({"official": "From your Active League; change it in **Saved Draft Library**. Saved strategies keep the settings they were built with.",
+                        "temporary": "A temporary Simulator mock draft is in use; nothing is saved to the league."}.get(
+                eff.source, "No Active League: these are the app's draft settings. Choose a league in **Saved Draft Library**."))
         else:
             rows = [f"- **{label}:** {ctx[key]}" for key, label in _SETTING_LABELS if ctx.get(key) not in (None, "")]
             st.markdown("\n".join(rows) if rows else "No draft settings yet.")
@@ -287,21 +284,25 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
         rows = []
     with st.container(border=True, key="draft_strategy_team"):
         st.markdown("**Your team and needs**")
-        st.caption("Your team in the active league or draft. A saved strategy below is a separate plan with its own players.")
         needs = profile["position_needs"]
-        u1.metric_tiles(st, [("🧢 Team", profile["team"] or "No team selected", profile["fantasy_format"]),
-                             ("📋 Drafted", len(profile["roster"]), "players so far"),
-                             ("📍 Open positions", len(needs) if needs else "None", ", ".join(needs) if needs else "no required slot is open")],
-                        feature="Draft Strategy Assistant")
+        u1.identity_banner(st, "🧢", profile["team"] or "No team selected", tag=profile["fantasy_format"],
+                           pills=[f"{len(profile['roster'])} drafted",
+                                  ("Open: " + ", ".join(needs)) if needs else "No open required slot"])
         if profile["roster"]:
             u1.section_label(st, "Roster")
-            u1.chips(st, [(n, "") for n in profile["roster"][:18]])
+            u1.people_rows(st, _roster_people(profile["roster"], pool))
         if rows:
             weak, strong = [r for r in rows if r.level == WEAK], [r for r in rows if r.level == STRONG]
-            for title, some, tone, mark in (("Weaker than the other teams", weak, "warn", "⚠️"), ("Stronger than the other teams", strong, "good", "✅")):
-                if some:
-                    u1.section_label(st, title)
-                    u1.chips(st, [(f"{mark} {r.sentence}", tone) for r in some])
+            if weak or strong:
+                col_weak, col_strong = st.columns(2)
+                for col, title, some, tone, mark in ((col_weak, "Needs work", weak, "warn", "⚠️"),
+                                                     (col_strong, "Strengths", strong, "good", "✅")):
+                    with col:
+                        u1.section_label(st, title)
+                        if some:
+                            u1.chips(st, [(f"{mark} {r.sentence}", tone) for r in some])
+                        else:
+                            st.caption("None yet")
             even = [r.label for r in rows if r not in weak and r not in strong]
             if even:
                 st.caption("About even: " + ", ".join(even) + ".")
@@ -311,7 +312,31 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
             u1.section_label(st, "Weak for the player pool")
             u1.chips(st, [(f"⚠️ {c['label']} ({c['level'].lower()})", "warn") for c in profile["category_needs"]])
         elif not profile["roster"]:
-            st.caption("Category strengths and weaknesses appear once your team has drafted players.")
+            st.caption("Strengths and weaknesses appear once your team has drafted players.")
+
+
+def _roster_people(names: list[str], pool: Any) -> list[dict[str, Any]]:
+    """Roster rows with position and photo. Photos come only from the local id cache: no lookups while drawing."""
+    pos_by_name: dict[str, str] = {}
+    try:
+        if pool is not None and "fullName" in pool.columns and "Primary Position" in pool.columns:
+            sub = pool[pool["fullName"].astype(str).isin(set(names))]
+            pos_by_name = dict(zip(sub["fullName"].astype(str), sub["Primary Position"].astype(str)))
+    except Exception:
+        pos_by_name = {}
+    out = []
+    for n in names[:24]:
+        photo = ""
+        try:
+            from player_photos import mlb_headshot_url, resolve_mlbam_id
+
+            pid, _src = resolve_mlbam_id(full_name=n, use_api=False)
+            photo = mlb_headshot_url(pid, size=80) or ""
+        except Exception:
+            photo = ""
+        pos = pos_by_name.get(n, "")
+        out.append({"name": n, "positions": [pos] if pos and pos.lower() != "nan" else [], "photo": photo})
+    return out
 
 
 def _drafting_now(session: dict[str, Any]) -> bool:

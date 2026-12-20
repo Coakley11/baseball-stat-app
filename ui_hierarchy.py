@@ -46,6 +46,20 @@ U1_CSS = """<style>
   background: #eef3f8; color: #28507a; margin-right: 4px; }
 .u1-label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
   color: #5a6f82; margin: 0.6rem 0 0.2rem 0; }
+.u1-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px;
+  background: #f4f8fc; border: 1px solid #dfe7ef; margin: 0.2rem 0 0.5rem 0; }
+.u1-banner .u1-banner-title { font-size: 1.15rem; font-weight: 800; color: #0b2540; }
+.u1-banner .u1-banner-tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  padding: 2px 8px; border-radius: 999px; background: #0b2540; color: #fff; }
+.u1-banner .u1-banner-pill { font-size: 0.82rem; padding: 2px 9px; border-radius: 999px; background: #e8eef5; color: #28507a; font-weight: 600; }
+.u1-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0.2rem 0 0.4rem 0; align-items: baseline; }
+.u1-kv .u1-k { font-size: 0.8rem; color: #5a6f82; } .u1-kv .u1-v2 { font-weight: 700; color: #0b2540; font-size: 0.95rem; }
+.u1-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 10px; margin: 0.2rem 0 0.5rem 0; }
+.u1-person { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 8px; background: #fafcfe; border: 1px solid #edf2f7; }
+.u1-person .u1-av { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: #e8eef5; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.8rem; color: #28507a; }
+.u1-person .u1-pname { font-size: 0.88rem; font-weight: 600; color: #0b2540; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u1-person .u1-ppos { line-height: 1.1; }
 .u1-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.2rem 0 0.5rem 0; }
 .u1-chip { font-size: 0.82rem; padding: 3px 9px; border-radius: 999px; background: #eef3f8; color: #28507a; }
 .u1-chip.good { background: #e6f4ec; color: #1f6b42; } .u1-chip.warn { background: #fff1dc; color: #8a5300; }
@@ -236,6 +250,37 @@ def chips(st: Any, items: Iterable[tuple[str, str]]) -> None:
     parts = "".join(f'<span class="u1-chip{(" " + t) if t in ("good", "warn") else ""}">{esc(x)}</span>' for x, t in items)
     if parts:
         st.markdown(f'<div class="u1-chips">{parts}</div>', unsafe_allow_html=True)
+
+
+def identity_banner(st: Any, icon: str, title: Any, *, tag: str = "", pills: Iterable[Any] = ()) -> None:
+    """A prominent name line (a league or a team) with a small tag and short pills."""
+    tag_html = f'<span class="u1-banner-tag">{esc(tag)}</span>' if tag else ""
+    pill_html = "".join(f'<span class="u1-banner-pill">{esc(p)}</span>' for p in pills if str(p or "").strip())
+    st.markdown(f'<div class="u1-banner"><span>{esc(icon)}</span><span class="u1-banner-title">{esc(title)}</span>'
+                f'{tag_html}{pill_html}</div>', unsafe_allow_html=True)
+
+
+def kv_grid(st: Any, rows: Iterable[tuple[str, Any]]) -> None:
+    """Label / value pairs in two aligned columns."""
+    body = "".join(f'<span class="u1-k">{esc(k)}</span><span class="u1-v2">{esc(v)}</span>' for k, v in rows if str(v or "") != "")
+    if body:
+        st.markdown(f'<div class="u1-kv">{body}</div>', unsafe_allow_html=True)
+
+
+def people_rows(st: Any, people: Iterable[dict[str, Any]]) -> None:
+    """Player rows: photo (or initials), name, position badges. Keys: name, positions (list), photo (url or "")."""
+    items = []
+    for p in people:
+        name = str(p.get("name") or "")
+        initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
+        photo = str(p.get("photo") or "")
+        av = (f'<img class="u1-av" src="{esc(photo)}" alt="" loading="lazy">' if photo.startswith("https://")
+              else f'<span class="u1-av">{esc(initials)}</span>')
+        pos = "".join(f'<span class="u1-pos">{esc(x)}</span>' for x in (p.get("positions") or []))
+        items.append(f'<div class="u1-person">{av}<div style="min-width:0"><div class="u1-pname">{esc(name)}</div>'
+                     f'<div class="u1-ppos">{pos}</div></div></div>')
+    if items:
+        st.markdown(f'<div class="u1-people">{"".join(items)}</div>', unsafe_allow_html=True)
 
 
 def section_label(st: Any, text: str, *, feature: str = "") -> None:
