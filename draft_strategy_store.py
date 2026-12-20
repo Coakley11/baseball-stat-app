@@ -265,7 +265,19 @@ def get_strategy(session: dict[str, Any], strategy_id: str) -> dict[str, Any]:
 
 
 def _put(strategy: dict[str, Any]) -> dict[str, Any]:
+    before = None
+    try:  # Command Center only: what was stored before (best effort, one read)
+        fetch = getattr(_backend(), "fetch", None)
+        before = _store_call(fetch, strategy["id"]) if callable(fetch) else None
+    except Exception:
+        before = None
     _store_call(_backend().put, strategy["id"], strategy["name"], strategy)
+    try:
+        from baseball_strategy_activity import report_strategy_saved
+
+        report_strategy_saved(None, before if isinstance(before, dict) else None, strategy)
+    except Exception:
+        pass
     return strategy
 
 
@@ -363,10 +375,16 @@ def delete_strategy(session: dict[str, Any], strategy_id: str, *, confirmed: boo
         raise StrategyError(PAUSED_MESSAGE)
     if not confirmed:
         raise StrategyError("Confirm before deleting this strategy.")
-    get_strategy(session, strategy_id)
+    doomed = get_strategy(session, strategy_id)
     import draft_strategy_v2 as v2
 
     v2.soft_delete(session, strategy_id, confirmed=True)
+    try:  # Command Center: the strategy's resume link goes away with it
+        from baseball_strategy_activity import report_strategy_deleted
+
+        report_strategy_deleted(session, doomed)
+    except Exception:
+        pass
     forget_loaded(session, strategy_id)
     import draft_strategy_work as work
 

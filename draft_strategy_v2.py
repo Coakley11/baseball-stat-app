@@ -657,6 +657,12 @@ def save_strategy_v2(session: dict[str, Any], strategy: dict[str, Any], base_rev
             store._store_call(backups.put, s["id"], str(stored.get("name") or s["name"]),
                               {"backup_of": s["id"], "backed_up_at": now, "strategy": copy.deepcopy(stored)})
     store._store_call(backend.put, s["id"], s["name"], s)
+    try:  # Command Center: a created or meaningfully changed strategy updates its one card (best effort)
+        from baseball_strategy_activity import report_strategy_saved
+
+        report_strategy_saved(session, stored, s)
+    except Exception:
+        pass
     return s
 
 

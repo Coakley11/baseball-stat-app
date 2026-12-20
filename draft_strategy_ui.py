@@ -482,6 +482,12 @@ def render_draft_strategy_page(st: Any, session: dict[str, Any], *, pool_fn=None
     else:
         st.caption(pro_note_text("draft_strategies", "locked"))
     _show_flash(st)
+    try:  # Command Center: the Global Queue's card moves only on a substantial change
+        from baseball_strategy_activity import sync_queue_activity
+
+        sync_queue_activity(session, store._queue(session))
+    except Exception:
+        pass
     _render_settings(st, session)
     plan_state = _render_plan(st, session, pool_fn) if pool_fn is not None else {}
     queue = _render_queue(st, session, drafted=plan_state.get("drafted"), backups=plan_state.get("backups"))
