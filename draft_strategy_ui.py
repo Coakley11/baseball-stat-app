@@ -300,7 +300,7 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
                                   ("Open: " + ", ".join(needs)) if needs else "No open required slot"])
         if profile["roster"]:
             u1.section_label(st, "Roster")
-            u1.people_rows(st, _roster_people(profile["roster"], pool))
+            u1.people_rows(st, _roster_people(profile["roster"], pool, session))
         if rows:
             weak, strong = [r for r in rows if r.level == WEAK], [r for r in rows if r.level == STRONG]
             if weak or strong:
@@ -325,8 +325,9 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
             st.caption("Strengths and weaknesses appear once your team has drafted players.")
 
 
-def _roster_people(names: list[str], pool: Any) -> list[dict[str, Any]]:
-    """Roster rows with position and photo. Photos come only from the local id cache: no lookups while drawing."""
+def _roster_people(names: list[str], pool: Any, session: Any = None) -> list[dict[str, Any]]:
+    """Roster rows with position and photo. Photos use the app's shared headshot lookup (ids on file first, then a
+    few cached MLB lookups per run, as the queues do); with no photo the row shows initials."""
     pos_by_name: dict[str, str] = {}
     try:
         if pool is not None and "fullName" in pool.columns and "Primary Position" in pool.columns:
@@ -335,13 +336,23 @@ def _roster_people(names: list[str], pool: Any) -> list[dict[str, Any]]:
     except Exception:
         pos_by_name = {}
     out = []
+    try:
+        from player_photos import reset_queue_photo_budget
+
+        if session is not None:
+            reset_queue_photo_budget(session)
+    except Exception:
+        pass
     for n in names[:24]:
         photo = ""
         try:
-            from player_photos import mlb_headshot_url, resolve_mlbam_id
+            from player_photos import mlb_headshot_url, queue_photo_info
 
-            pid, _src = resolve_mlbam_id(full_name=n, use_api=False)
-            photo = (mlb_headshot_url(pid, size=80) or "").replace("d_people:generic:headshot:83:current.png/", "")  # no generic stand-in: initials show instead
+            info = queue_photo_info(session, n, None) if session is not None else {}
+            url = str(info.get("headshot_url") or "")
+            if not url and info.get("mlbam_id"):
+                url = mlb_headshot_url(info.get("mlbam_id"), size=80) or ""
+            photo = url.replace("d_people:generic:headshot:83:current.png/", "")  # no generic stand-in: initials show instead
         except Exception:
             photo = ""
         pos = pos_by_name.get(n, "")
