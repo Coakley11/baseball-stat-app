@@ -118,6 +118,28 @@ class LiveDraftProgressReportingTests(unittest.TestCase):
         self.assertEqual(w.events, [])
         self.assertEqual(len(w.cards), 2)
 
+    def test_a_streamlit_style_session_mapping_that_is_not_a_dict_is_reported_too(self) -> None:
+        from collections.abc import MutableMapping
+
+        class _State(MutableMapping):  # like st.session_state: a mapping, not a dict
+            def __init__(self): self._d = {}
+            def __getitem__(self, k): return self._d[k]
+            def __setitem__(self, k, v): self._d[k] = v
+            def __delitem__(self, k): del self._d[k]
+            def __iter__(self): return iter(self._d)
+            def __len__(self): return len(self._d)
+
+        state = _State()
+        with _Writers() as w:
+            P.sync_live_draft_activity(state, _room(3))
+            self.clock[0] += 1
+            P.sync_live_draft_activity(state, _room(3, status="paused"))
+            P.forget_live_draft(state, "ROOM1")
+        self.assertEqual(len(w.cards), 2)
+        self.assertEqual(w.events, ["live_draft_paused"])
+        self.assertEqual(w.invalidated, ["ROOM1"])
+        self.assertNotIn("ROOM1", state[P.MARK_KEY])
+
     def test_a_reporting_failure_never_reaches_the_draft(self) -> None:
         boom = mock.Mock(side_effect=RuntimeError("storage down"))
         with mock.patch.object(P, "_write_card", boom), mock.patch.object(P, "_invalidate", boom):

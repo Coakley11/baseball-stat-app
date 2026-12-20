@@ -9,6 +9,7 @@ Records carry ids, names and counts only (no chat, no private messages, no sign-
 from __future__ import annotations
 
 import time
+from collections.abc import MutableMapping
 from typing import Any
 
 MARK_KEY = "_cc_live_progress"
@@ -164,7 +165,7 @@ def sync_live_draft_activity(session: dict[str, Any], room: dict[str, Any] | Non
     """Look at the room (in memory, free) and write only when a milestone is due. Never raises."""
     out = {"card": "", "event": ""}
     try:
-        if not isinstance(session, dict) or not isinstance(room, dict):
+        if not isinstance(session, MutableMapping) or not isinstance(room, dict):
             return out
         facts = _room_facts(session, room)
         rid = facts["rid"]
@@ -216,7 +217,7 @@ def forget_live_draft(session: dict[str, Any] | None, room_id: str) -> None:
         if not rid:
             return
         _invalidate(rid)
-        if isinstance(session, dict):
+        if isinstance(session, MutableMapping):
             marks = session.get(MARK_KEY)
             if isinstance(marks, dict):
                 marks.pop(rid, None)  # a later rejoin is a first look again: card only, no repeated "started" event
