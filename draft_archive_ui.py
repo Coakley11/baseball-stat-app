@@ -3809,6 +3809,24 @@ def _render_create_shared_league_button(st: Any, session: dict[str, Any], room: 
     )
 
 
+def _completed_draft_league_state(session: dict[str, Any], room: dict[str, Any], *, room_enabled: bool) -> tuple[str, bool]:
+    """(league id the League Discussion Room may open, whether this draft's Shared League already exists).
+
+    Whether the league exists is shown with or without the discussion room: a second tab, a refreshed page or
+    another manager must never be offered "Create Shared League" for a draft whose league is already stored.
+    Only the room's own lookup depends on the room being enabled."""
+    room_league, stored = "", False
+    try:
+        from league_discussion_ui import completed_draft_room_league, room_league_stored
+
+        if room_enabled:
+            room_league = completed_draft_room_league(session, room)
+        stored = bool(room_league) or room_league_stored(session, room)
+    except Exception:
+        room_league, stored = "", False
+    return room_league, stored
+
+
 def render_live_draft_completion_panel(
     st: Any,
     session: dict[str, Any],
@@ -3953,14 +3971,8 @@ def render_live_draft_completion_panel(
         _lgd_on = bool(league_discussion_enabled())
     except Exception:
         _lgd_on = False
-    if not _solo_complete and _lgd_on:
-        try:
-            from league_discussion_ui import completed_draft_room_league, room_league_stored
-
-            room_league = completed_draft_room_league(session, room)
-            league_stored = bool(room_league) or room_league_stored(session, room)
-        except Exception:
-            room_league, league_stored = "", False
+    if not _solo_complete:
+        room_league, league_stored = _completed_draft_league_state(session, room, room_enabled=_lgd_on)
     review_col, save_col, analyze_col, league_col, export_col = st.columns(5)
     with review_col:
         review_open = st.button(
