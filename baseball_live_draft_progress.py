@@ -102,9 +102,9 @@ def _trace(what: str, result: str) -> None:
 def _write_card(rid: str, title: str, subtitle: str) -> bool:
     """One upsert of the draft's card: no event row. Only where cloud storage and an account exist."""
     try:
+        from baseball_resume_card import write_card
         from suite_guest_storage import guest_session
         from suite_storage_config import cloud_storage_enabled
-        from suite_storage_supabase import upsert_resume_item
 
         if guest_session():
             _trace("card", "skipped:guest")
@@ -112,8 +112,7 @@ def _write_card(rid: str, title: str, subtitle: str) -> bool:
         if not cloud_storage_enabled():
             _trace("card", "skipped:no_cloud")
             return False
-        upsert_resume_item("baseball", resume_key(rid), title=title, subtitle=subtitle)
-        _trace("card", "written")
+        _trace("card", write_card(resume_key(rid), title, subtitle))
         return True
     except Exception as exc:
         _trace("card", f"failed:{type(exc).__name__}")
@@ -170,10 +169,13 @@ def _peer_reported(rid: str, event: str, facts: dict[str, Any]) -> bool:
 
 def _invalidate(rid: str) -> None:
     try:
-        from suite_activity_client import invalidate_resume_item
+        from baseball_resume_card import retire_card
+        from suite_guest_storage import guest_session
+        from suite_storage_config import cloud_storage_enabled
 
-        invalidate_resume_item("baseball", resume_key(rid))
-        _trace("invalidate", "sent")
+        if guest_session() or not cloud_storage_enabled():
+            return
+        _trace("invalidate", f"rows={retire_card(resume_key(rid))}")
     except Exception as exc:
         _trace("invalidate", f"failed:{type(exc).__name__}")
 
