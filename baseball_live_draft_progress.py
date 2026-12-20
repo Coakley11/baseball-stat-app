@@ -89,6 +89,16 @@ def _card_text(facts: dict[str, Any]) -> tuple[str, str]:
     return title, " · ".join(b for b in bits if b)
 
 
+def _trace(what: str, result: str) -> None:
+    """One short server-log line per card write or invalidation (kind and outcome only, no names or ids)."""
+    try:
+        import sys
+
+        print(f"CC_LIVE_PROGRESS {what} {result}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
 def _write_card(rid: str, title: str, subtitle: str) -> bool:
     """One upsert of the draft's card: no event row. Only where cloud storage and an account exist."""
     try:
@@ -96,11 +106,17 @@ def _write_card(rid: str, title: str, subtitle: str) -> bool:
         from suite_storage_config import cloud_storage_enabled
         from suite_storage_supabase import upsert_resume_item
 
-        if guest_session() or not cloud_storage_enabled():
+        if guest_session():
+            _trace("card", "skipped:guest")
+            return False
+        if not cloud_storage_enabled():
+            _trace("card", "skipped:no_cloud")
             return False
         upsert_resume_item("baseball", resume_key(rid), title=title, subtitle=subtitle)
+        _trace("card", "written")
         return True
-    except Exception:
+    except Exception as exc:
+        _trace("card", f"failed:{type(exc).__name__}")
         return False
 
 
@@ -157,8 +173,9 @@ def _invalidate(rid: str) -> None:
         from suite_activity_client import invalidate_resume_item
 
         invalidate_resume_item("baseball", resume_key(rid))
-    except Exception:
-        pass
+        _trace("invalidate", "sent")
+    except Exception as exc:
+        _trace("invalidate", f"failed:{type(exc).__name__}")
 
 
 def sync_live_draft_activity(session: dict[str, Any], room: dict[str, Any] | None) -> dict[str, str]:
@@ -178,6 +195,8 @@ def sync_live_draft_activity(session: dict[str, Any], room: dict[str, Any] | Non
         prev = marks.get(rid)
         now = _now()
         card, event = decide(prev, facts, now)
+        if card or event:
+            _trace("decide", f"card={card or '-'} event={event or '-'} status={facts['status']}")
         if event and _peer_reported(rid, event, facts):
             _stat(session, "peer_already_reported")
             event = ""
