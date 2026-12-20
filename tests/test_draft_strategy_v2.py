@@ -94,7 +94,9 @@ class UpgradeTests(_Base):
         self.assertEqual([e["name"] for e in s["queue"]], ["Aaron Judge", "Juan Soto", "Bobby Witt"])
         self.assertEqual(s["queue"][0], {"name": "Aaron Judge", "player_id": "id1", "position": "OF", "team": "",
                                          "added_at": T0, "source": "v1", "mlbam_id": "", "id_status": ""})
-        self.assertEqual(s["notes"], {"aaron judge": {"text": "power", "updated_at": T0, "source": "user"}})
+        self.assertEqual(s["notes"], {"aaron judge": {
+            "text": "power", "updated_at": T0, "source": "user",
+            "items": [{"id": "n1", "text": "power", "at": T0, "updated_at": T0, "source": "user"}]}})
         self.assertEqual(s["players"], self.rows["A"]["players"])  # the v1 mirror is exactly the v1 list
         for key in ("id", "name", "approach", "context", "explanations", "created_at", "updated_at"):
             self.assertEqual(s[key], self.rows["A"][key])

@@ -215,6 +215,7 @@
         if (!event.data || event.data.type !== "streamlit:render") return;
         args = event.data.args || {};
         document.body.classList.toggle("dark", args.tone === "dark");
+        $("mic").title = String(args.note || "");
         const next = String(args.context || "");
         if (context !== null && next !== context && (state === "listening" || state === "starting" || state === "stopping")) {
           abandon();

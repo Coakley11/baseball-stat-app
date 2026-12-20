@@ -132,7 +132,10 @@ def _render_chooser(st: Any, session: dict[str, Any], saved: list[dict[str, Any]
         session[_PICK_KEY] = nxt
     open_id = session.get(work.OPEN_KEY)
     if open_id not in ids:
-        open_id = ids[0]
+        # Nothing open: the strategy selected for the app, else the most recently updated one (owner 2026-12-13).
+        # Opening a strategy never selects it.
+        chosen = str(session.get(work.SELECTED_KEY) or "")
+        open_id = chosen if chosen in ids else ids[0]
         session[work.OPEN_KEY] = open_id
     if session.get(_PICK_KEY) not in ids:
         session[_PICK_KEY] = open_id
@@ -149,6 +152,40 @@ def _render_chooser(st: Any, session: dict[str, Any], saved: list[dict[str, Any]
     return str(session[work.OPEN_KEY])
 
 
+def selection_caption(session: dict[str, Any], saved: list[dict[str, Any]], open_id: str) -> str:
+    """Which strategy is being edited and which one the app evaluates (they can differ)."""
+    names = {str(s["id"]): str(s["name"]) for s in saved}
+    editing = names.get(str(open_id), "")
+    chosen = str(session.get(work.SELECTED_KEY) or "")
+    if chosen == str(open_id):
+        return f"Editing: **{editing}** · this is also the strategy selected for the app"
+    if chosen in names:
+        return f"Editing: **{editing}** · Selected for the app: **{names[chosen]}**"
+    return (f"Editing: **{editing}** · No strategy selected for the app yet: AMI asks which one you mean and no fit "
+            "indicators are shown")
+
+
+def _select(session: dict[str, Any], strategy_id: str) -> None:
+    """"Make this my selected strategy": the only way the selection changes. Saved with the account at the end of
+    the run (draft_queue_modes.flush_personal_changes)."""
+    work.select(session, strategy_id)
+    try:
+        from draft_queue_modes import mark_personal_change
+
+        mark_personal_change(session)
+    except ImportError:
+        pass
+
+
+def _render_selection(st: Any, session: dict[str, Any], saved: list[dict[str, Any]], sid: str) -> None:
+    st.caption(selection_caption(session, saved, sid))
+    if str(session.get(work.SELECTED_KEY) or "") != str(sid):
+        st.button("Make this my selected strategy", key=f"dsp_{sid}_select_btn", icon=_icons.SET_ACTIVE,
+                  on_click=_select, args=(session, sid),
+                  help="AMI, the ★ fit indicators on research pages, Recommended targets and the default “Add to a "
+                       "saved strategy” use the selected strategy. Opening, editing or saving a strategy never changes it.")
+
+
 # --- the editor --------------------------------------------------------------------------------
 
 
@@ -157,7 +194,7 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
     sid = s["id"]
     st.markdown(f"### ♟️ {s['name']}")
     st.caption(f"{APPROACH_LABELS.get(s['approach'], 'Balanced')} · {_plural(len(s['queue']))} · "
-               f"{_plural(len(s['pins']), 'pin')} · {_plural(len(s['notes']), 'note')} · "
+               f"{_plural(len(s['pins']), 'pin')} · {_plural(v2.note_count(s), 'note')} · "
                f"saved {__import__('activity_time').format_display_datetime(rec.get('base_updated_at') or s.get('updated_at'), fallback='—')}")
     save_col, discard_col = st.columns(2)
     if rec.get("dirty"):
@@ -193,15 +230,17 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
                    "(Global Queue tab).")
     for i, e in enumerate(queue):
         key = v2.player_key(e["name"])
-        note = v2.note_for(s, e["name"], e.get("mlbam_id"))
+        notes = v2.notes_of(s, e["name"], e.get("mlbam_id"))
         bits = [b for b in (e.get("position"), e.get("team")) if b]
         label = f"**{i + 1}. {e['name']}**" + (f" · {' · '.join(bits)}" if bits else "")
         if key in pins:
             label += " · 📌 pinned"
         if e.get("id_status") == v2.ID_AMBIGUOUS:
             label += " · ⚠️ more than one player has this name"
-        if note:
-            label += f"  \n📝 {note['text'][:120]}"
+        if len(notes) == 1:
+            label += f"  \n📝 {_note_line(notes[0])}"
+        elif notes:
+            label += f"  \n📝 {_plural(len(notes), 'note')}"
         name_col, up_col, down_col, top_col, pin_col, rm_col = st.columns([6, 1, 1, 1, 1, 1])
         name_col.markdown(label)
         if up_col.button("", key=f"dsp_{sid}_up_{i}", icon=_icons.MOVE_UP, help="Move up", disabled=i == 0,
@@ -221,6 +260,9 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
                          help="Remove from this strategy (its note is kept; nothing else changes)",
                          use_container_width=True):
             _edit(st, session, sid, v2.remove, e["name"])
+        if len(notes) > 1:
+            with st.expander(f"Notes on {e['name']} ({len(notes)})", icon=_icons.EDIT):
+                st.markdown("\n".join(f"- {_note_line(n)}" for n in notes))
     st.markdown("**Add a player to this strategy**")
     in_queue = {v2.player_key(e["name"]) for e in queue}
     options = _pool_names(pool, in_queue) if pool is not None else []
@@ -236,6 +278,51 @@ def _render_queue_tab(st: Any, session: dict[str, Any], rec: dict[str, Any], poo
     st.caption(f"Up to {v2.QUEUE_MAX} players. Drafting never changes a saved strategy.")
 
 
+def _note_line(n: dict[str, str]) -> str:
+    by = " _(saved with AMI)_" if n.get("source") == "ami_confirmed" else ""
+    return " ".join(str(n.get("text") or "").split()) + by
+
+
+def _render_player_notes(st: Any, session: dict[str, Any], sid: str, who: str, notes: list[dict[str, str]]) -> None:
+    """Every note on one player, each with its own Edit and Delete, and a separate box for a new one.
+
+    One shared box showed an old, empty copy after AMI saved a note, and saving it removed the note (owner
+    2026-12-10). An editor now exists only for the note being edited, and its key changes with the note's text."""
+    from activity_time import format_display_datetime
+
+    editing = f"dsp_{sid}_note_editing"
+    for n in notes:
+        with st.container(border=True):
+            if session.get(editing) == n["id"]:
+                text = st.text_area("Edit note", value=n["text"], max_chars=max(v2.NOTE_MAX, len(n["text"])),
+                                    key=f"dsp_{sid}_note_edit_{n['id']}_{n['updated_at']}")
+                save, cancel = st.columns(2)
+                if save.button("Save note", key=f"dsp_{sid}_note_{n['id']}_save", icon=_icons.SAVE, type="primary",
+                               disabled=not text.strip(), use_container_width=True):
+                    session.pop(editing, None)
+                    _edit(st, session, sid, v2.edit_note, who, n["id"], text)
+                if cancel.button("Cancel", key=f"dsp_{sid}_note_{n['id']}_cancel", icon=_icons.CANCEL, use_container_width=True):
+                    session.pop(editing, None)
+                    st.rerun()
+                continue
+            st.markdown(_note_line(n))
+            when = format_display_datetime(n.get("updated_at"), fallback="")
+            if when:
+                st.caption(when)
+            edit_col, delete_col = st.columns(2)
+            if edit_col.button("Edit", key=f"dsp_{sid}_note_{n['id']}_edit", icon=_icons.EDIT, use_container_width=True):
+                session[editing] = n["id"]
+                st.rerun()
+            if delete_col.button("Delete", key=f"dsp_{sid}_note_{n['id']}_delete", icon=_icons.DELETE, use_container_width=True):
+                _edit(st, session, sid, v2.delete_note, who, n["id"])
+    key = v2.player_key(who)
+    text = st.text_area("Add another note" if notes else "Add a note", max_chars=v2.NOTE_MAX,
+                        key=f"dsp_{sid}_note_new_{key}_{'_'.join(n['id'] for n in notes)}",
+                        help="Saved with this strategy only. Earlier notes stay. A note never adds the player to the queue.")
+    if st.button("Add note", key=f"dsp_{sid}_note_add", icon=_icons.SAVE, disabled=not text.strip(), use_container_width=True):
+        _edit(st, session, sid, v2.add_note, who, text)
+
+
 def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> None:
     s = rec["strategy"]
     sid = s["id"]
@@ -244,9 +331,8 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
     loose = unqueued_notes(s)
     if loose:
         st.markdown("**📝 Notes on players not in this queue**")
-        for name, note in loose:
-            by = " _(saved with AMI)_" if note.get("source") == "ami_confirmed" else ""
-            st.markdown(f"- **{name}**: {note.get('text', '')}{by}")
+        for name, _note in loose:
+            st.markdown("\n".join(f"- **{name}**: {_note_line(n)}" for n in v2.notes_of(s, name)))
     other = "Another player…"
     choices = names + [n for n, _ in loose] + [other]
     who = st.selectbox("Player note for", choices, key=f"dsp_{sid}_note_who")
@@ -254,13 +340,7 @@ def _render_notes_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> 
         who = st.text_input("Player name", key=f"dsp_{sid}_note_other").strip()
     if who:
         entry = next((e for e in s["queue"] if e["name"] == who), {})
-        existing = v2.note_for(s, who, entry.get("mlbam_id")) or {}
-        text = st.text_area("Note", value=existing.get("text", ""), max_chars=v2.NOTE_MAX,
-                            key=f"dsp_{sid}_note_text_{v2.player_key(who)}",
-                            help="Saved with this strategy only. Leave empty and save to remove the note. "
-                                 "A note never adds the player to the queue.")
-        if st.button("Save note", key=f"dsp_{sid}_note_save", icon=_icons.SAVE, use_container_width=True):
-            _edit(st, session, sid, v2.set_note, who, text)
+        _render_player_notes(st, session, sid, who, v2.notes_of(s, who, entry.get("mlbam_id")))
     st.markdown("**🔬 Research findings**")
     if rec.get("new"):
         st.caption("Save the strategy first to start its research log.")
@@ -306,11 +386,17 @@ def _render_objectives_editor(st: Any, session: dict[str, Any], rec: dict[str, A
     """Research objectives saved with the strategy (owner 2026-12-08): requirements, preferences, team targets —
     the same ones AMI proposes from conversation. Applied to historical per-season production over the research
     window; a team target never excludes a single player. Kept by the strategy's own Save, like other preferences."""
+    import strategy_fit as sf
     from ami_assistant import strategy_objectives as so
 
     s = rec["strategy"]
     sid = s["id"]
     o = so.Objectives.from_prefs(s.get("preferences") or {})
+    # The fields are keyed by the saved values: after AMI (or another tab) changes an objective they show the new ones, and
+    # Apply cannot put old ones back.
+    import hashlib
+
+    ver = hashlib.sha256(repr(o.to_prefs()).encode()).hexdigest()[:8]
     with st.expander("🎯 Research objectives" + (" · set" if not o.empty() else ""), expanded=False):
         st.caption("**Requirements** exclude players · **Preferences** only change the ranking · **Team targets** are "
                    "about the whole queue (a team batting average never rules out one player). All use historical "
@@ -318,36 +404,52 @@ def _render_objectives_editor(st: Any, session: dict[str, Any], rec: dict[str, A
         c1, c2, c3 = st.columns(3)
         with c1:
             min_avg = st.number_input("Min AVG (each player)", 0.0, 0.400, float(o.requirements.get("AVG", 0.0)),
-                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_avg", help="0 = no requirement")
+                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_avg_{ver}", help="0 = no requirement")
         with c2:
             min_obp = st.number_input("Min OBP (each player)", 0.0, 0.500, float(o.requirements.get("OBP", 0.0)),
-                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_obp", help="0 = no requirement")
+                                      0.005, format="%.3f", key=f"dsp_{sid}_obj_obp_{ver}", help="0 = no requirement")
         with c3:
             min_g = st.number_input("Min games per season", 0, 162, int(o.requirements.get("G", 0)), 10,
-                                    key=f"dsp_{sid}_obj_g", help="0 = no requirement")
+                                    key=f"dsp_{sid}_obj_g_{ver}", help="0 = no requirement")
+        names = {p: f"{sf.POSITION_NAMES[p].capitalize()} ({p})" for p in sf.POSITIONS}
+        p1, p2 = st.columns(2)
+        with p1:
+            eligible = st.multiselect("Positions allowed", list(sf.POSITIONS), default=o.eligible, format_func=names.get,
+                                      key=f"dsp_{sid}_obj_elig_{ver}", placeholder="Every position",
+                                      help="For a league without some positions: players who qualify at none of these are not "
+                                           "recommended. One allowed position is enough. Empty = every position.")
+        with p2:
+            wanted = st.multiselect("Positions to prioritize", list(sf.POSITIONS), default=o.positions, format_func=names.get,
+                                    key=f"dsp_{sid}_obj_pos_{ver}", placeholder="No preference",
+                                    help="These rank higher; other allowed positions stay possible. Asking AMI for other positions "
+                                         "in one question does not change this.")
         pri = st.multiselect("Prioritize (counts double)", list(so.CATS),
-                             default=[c for c in o.prioritize if c in so.CATS], key=f"dsp_{sid}_obj_pri")
+                             default=[c for c in o.prioritize if c in so.CATS], key=f"dsp_{sid}_obj_pri_{ver}")
         keep = st.multiselect("Keep at a reasonable level", list(so.CATS),
-                              default=[c for c in o.keep if c in so.CATS], key=f"dsp_{sid}_obj_keep")
+                              default=[c for c in o.keep if c in so.CATS], key=f"dsp_{sid}_obj_keep_{ver}")
         imp = st.multiselect("Prefer players improving in", list(so.CATS),
-                             default=[c for c in o.improving if c in so.CATS], key=f"dsp_{sid}_obj_imp")
+                             default=[c for c in o.improving if c in so.CATS], key=f"dsp_{sid}_obj_imp_{ver}")
         c4, c5 = st.columns(2)
         with c4:
             reliable = st.checkbox("Prefer established players with reliable playing time", value=o.reliable,
-                                   key=f"dsp_{sid}_obj_rel")
-            balance = st.checkbox("Avoid concentrating in one category", value=o.balance, key=f"dsp_{sid}_obj_bal")
+                                   key=f"dsp_{sid}_obj_rel_{ver}")
+            balance = st.checkbox("Avoid concentrating in one category", value=o.balance, key=f"dsp_{sid}_obj_bal_{ver}")
         with c5:
             team_avg = st.number_input("Team AVG target (whole queue)", 0.0, 0.350,
                                        float(o.team_targets.get("AVG", 0.0)), 0.005, format="%.3f",
-                                       key=f"dsp_{sid}_obj_tavg", help="0 = none. Team hits ÷ team at-bats.")
+                                       key=f"dsp_{sid}_obj_tavg_{ver}", help="0 = none. Team hits ÷ team at-bats.")
             team_bal = st.checkbox("Balanced team production across categories", value=o.team_balance,
-                                   key=f"dsp_{sid}_obj_tbal")
-        if st.button("Apply objectives", key=f"dsp_{sid}_obj_btn", use_container_width=True):
+                                   key=f"dsp_{sid}_obj_tbal_{ver}")
+        # Objectives without a field here (saved with AMI) are kept, and listed below.
+        other_req = {k: v for k, v in o.requirements.items() if k not in ("AVG", "OBP", "G")}
+        other_team = {k: v for k, v in o.team_targets.items() if k != "AVG"}
+        if st.button("Apply objectives", key=f"dsp_{sid}_obj_btn", icon=_icons.PREFERENCES, use_container_width=True):
             new = so.Objectives(
-                requirements={k: v for k, v in (("AVG", min_avg), ("OBP", min_obp), ("G", float(min_g))) if v},
+                requirements={**{k: v for k, v in (("AVG", min_avg), ("OBP", min_obp), ("G", float(min_g))) if v}, **other_req},
+                positions=list(wanted), eligible=list(eligible),
                 prioritize=list(pri), keep=[c for c in keep if c not in pri], improving=list(imp),
                 reliable=bool(reliable), balance=bool(balance),
-                team_targets={"AVG": team_avg} if team_avg else {}, team_balance=bool(team_bal))
+                team_targets={**({"AVG": team_avg} if team_avg else {}), **other_team}, team_balance=bool(team_bal))
 
             def apply_obj(strategy: dict[str, Any]) -> dict[str, Any]:
                 return v2.set_preferences(strategy, new.to_prefs())
@@ -474,6 +576,7 @@ def _render_manage_tab(st: Any, session: dict[str, Any], rec: dict[str, Any]) ->
                   base_updated_at=rec["base_updated_at"], ok=f"Deleted **{s['name']}** (recoverable for 30 days)."):
             work.forget(session, sid)
             store.forget_loaded(session, sid)  # saved at the end of the run (mark_personal_change)
+            work.deselect(session, sid)  # a deleted strategy is no longer the selected one (saved at the end of the run)
         st.rerun()
 
 
@@ -496,6 +599,8 @@ def _render_trash(st: Any, session: dict[str, Any]) -> None:
                 if st.button("Restore", key=f"dsp_trash_{tid}_restore", icon=_icons.RESTORE, use_container_width=True):
                     restored = _try(st, v2.restore_from_trash, session, tid)
                     if restored:
+                        # Restoring never selects (a selection left from a deletion on another device included).
+                        work.deselect(session, restored["id"])
                         _flash(st, "success", f"Restored **{restored['name']}**.")
                         session[_NEXT_PICK_KEY] = restored["id"]
                     st.rerun()
@@ -532,6 +637,7 @@ def render_pro_strategies(st: Any, session: dict[str, Any], *, pool: Any = None)
         return
     sid = _render_chooser(st, session, saved)
     if sid:
+        _render_selection(st, session, saved, sid)
         rec = _try(st, work.open_strategy, session, sid)
         if rec:
             with st.container(border=True):

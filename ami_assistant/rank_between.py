@@ -16,7 +16,8 @@ from typing import Any
 from ami_assistant.strategy_context import StrategyProfile
 
 RANK_BETWEEN = "rank_between"
-_CUE = re.compile(r"\b(?:rank(?:ed)?\s+(?:him\s+|them\s+)?(?:higher|first|ahead|above)|(?:better|best)\s+fit|fits?\s+(?:my|the|this)\s+"
+_CUE = re.compile(r"\b(?:rank(?:ed)?\s+(?:him\s+|them\s+)?(?:higher|first|ahead|above)|"
+                  r"(?:should|would|do)\s+i\s+rank\b[^?]+\bor\b[^?]+\b(?:higher|first|ahead)|(?:better|best)\s+fit|fits?\s+(?:my|the|this)\s+"
                   r"(?:strategy|plan|build|lineup)\s+better|(?:should|would)\s+i\s+(?:prefer|take|pick|choose|draft|go with)|"
                   r"who(?:m)?\s+(?:should|would)\s+i\s+(?:rank|prefer|take|pick|choose|go with)|"
                   r"which\s+(?:one|player|of\s+(?:them|the\s+two))\s+(?:should|would|is|fits|better|helps))\b", re.I)
@@ -79,7 +80,10 @@ def _fmt(stat: str, v: float) -> str:
     return f"{v:.3f}".lstrip("0") if stat in _RATE else f"{v:.0f}"
 
 
-def rank_between(names: list[str], ds: Any, profile: StrategyProfile) -> Ranked | None:
+def rank_between(names: list[str], ds: Any, profile: StrategyProfile, *, queue: list[str] | None = None,
+                 settings: Any = None) -> Ranked | None:
+    """With a saved strategy the recommendation is strategy_fit's, like every other fit answer; without one, the player
+    who wins more of the weighted categories."""
     from ami_assistant.players import RESOLVED, resolve_player
 
     refs = []
@@ -88,7 +92,8 @@ def rank_between(names: list[str], ds: Any, profile: StrategyProfile) -> Ranked 
         if res.status != RESOLVED or res.player is None:
             return None
         refs.append(res.player)
-    lines = [_line(ds, r.player_id) for r in refs]
+    window = int(getattr(settings, "window", 0) or 3)
+    lines = [_line(ds, r.player_id, window) for r in refs]
     if any(x is None for x in lines):
         missing = [r.name for r, x in zip(refs, lines) if x is None]
         return Ranked(f"I don't have recent seasons for {', '.join(missing)} in the app's data, so I can't rank "
@@ -98,7 +103,7 @@ def rank_between(names: list[str], ds: Any, profile: StrategyProfile) -> Ranked 
     protect_avg = profile.wants("balanced") or "BA" in profile.floors
     weights = {c: (2.0 if c == "BA" and protect_avg else 1.0) for c in cats}
     score = [0.0, 0.0]
-    rows = ["| Per season (last 3) | " + refs[0].name + " | " + refs[1].name + " |", "|---|---|---|"]
+    rows = ["| Per season (last " + str(window) + ") | " + refs[0].name + " | " + refs[1].name + " |", "|---|---|---|"]
     for c in cats:
         va, vb = a[c], b[c]
         if abs(va - vb) < (0.003 if c in _RATE else 0.5):
@@ -120,6 +125,17 @@ def rank_between(names: list[str], ds: Any, profile: StrategyProfile) -> Ranked 
         winner_i = 0 if score[0] > score[1] else 1
         head = (f"**Recommendation: rank {refs[winner_i].name} higher** — wins "
                 f"{max(score):g} of {sum(weights.values()):g} weighted category points.")
+    if profile.has_strategy:
+        import strategy_fit as sf
+
+        fits = [sf.evaluate(ds, profile, queue or [], r.player_id, settings=settings) for r in refs]
+        if all(f.verdict != sf.UNKNOWN for f in fits):
+            winner_i = 0 if (not fits[0].failed, fits[0].score) >= (not fits[1].failed, fits[1].score) else 1
+            best, rest = fits[winner_i], fits[1 - winner_i]
+            why = (f"{rest.name} does not meet your requirement: {rest.failed[0]}" if rest.failed and not best.failed else
+                   f"fit {best.score} against {rest.score} of 100 for {profile.name}")
+            close = not rest.failed and best.score - rest.score < 3
+            head = f"**{'Close call — lean ' + best.name + '.' if close else 'Recommendation: rank ' + best.name + ' higher'}** — {why}."
     w, l = refs[winner_i].name, refs[1 - winner_i].name
     wl, ll = (a, b) if winner_i == 0 else (b, a)
     edges = [c for c in cats if (wl[c] < ll[c] and abs(wl[c] - ll[c]) >= (0.003 if c in _RATE else 0.5))]

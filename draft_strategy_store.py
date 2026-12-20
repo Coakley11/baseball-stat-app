@@ -368,6 +368,9 @@ def delete_strategy(session: dict[str, Any], strategy_id: str, *, confirmed: boo
 
     v2.soft_delete(session, strategy_id, confirmed=True)
     forget_loaded(session, strategy_id)
+    import draft_strategy_work as work
+
+    work.deselect(session, strategy_id)
 
 
 LOADED_KEY = "_draft_strategy_loaded"

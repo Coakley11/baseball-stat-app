@@ -99,6 +99,7 @@ class _Base(unittest.TestCase):
         self.s: dict = {"draft_queue": ["Aaron Judge", "Juan Soto"],
                         "draft_queue_plan": {"pins": [], "notes": {"juan soto": "global note"}, "moves": []}}
         work.open_strategy(self.s, "P")
+        work.select(self.s, "P")  # selected explicitly (owner 2026-12-13: opening in the editor never selects)
 
     def ask(self, q: str, page: str = PAGE, session: dict | None = None):
         return ask(q, session_state=self.s if session is None else session, active_page=page, dataset=self.ds)
@@ -223,7 +224,10 @@ class UnsavedTests(_Base):
 
     def test_a_never_saved_strategy_is_labelled_as_unsaved(self) -> None:
         work.create(self.s, "Draft Day", from_global=True)
-        a = self.ask("What players are in this strategy?").answer
+        # Owner 2026-12-13: "this strategy" is the selected one (Power-Hitting), not the one open in the editor ...
+        self.assertNotIn("Draft Day", self.ask("What players are in this strategy?").answer.split("\n")[0])
+        # ... the never-saved strategy is reached by its name.
+        a = self.ask("What players are in my Draft Day strategy?").answer
         self.assertIn("**Draft Day** hasn't been saved yet", a)
         self.assertIn("(not saved yet)", a)
         self.assertNotIn("Draft Day", str(self.stores["A"][v2.ITEM_TYPE].rows))
@@ -241,9 +245,10 @@ class DeletedStrategyTests(_Base):
         self.assertIn("You don't have a saved strategy called “speed”", answers[2])
 
     def test_a_deleted_selected_strategy_is_not_used(self) -> None:
-        v2.soft_delete({}, "P", confirmed=True)
+        v2.soft_delete({}, "P", confirmed=True)  # the selected strategy, deleted on another device
         a = self.ask("What players are in this strategy?").answer
         self.assertIn("no longer saved (it may have been deleted)", a)
+        self.assertIn("Which strategy do you mean?", a)  # never a guess (owner 2026-12-13)
         self.assertNotIn("Aaron Judge", a.split("_")[-1] if a.count("_") >= 2 else a)
         self.assertNotIn("elite power", a)
 
@@ -363,7 +368,7 @@ class ContextTests(_Base):
         self.assertIn("strategy Power-Hitting", ctx.summary())
         work.edit(self.s, "P", v2.move, "Pete Alonso", 0)
         self.assertIn("(unsaved changes)", build_ami_context(self.s, PAGE).summary())
-        self.assertNotIn("strategy", build_ami_context(self.s, "Leaderboards").summary())
+        self.assertNotIn("strategy", build_ami_context(self.s, "Home").summary())
         self.assertEqual(self.writes(), [])
 
     def test_strategy_matching_ignores_case_punctuation_and_the_word_strategy(self) -> None:

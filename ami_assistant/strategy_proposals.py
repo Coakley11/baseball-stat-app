@@ -433,7 +433,7 @@ def propose_objectives(session: MutableMapping[str, Any], question: str, dataset
     p, why = build_proposal(session, kind=OBJECTIVES, hint=hint)
     if p is None:
         return why
-    new = so.parse(question)
+    new = so.parse(_without_names(session, question))
     if new.empty() and re.search(r"\bsave\s+(?:these|those|the)\b", question, re.I):
         new = _conversation_objectives(session)
     if new.empty():
@@ -451,7 +451,7 @@ def propose_objectives(session: MutableMapping[str, Any], question: str, dataset
         window = ""
     p.objectives = merged.to_prefs()
     p.preview = merged.lines(window)
-    p.before = "; ".join(ln.replace("**", "") for ln in current.lines()) if not current.empty() else ""
+    p.before = "; ".join(f"{title}: {', '.join(items)}" for title, items in current.groups()) if not current.empty() else ""
     p.text = "; ".join(ln.replace("**", "") for ln in new.lines())
     session[PROPOSAL_KEY] = p.to_dict()
     session.pop(RESULT_KEY, None)
@@ -482,6 +482,15 @@ def _conversation_objectives(session: Mapping[str, Any]) -> Any:
     return o
 
 
+def _without_names(session: MutableMapping[str, Any], question: str) -> str:
+    """The request with saved strategies' names taken out: the "balanced" of "Good balanced lineup" is not an objective."""
+    from ami_assistant.research_coach import mask_name
+
+    for s in (_strategies(session)[0] or []) if re.search(r"prioriti|only|at least|minimum|keep|maintain|target|improv|prefer|save|want", question, re.I) else []:
+        question = mask_name(question, str(s.get("name") or ""))
+    return question
+
+
 def handle_save_request(session: MutableMapping[str, Any], question: str, dataset: Any = None) -> str | None:
     """Turn a typed save or ranking request into a pending proposal. Returns AMI's answer, or None."""
     from ami_assistant.strategy_ranking import is_ranking_request
@@ -496,7 +505,7 @@ def handle_save_request(session: MutableMapping[str, Any], question: str, datase
     selected = bool(selected_strategy(session))
     from ami_assistant import strategy_objectives as so
 
-    if so.is_objectives_request(question):
+    if so.is_objectives_request(_without_names(session, question)):
         return propose_objectives(session, question, dataset=dataset)
     if is_ranking_request(question) and not is_save_request(question, strategy_selected=selected):
         proposal, why = build_ranking_proposal(session, question, dataset)
@@ -616,7 +625,7 @@ def describe(p: Proposal) -> str:
                   "this strategy (candidates, fit, rankings, weaknesses). Or Dismiss: they stay temporary, for this "
                   "conversation only.")
     about = f" for **{p.player}**" if p.player else ""
-    replaces = f" It replaces your current note: “{p.replaces}”." if p.replaces else ""
+    replaces = " Your earlier notes on this player stay." if p.replaces else ""
     return (f"Here's the {label.lower()}{about} I'd save to **{p.strategy_name}**: “{p.text}”.{replaces} "
             f"You can edit it, then press **Save to {p.strategy_name}**, or Dismiss. Nothing is saved until you do.")
 
@@ -717,7 +726,7 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
         if p.kind == NOTE:
             if not body:
                 return done(False, "The note is empty. Nothing was saved.")
-            work.edit(session, p.strategy_id, v2.set_note, p.player, body[: v2.NOTE_MAX], source=SOURCE, actor=SOURCE)
+            work.edit(session, p.strategy_id, v2.add_note, p.player, body[: v2.NOTE_MAX], source=SOURCE, actor=SOURCE)
             what = f"note for {p.player}"
         elif p.kind == CATEGORIES:
             work.edit(session, p.strategy_id, v2.set_preferences, {"category_priorities": list(p.categories)}, actor=SOURCE)
@@ -759,7 +768,8 @@ def apply_proposal(session: MutableMapping[str, Any], proposal_id: str, *, text:
             if stored.to_prefs() != want.to_prefs():
                 return done(False, f"Saved to {p.strategy_name}, but reading it back the objectives don't match. "
                                    "Check them on Draft Strategy · PRO.", partial=True)
-            return done(True, f"Saved to {p.strategy_name} and checked: " + " ".join(stored.lines()))
+            return done(True, f"Saved to {p.strategy_name} and checked: " + "; ".join(
+                f"{title}: {', '.join(items)}" for title, items in stored.groups()) + ".")
         if p.kind == QUEUE:
             # Read the saved strategy back and report what is actually stored (2026-12-08: never report every
             # change as saved unless it is).
@@ -811,8 +821,8 @@ def verify_ops(session: MutableMapping[str, Any], strategy_id: str, ops: list[di
             problems.append(f"{op['name']} isn't pinned")
         elif kind == "unpin" and key in pins:
             problems.append(f"{op['name']} is still pinned")
-        elif kind == "note" and ((v2.note_for(stored, op["name"], None) or {}).get("text") or "") != str(op.get("text") or "")[: v2.NOTE_MAX]:
-            problems.append(f"the note on {op['name']} differs")
+        elif kind == "note" and str(op.get("text") or "")[: v2.NOTE_MAX].strip() not in {n["text"] for n in v2.notes_of(stored, op["name"])}:
+            problems.append(f"the note on {op['name']} is missing")
     if len(names) != len(set(names)):
         problems.append("a player appears twice")
     for key, idx in final_rank.items():

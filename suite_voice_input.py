@@ -105,7 +105,7 @@ def _undo(ss: Any, surface: str) -> None:
 
 def render_voice_input(container: Any, ss: Any, *, question_key: str, surface: str, page_suffix: str,
                        normalizer: Normalizer = no_change, env_name: str = "SUITE_VOICE", tone: str = "light",
-                       privacy_note: str = "") -> None:
+                       privacy_note: str = "", first_use_key: str = "") -> None:
     """The microphone control and, after speech, the word changes made plus Undo. Call it just above the question
     box. Any failure leaves typing exactly as it was."""
     if not voice_enabled(env_name):
@@ -114,7 +114,7 @@ def render_voice_input(container: Any, ss: Any, *, question_key: str, surface: s
     try:
         holder = container.container()
         with holder:
-            _component()(context=question_key, tone=tone, key=component_key, default=None,
+            _component()(context=question_key, tone=tone, note=privacy_note, key=component_key, default=None,
                          on_change=functools.partial(_on_transcript, ss, component_key, question_key, surface,
                                                      normalizer))
     except Exception as exc:
@@ -122,7 +122,7 @@ def render_voice_input(container: Any, ss: Any, *, question_key: str, surface: s
         return
     n = ss.get(notice_key(surface))
     if not (isinstance(n, dict) and n.get("question_key") == question_key and ss.get(question_key) == n.get("after")):
-        if privacy_note:
+        if privacy_note and not first_use_key:
             # Compact (owner testing 2026-12-08): the speech-service disclosure stays one tap away instead of a
             # paragraph under the microphone every time the panel opens.
             try:
@@ -133,6 +133,9 @@ def render_voice_input(container: Any, ss: Any, *, question_key: str, surface: s
     # The four stages the owner asked to be clear (2026-12-08): listening and stopping are shown by the mic button
     # itself (red dot, "Finish speaking", "Processing speech…"); this line covers transcription → edit → submit.
     holder.caption("✏️ Check the words below, fix any, then press **Ask AMI** — nothing is sent until you do.")
+    if privacy_note and first_use_key and (n.get("first_use") or not ss.get(first_use_key)):
+        n["first_use"] = ss[first_use_key] = True  # with the first spoken question of this account only
+        holder.caption(privacy_note)
     if n.get("changes"):
         holder.caption("Tidied: " + ", ".join(f"“{a}” → “{b}”" for a, b in n["changes"][:4]))
     holder.button("↩️ Undo voice text", key=f"suite_voice_undo_{surface}_{page_suffix}", on_click=_undo,

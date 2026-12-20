@@ -43,6 +43,7 @@ DS = dataset_from_yearly(_yearly(), source="test")
 
 STRATEGY_SESSION = {
     "_draft_strategy_open_id": "s1",
+    "selected_draft_strategy_id": "s1",
     "_draft_strategy_work": {"s1": {"strategy": {"name": "Good balanced lineup", "approach": "balanced",
                                                  "preferences": {"category_priorities": ["AVG", "HR", "RBI"]}}}},
 }
@@ -108,6 +109,7 @@ class StrategyProfileUsesSelectedStrategy(unittest.TestCase):
         s["_draft_strategy_work"] = {**s["_draft_strategy_work"],
                                      "s2": {"strategy": {"name": "Power bats", "approach": "best_available"}}}
         s["_draft_strategy_open_id"] = "s2"
+        s["selected_draft_strategy_id"] = "s2"  # "Make this my selected strategy"
         p = strategy_profile(s)
         self.assertEqual(p.name, "Power bats")
         self.assertIn("power", p.objectives)

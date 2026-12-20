@@ -11130,9 +11130,13 @@ def _render_player_action_button_row(
 
     on_comparison_page = normalize_page_key(st.session_state.get("active_page") or "") == "Comparison Tool"
 
+    import strategy_player_ui
+
+    _saved_strategies = bool(strategy_player_ui.strategies(st.session_state))
     primary = []
     if show_queue:
-        primary.append(("Add to Queue", "Queue player", "add_draft_queue"))
+        # The same action for everyone; with saved strategies as a second destination its name says which queue it is.
+        primary.append(("Add to Global Queue" if _saved_strategies else "Add to Queue", "Queue player", "add_draft_queue"))
     if show_comparison and not on_comparison_page:
         primary.append((page_option_label("Comparison Tool"), "Send to Comparison Tool", "send_comparison"))
     if show_trend:
@@ -11151,6 +11155,9 @@ def _render_player_action_button_row(
                     on_click=_on_player_action_click,
                     kwargs={**kwargs_base, "action": action},
                 )
+    if _saved_strategies:
+        strategy_player_ui.render_player(st, st.session_state, display, key=f"plr_act_{act_suffix}", yearly=yearly_df,
+                                         icon=_icons.ADD_TO_QUEUE, current=is_active_current_player(display))
 
     secondary = []
     try:
@@ -11310,6 +11317,9 @@ def compact_player_action_center(
         st.info("No players in this section for actions.")
         return None
 
+    import strategy_player_ui
+
+    strategy_player_ui.render_list(st, st.session_state, ctx, key=key, yearly=yearly_df)
     st.caption(
         "Open Player Actions to **Add to Watchlist**, **Add to Draft Queue**, **Send to Comparison**, "
         "**Send to Trend**, **Simulate Draft Pick**, draft, trade, or view a projection breakdown."
@@ -11783,6 +11793,10 @@ def render_contextual_player_actions(
         draft_ok = False
     act_id = _qa_key_suffix(f"{key_prefix}|{player_name}")
     flow_key_prefix = f"ctx_{act_id}"
+    if active_current:
+        import strategy_player_ui
+
+        strategy_player_ui.render_list(st, st.session_state, [player_name], key=flow_key_prefix, yearly=yearly_df)
     with st.popover(f"Actions: {player_name}", icon=_icons.PLAYER_ACTIONS):
         st.caption("Active/current player" if active_current else "Historical/inactive player")
         _render_player_action_button_row(
@@ -17395,6 +17409,9 @@ elif active_page == "Leaderboards":
     st.divider()
     leaderboard_table = format_display_table(clean_ui_columns(leaderboard_display), count_cols=["R", "AB", "H", "2B", "3B", "HR", "RBI", "SB", "BB"], rate_cols=["BA", "OBP", "SLG", "OPS"], score_cols=["Score"])
     render_output_table(leaderboard_table, key="leaderboards", file_name="leaderboards.csv", pin_columns=("Player",))
+    if not leaderboard_display.empty:
+        compact_player_action_center(leaderboard_display["Player"].dropna().astype(str).tolist()[:50], key="leaderboards_player_actions",
+                                     label="Actions for Leaderboard Players")
     _lb_xfer_df = (
         leaderboard.sort_values(sort_stat_leaders, ascending=False).head(top_n_leaders)
         if not leaderboard.empty
@@ -20261,14 +20278,18 @@ elif active_page == "Draft Assistant Simulator":
                         "then return here to exclude drafted players."
                     )
                 else:
-                    assistant_team_names = sorted(
-                        draft_room_table_for_assistant["Team"].dropna().astype(str).unique().tolist()
-                    )
+                    from draft_room_state import _simulator_team_names
+
+                    assistant_team_names = list(dict.fromkeys(
+                        draft_room_table_for_assistant["Team"].dropna().astype(str).tolist()
+                        + (_simulator_team_names(st.session_state)
+                           if str(st.session_state.get("room_team_names") or "").strip() else [])
+                    ))
                     if not assistant_team_names:
                         assistant_team_names = [st.session_state.get("room_your_team", "My Team")]
                     st.caption(
-                        "Excluding drafted players from the Draft Room Simulator board. "
-                        "Open starter slots and category needs still score recommendations."
+                        f"Using your **Draft Room Simulator** board: all {len(draft_room_table_for_assistant)} drafted "
+                        "players are excluded, whichever team has them. Your official league is not affected."
                     )
             else:
                 if board_has_players:
@@ -20291,6 +20312,12 @@ elif active_page == "Draft Assistant Simulator":
             if default_team_name not in assistant_team_names and assistant_team_names:
                 default_team_name = assistant_team_names[0]
             assistant_my_team_name = default_team_name
+            if _da_context_mode == "simulator_board":
+                # The team chosen in the Simulator's League setup, also before its first pick (and never a Shared
+                # Draft team from another room).
+                from fantasy_context_source import effective_team_name
+
+                assistant_my_team_name = effective_team_name(st.session_state) or default_team_name
 
             _da_highlight = st.session_state.get("pending_draft_assistant_player")
             if _da_highlight:
@@ -20674,6 +20701,7 @@ elif active_page == "Draft Assistant Simulator":
                     if not st.session_state.get("da_position_needs_overridden"):
                         if (
                             _pos_widget_key not in st.session_state
+                            or list(st.session_state.get(_pos_widget_key) or []) != _auto_pos
                             or st.session_state.get("da_position_needs_auto_sig") != tuple(_auto_pos)
                         ):
                             st.session_state[_pos_widget_key] = _auto_pos
@@ -20687,11 +20715,15 @@ elif active_page == "Draft Assistant Simulator":
                         "Positions to prioritize",
                         _pos_options,
                         key=_pos_widget_key,
-                        help="Auto-filled from open required slots. Changing this keeps your override.",
+                        help="Automatic positions raise those players in the list. Positions you choose yourself "
+                             "limit the recommendations to them. Clear the box for every position.",
                         on_change=_mark_position_override,
                     )
-                    if st.session_state.get("da_position_needs_overridden"):
-                        st.caption("Your own position choices · Restore automatic priorities below to recalculate.")
+                    if st.session_state.get("da_position_needs_overridden") and needed_positions:
+                        st.caption(f"Your choice: only players who qualify at **{', '.join(needed_positions)}** are "
+                                   "recommended. Clear the box for every position, or restore automatic priorities below.")
+                    elif st.session_state.get("da_position_needs_overridden"):
+                        st.caption("Your choice: every position. Restore automatic priorities below to use open slots again.")
                     elif not _auto_pos:
                         st.caption("No required open slots in this context. Choose positions to prioritize if you like.")
             with r2:
@@ -20733,9 +20765,17 @@ elif active_page == "Draft Assistant Simulator":
                     unfilled_hitter_slots=_unfilled_hitters,
                     draft_complete=bool(getattr(_draft_ctx, "draft_complete", False)),
                 )
-                for _weak in auto_category_needs or []:
-                    if _weak in _auto_priorities and _auto_priorities[_weak] == "Low":
-                        _auto_priorities[_weak] = "Medium"
+                # Against the teams in this draft or league when their players are known; the player pool otherwise.
+                from team_category_standing import PRIORITY as _STANDING_PRIORITY, split_teams, standings
+
+                _my_players, _rivals = split_teams(draft_room_table_for_assistant, draft_df, assistant_my_team_name)
+                _da_standings = [] if _da_context_mode == "none" or getattr(_draft_ctx, "draft_complete", False) else standings(_my_players, _rivals, _cat_labels)
+                if _da_standings:
+                    _auto_priorities.update({s.label: _STANDING_PRIORITY[s.level] for s in _da_standings})
+                else:
+                    for _weak in auto_category_needs or []:
+                        if _weak in _auto_priorities and _auto_priorities[_weak] == "Low":
+                            _auto_priorities[_weak] = "Medium"
                 _priority_overrides = dict(st.session_state.get("da_category_priority_overrides") or {})
                 _effective_priorities = merge_category_priorities(_auto_priorities, _priority_overrides)
 
@@ -20813,7 +20853,7 @@ elif active_page == "Draft Assistant Simulator":
                     # Positions too: clearing the override lets the next run refill them automatically.
                     from draft_assistant_slots import POSITION_OVERRIDE_KEY, POSITION_WIDGET_KEY
 
-                    st.session_state.pop(POSITION_OVERRIDE_KEY, None)
+                    st.session_state[POSITION_OVERRIDE_KEY] = False  # removed, it would come back with the saved page state
                     st.session_state.pop(POSITION_WIDGET_KEY, None)
                     st.session_state["_da_restore_category_priorities"] = True
                     st.rerun()
@@ -20829,6 +20869,23 @@ elif active_page == "Draft Assistant Simulator":
                 )
             except ImportError:
                 pass
+
+        if _da_standings:
+            from team_category_standing import points_per_player, summary_lines
+
+            with st.container(border=True, key="da_team_standing"):
+                st.markdown(f"**{assistant_my_team_name} compared with the other {len(_rivals)} "
+                            f"team{'s' if len(_rivals) != 1 else ''}**")
+                st.markdown("  \n".join(summary_lines(_da_standings, players=len(_my_players))))
+                if "point" in str(draft_format).lower():
+                    from fantasy_settings_context import effective_fantasy_settings
+
+                    _weights = dict(effective_fantasy_settings(st.session_state).points_weights or {})
+                    _mine_pts = points_per_player(_my_players, _weights) if _weights else None
+                    _their_pts = [p for p in (points_per_player(f, _weights) for f in _rivals.values()) if p is not None] if _weights else []
+                    st.caption("In a Points league only total points count; the categories describe how your team scores them."
+                               + (f" Projected points per player: {_mine_pts:.0f}, other teams {sum(_their_pts) / len(_their_pts):.0f}."
+                                  if _mine_pts is not None and _their_pts else ""))
 
         init_state_once("sync_draft_assistant_position_needs", False)
 
@@ -21075,6 +21132,14 @@ elif active_page == "Draft Assistant Simulator":
             st.session_state.pop("_draft_assistant_rec_unavailable", None)
         except Exception:
             pass
+
+        # Positions the user chose limit the recommendations; automatic ones only raise the score.
+        from draft_assistant_slots import limit_to_positions, manual_positions
+
+        _only_positions = manual_positions(st.session_state, needed_positions)
+        available = limit_to_positions(available, _only_positions)
+        if _only_positions and available.empty:
+            st.info(f"No available player qualifies at {', '.join(_only_positions)}. Clear the position choice to see everyone.")
 
         if "Expected Fantasy Value" in available.columns:
             best_value = available.sort_values("Expected Fantasy Value", ascending=False).head(1).copy()
@@ -21554,7 +21619,9 @@ elif active_page == "Draft Room Simulator":
         style_key="fantasy_draft_projection_style",
         format_key="room_format",
     )
-    st.caption("Use **League setup** first, then **Board** to log picks. **Draft Assistant** reads this board automatically.")
+    from fantasy_context_source import simulator_usage_note
+
+    st.caption(simulator_usage_note(st.session_state))
 
     if developer_mode_enabled():
         try:
@@ -32365,6 +32432,9 @@ elif active_page == "ML Predictions":
                     )
                     if selected_ml_row is not None:
                         st.success(make_ml_prediction_summary(selected_ml_row, _ml_insight_stat_from_sort(ml_sort_by)))
+                    if "Player" in ml_display.columns:
+                        compact_player_action_center(ml_display["Player"].dropna().astype(str).tolist()[:50], key="ml_player_actions",
+                                                     label="Actions for Projected Players")
 
                 if _ml_diag_ok:  # E3: age curve and feature importance are Pro diagnostics
                     with st.expander("Show age curve details", expanded=False):

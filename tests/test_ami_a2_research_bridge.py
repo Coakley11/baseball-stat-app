@@ -57,6 +57,7 @@ class _Base(unittest.TestCase):
                 b.writes.clear()
         self.s: dict = {}
         work.open_strategy(self.s, "SL")
+        work.select(self.s, "SL")  # selected explicitly (owner 2026-12-13: opening in the editor never selects)
 
     def ask(self, q: str, page: str = COMPARE_PAGE, session: dict | None = None, **kw):
         return ask(q, session_state=self.s if session is None else session, active_page=page, dataset=self.ds, **kw)
@@ -89,10 +90,13 @@ class MembershipOnResearchAnswers(_Base):
         self.assertNotIn("strategy:", a.split("\n")[-1].lower())
         self.assertNotIn("In your", a)
 
-    def test_only_one_saved_strategy_counts_as_selected(self) -> None:
+    def test_only_one_saved_strategy_is_not_assumed_selected(self) -> None:
+        # Owner 2026-12-13: with no selected strategy nothing is evaluated, even when only one is saved.
         self.stores["A"][v2.ITEM_TYPE].rows.pop("SP")
         a = self.ask("Compare Aaron Judge and Juan Soto", session={}).answer
-        self.assertIn("In your **Sluggers** strategy", a)
+        self.assertNotIn("In your **Sluggers** strategy", a)
+        self.assertIn("In your **Sluggers** strategy", self.ask("Compare Aaron Judge and Juan Soto",
+                                                                  session={work.SELECTED_KEY: "SL"}).answer)
 
     def test_unsaved_editor_changes_are_labelled_and_the_saved_order_is_used(self) -> None:
         rec = self.s[work.WORK_KEY]["SL"]
@@ -151,6 +155,7 @@ class SafetyRules(_Base):
         self.account = "B"
         s: dict = {}
         work.open_strategy(s, "X")
+        work.select(s, "X")
         a = self.ask("Compare Aaron Judge and Juan Soto", session=s).answer
         self.assertIn("Barry Secret", a)
         self.assertNotIn("Sluggers", a)
@@ -197,7 +202,7 @@ class ResearchContextLine(_Base):
         for page in (TREND_PAGE, VALUE_PAGE, HIST_PAGE, "Fantasy Sleepers & Busts"):
             ctx = build_ami_context(self.s, page)
             self.assertIn("strategy Sluggers", ctx.summary(), page)
-        self.assertNotIn("strategy", build_ami_context(self.s, "Leaderboards").summary())
+        self.assertNotIn("strategy", build_ami_context(self.s, "Home").summary())
         self.assertEqual(build_ami_context({}, TREND_PAGE).strategy, {})
         self.assertEqual(self.writes(), [])
 

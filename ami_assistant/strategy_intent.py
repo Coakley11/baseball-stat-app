@@ -248,8 +248,9 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
         # 2026-12-08: "Add a note … because he's balanced" with no strategies answered "I can't add a waiver player").
         return StrategyRequest("no_strategies", None, "")
     live_ids = {str(s.get("id")) for s in strategies}
-    if selected and selected not in live_ids:
-        return None  # the open strategy was deleted elsewhere or never saved: the existing reader labels that
+    from ami_assistant.tools import strategy as ts
+
+    selected = str(ts._open_id(session, strategies) or "")  # "" when the selection no longer exists
     # While coaching, its own follow-ups ("add the top five", "show me more candidates", "status") stay with it.
     if re.search(r"\b(?:candidates|top (?:\d+|two|three|four|five|ten)|show (?:me )?more|status|coaching|goal)\b", q, re.I):
         try:
@@ -280,9 +281,7 @@ def classify(question: str, session: Mapping[str, Any], conv: Any, page: str) ->
         strategy, how = by_id[working], "conversation"
     elif selected in by_id:
         strategy, how = by_id[selected], "selected"
-    elif len(strategies) == 1:
-        strategy, how = strategies[0], "only"
-    else:
+    else:  # no valid selection: never a guess (owner 2026-12-13)
         strategy, how = None, ""
 
     generic = bool(_GENERIC_STRATEGY.search(q) or _STRATEGY_QUEUE.search(q))
@@ -762,7 +761,7 @@ def plan_edits(question: str, strategy: dict[str, Any], dataset: Any, focus: str
                 plan.note_needs_reason = who
         import draft_strategy_v2 as v2
 
-        same = who and note_text and ((v2.note_for(sim, who, None) or {}).get("text") or "") == note_text[:500]
+        same = who and note_text and note_text[:500].strip() in {n["text"] for n in v2.notes_of(sim, who)}
         if same:
             plan.problems.append(f"{who} already has that note.")
         elif who and note_text and not plan.note_needs_reason:
@@ -791,9 +790,9 @@ def describe_ops(ops: list[dict[str, Any]], before: dict[str, Any]) -> list[str]
         elif kind == "remove":
             lines.append(f"Remove **{name}** from the ranked queue")
         elif kind == "note":
-            old = (v2.note_for(before, name, None) or {}).get("text")
-            repl = f" (replaces your current note: “{old}”)" if old else ""
-            lines.append(f"Add the note on **{name}**, in your words: “{op['text']}”{repl}")
+            kept = len(v2.notes_of(before, name))
+            also = " (your earlier note stays)" if kept == 1 else f" (your {kept} earlier notes stay)" if kept else ""
+            lines.append(f"Add the note on **{name}**, in your words: “{op['text']}”{also}")
     return lines
 
 

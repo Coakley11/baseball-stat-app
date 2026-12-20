@@ -30,6 +30,39 @@ from draft_strategy_store import StrategyError
 WORK_KEY = "_draft_strategy_work"     # {strategy_id: {"strategy", "base_revision", "base_updated_at", "dirty", "new"}}
 OPEN_KEY = "_draft_strategy_open_id"  # the strategy shown in the editor
 SESSION_KEYS = (WORK_KEY, OPEN_KEY)
+# The strategy the whole app evaluates (AMI, ★ fit indicators, Recommended targets, the default "Add to" target).
+# Saved with the account (baseball_persistent_state._WORKFLOW_KEYS). Only ``select`` changes it: opening, editing or
+# saving another strategy in the editor never does (owner 2026-12-13).
+SELECTED_KEY = "selected_draft_strategy_id"
+
+
+def selected_id(session: Any, live_ids: Any = None) -> str:
+    """The selected strategy's id; "" when none is selected or (given ``live_ids``) it no longer exists. Never the
+    strategy open in the editor and never a guess: with no valid selection the app evaluates no strategy and AMI asks
+    which one (owner 2026-12-13)."""
+    sid = str(session.get(SELECTED_KEY) or "")
+    return sid if sid and (live_ids is None or sid in live_ids) else ""
+
+
+def select(session: Any, strategy_id: str) -> None:
+    """The explicit choice of the strategy the app evaluates."""
+    session[SELECTED_KEY] = str(strategy_id)
+
+
+def deselect(session: Any, strategy_id: str) -> bool:
+    """A deleted strategy stops being the selected one at once (and a strategy restored from Recently deleted is not
+    selected again). The key is set to "", not removed, so the workspace save writes the empty selection over the
+    stored one (the cloud save merges onto the stored record). Marks the workspace for the end-of-run save."""
+    if not strategy_id or str(session.get(SELECTED_KEY) or "") != str(strategy_id):
+        return False
+    session[SELECTED_KEY] = ""
+    try:
+        from draft_queue_modes import mark_personal_change
+
+        mark_personal_change(session)
+    except ImportError:
+        pass
+    return True
 
 
 def _work(session: dict[str, Any]) -> dict[str, dict[str, Any]]:
