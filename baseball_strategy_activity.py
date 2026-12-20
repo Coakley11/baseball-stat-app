@@ -101,20 +101,18 @@ def report_strategy_saved(session: Any, before: dict[str, Any] | None, after: di
         event = {"created": "strategy_created", "renamed": "strategy_updated", "players": "strategy_updated",
                  "objectives": "strategy_updated"}.get(reason, "")
         from baseball_activity import _record
+        from baseball_resume_card import write_card
+        from suite_deep_links import build_resume_action_url
 
         metrics = {"strategy_id": sid, "strategy_name": f["name"], "player_count": f["players"],
                    "approach": f["approach"], "league_name": f["league"], "change": reason or "edit",
-                   "cc_card_kind": "continue", "workstream": "baseball_strategy"}
+                   "cc_card_kind": "activity", "workstream": "baseball_strategy"}
+        # The card first (updated in place), then the history line with no card of its own.
+        write_card(resume_key(sid), title, subtitle,
+                   build_resume_action_url("baseball", resume_key=resume_key(sid), page=PAGE, metrics=metrics))
         if event:
             _record(event, page=PAGE, metrics=metrics,
-                    summary=f"Draft Strategy {'created' if reason == 'created' else 'updated'} — {f['name']}",
-                    resume_key=resume_key(sid), resume_title=title, resume_subtitle=subtitle)
-        else:  # the card only
-            from suite_storage_supabase import upsert_resume_item
-            from suite_deep_links import build_resume_action_url
-
-            upsert_resume_item("baseball", resume_key(sid), title=title, subtitle=subtitle,
-                               action_url=build_resume_action_url("baseball", resume_key=resume_key(sid), page=PAGE, metrics=metrics))
+                    summary=f"Draft Strategy {'created' if reason == 'created' else 'updated'} — {f['name']}")
         marks[sid] = now
         return event or "card"
     except Exception:
@@ -130,12 +128,12 @@ def report_strategy_deleted(session: Any, strategy: dict[str, Any] | None) -> No
         sid = str(strategy["id"])
         f = _facts(strategy)
         from baseball_activity import _record
-        from suite_activity_client import invalidate_resume_item
+        from baseball_resume_card import retire_card
 
         _record("strategy_deleted", page=PAGE,
                 metrics={"strategy_id": sid, "strategy_name": f["name"], "cc_card_kind": "activity", "workstream": "baseball_strategy"},
                 summary=f"Draft Strategy deleted — {f['name']}")
-        invalidate_resume_item("baseball", resume_key(sid))
+        retire_card(resume_key(sid))
         marks = ses.get(MARK_KEY)
         if isinstance(marks, dict):
             marks.pop(sid, None)
@@ -159,19 +157,19 @@ def sync_queue_activity(session: Any, queue: list[str]) -> str:
             return ""
         if n == 0:
             ses[QUEUE_KEY] = {"n": 0, "t": _now()}
-            from suite_activity_client import invalidate_resume_item
+            from baseball_resume_card import retire_card
 
-            invalidate_resume_item("baseball", QUEUE_RESUME_KEY)
+            retire_card(QUEUE_RESUME_KEY)
             return "invalidate"
         if abs(n - last) < QUEUE_STEP and last != 0:
             return ""
         ses[QUEUE_KEY] = {"n": n, "t": _now()}
         from baseball_activity import _record
 
-        _record("queue_updated", page=PAGE, metrics={"player_count": n, "previous_count": last, "cc_card_kind": "continue",
+        _write_queue_card(n)
+        _record("queue_updated", page=PAGE, metrics={"player_count": n, "previous_count": last, "cc_card_kind": "activity",
                                                     "workstream": "baseball_strategy"},
-                summary=f"Global Queue now has {n} players", resume_key=QUEUE_RESUME_KEY,
-                resume_title="Continue Global Queue", resume_subtitle=f"{n} player{'s' if n != 1 else ''} queued")
+                summary=f"Global Queue now has {n} players")
         return "event"
     except Exception:
         return ""
@@ -179,12 +177,11 @@ def sync_queue_activity(session: Any, queue: list[str]) -> str:
 
 def _write_queue_card(n: int) -> str:
     try:
+        from baseball_resume_card import write_card
         from suite_deep_links import build_resume_action_url
-        from suite_storage_supabase import upsert_resume_item
 
-        upsert_resume_item("baseball", QUEUE_RESUME_KEY, title="Continue Global Queue",
-                           subtitle=f"{n} player{'s' if n != 1 else ''} queued",
-                           action_url=build_resume_action_url("baseball", resume_key=QUEUE_RESUME_KEY, page=PAGE, metrics={}))
+        write_card(QUEUE_RESUME_KEY, "Continue Global Queue", f"{n} player{'s' if n != 1 else ''} queued",
+                   build_resume_action_url("baseball", resume_key=QUEUE_RESUME_KEY, page=PAGE, metrics={}))
         return "card"
     except Exception:
         return ""

@@ -21,9 +21,10 @@ class _Capture:
         self._p = [
             mock.patch.object(A, "_cloud_account", return_value=True),
             mock.patch("baseball_activity._record", side_effect=lambda ev, **kw: self.events.append((ev, kw))),
-            mock.patch("suite_storage_supabase.upsert_resume_item",
-                       side_effect=lambda app, key, **kw: self.cards.append((key, kw.get("title"), kw.get("subtitle")))),
-            mock.patch("suite_activity_client.invalidate_resume_item", side_effect=lambda app, key: self.invalid.append(key)),
+            mock.patch("baseball_resume_card.write_card",
+                       side_effect=lambda key, title, subtitle="", action_url="": self.cards.append((key, title, subtitle)) or "updated"),
+            mock.patch("baseball_resume_card.retire_card", side_effect=lambda key: self.invalid.append(key) or 1),
+            mock.patch("suite_deep_links.build_resume_action_url", return_value="https://example.test/?x=1"),
         ]
         for p in self._p:
             p.start()
@@ -49,11 +50,12 @@ class StrategyActivityTests(unittest.TestCase):
             A.report_strategy_saved(ses, None, _strategy())
         self.assertEqual([e for e, _ in c.events], ["strategy_created"])
         kw = c.events[0][1]
-        self.assertEqual(kw["resume_key"], "bb:strategy:s1")
-        self.assertEqual(kw["resume_title"], "Continue Draft Strategy")
-        self.assertIn("Power bats", kw["resume_subtitle"])
-        self.assertIn("2 players", kw["resume_subtitle"])
-        self.assertNotIn("Judge", str(kw))  # names of players are not reported
+        self.assertNotIn("resume_key", kw)  # the history line has no card of its own
+        key, title, subtitle = c.cards[0]
+        self.assertEqual((key, title), ("bb:strategy:s1", "Continue Draft Strategy"))
+        self.assertIn("Power bats", subtitle)
+        self.assertIn("2 players", subtitle)
+        self.assertNotIn("Judge", str(kw) + subtitle)  # names of players are not reported
 
     def test_meaningful_changes_are_history_and_small_edits_wait(self) -> None:
         ses: dict = {}
@@ -67,7 +69,7 @@ class StrategyActivityTests(unittest.TestCase):
             self.clock[0] += 60
             A.report_strategy_saved(ses, base, {**base, "notes": "y"})  # nothing meaningful, after the gap: card only
         self.assertEqual([e for e, _ in c.events], ["strategy_created", "strategy_updated"])
-        self.assertEqual(len(c.cards), 1)
+        self.assertEqual(len(c.cards), 3)  # created, players changed, and the later small edit; the one inside the gap waited
 
     def test_objective_and_name_changes_count(self) -> None:
         a, b = _strategy(), _strategy(prefs={"obj_min_avg": 0.26})
