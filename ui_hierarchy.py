@@ -60,6 +60,13 @@ U1_CSS = """<style>
   display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.8rem; color: #28507a; }
 .u1-person .u1-pname { font-size: 0.88rem; font-weight: 600; color: #0b2540; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .u1-person .u1-ppos { line-height: 1.1; }
+.u1-sec { display: flex; align-items: center; gap: 8px; font-size: 1.12rem; font-weight: 800; color: #0b2540; margin: 0 0 0.45rem 0; }
+.u1-sec .u1-sec-ic { display: inline-flex; width: 30px; height: 30px; align-items: center; justify-content: center; border-radius: 8px; background: #eef3f8; font-size: 1.05rem; }
+.u1-chip.lg { font-size: 0.92rem; font-weight: 700; padding: 5px 12px; }
+.u1-callout { margin: 0.5rem 0 0.2rem 0; padding: 9px 14px; border-radius: 10px; background: #fff7e8; border-left: 4px solid #e0a030; color: #5a3b00; font-size: 0.95rem; }
+.u1-callout b { color: #3d2800; }
+.u1-avw { position: relative; display: inline-block; width: 34px; height: 34px; flex: 0 0 auto; }
+.u1-avw .u1-av { position: absolute; inset: 0; }
 .u1-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.2rem 0 0.5rem 0; }
 .u1-chip { font-size: 0.82rem; padding: 3px 9px; border-radius: 999px; background: #eef3f8; color: #28507a; }
 .u1-chip.good { background: #e6f4ec; color: #1f6b42; } .u1-chip.warn { background: #fff1dc; color: #8a5300; }
@@ -245,9 +252,10 @@ def ranked_list(st: Any, rows: Sequence[dict[str, Any]], *, start: int = 1) -> N
         st.markdown(f'<div class="u1-ranks">{"".join(items)}</div>', unsafe_allow_html=True)
 
 
-def chips(st: Any, items: Iterable[tuple[str, str]]) -> None:
-    """Small labelled chips: (text, tone) with tone "" | "good" | "warn"."""
-    parts = "".join(f'<span class="u1-chip{(" " + t) if t in ("good", "warn") else ""}">{esc(x)}</span>' for x, t in items)
+def chips(st: Any, items: Iterable[tuple[str, str]], *, large: bool = False) -> None:
+    """Small labelled chips: (text, tone) with tone "" | "good" | "warn". large=True gives them more emphasis."""
+    size = " lg" if large else ""
+    parts = "".join(f'<span class="u1-chip{(" " + t) if t in ("good", "warn") else ""}{size}">{esc(x)}</span>' for x, t in items)
     if parts:
         st.markdown(f'<div class="u1-chips">{parts}</div>', unsafe_allow_html=True)
 
@@ -274,13 +282,27 @@ def people_rows(st: Any, people: Iterable[dict[str, Any]]) -> None:
         name = str(p.get("name") or "")
         initials = "".join(w[0] for w in name.split()[:2]).upper() or "?"
         photo = str(p.get("photo") or "")
-        av = (f'<img class="u1-av" src="{esc(photo)}" alt="" loading="lazy">' if photo.startswith("https://")
+        # Initials sit underneath the photo: a missing or failed photo simply shows them.
+        av = (f'<span class="u1-avw"><span class="u1-av">{esc(initials)}</span>'
+              f'<img class="u1-av" src="{esc(photo)}" alt="" loading="lazy"></span>' if photo.startswith("https://")
               else f'<span class="u1-av">{esc(initials)}</span>')
         pos = "".join(f'<span class="u1-pos">{esc(x)}</span>' for x in (p.get("positions") or []))
         items.append(f'<div class="u1-person">{av}<div style="min-width:0"><div class="u1-pname">{esc(name)}</div>'
                      f'<div class="u1-ppos">{pos}</div></div></div>')
     if items:
         st.markdown(f'<div class="u1-people">{"".join(items)}</div>', unsafe_allow_html=True)
+
+
+def section_heading(st: Any, icon: str, title: str, *, suffix: str = "") -> None:
+    """A card's main heading: a small icon tile and a prominent title (optional muted suffix)."""
+    tail = f' <span style="font-weight:600;color:#5a6f82;font-size:0.9rem">{esc(suffix)}</span>' if suffix else ""
+    st.markdown(f'<div class="u1-sec"><span class="u1-sec-ic">{esc(icon)}</span><span>{esc(title)}{tail}</span></div>',
+                unsafe_allow_html=True)
+
+
+def callout(st: Any, label: str, text: str) -> None:
+    """One highlighted line, e.g. the draft priorities."""
+    st.markdown(f'<div class="u1-callout"><b>{esc(label)}</b> {esc(text)}</div>', unsafe_allow_html=True)
 
 
 def section_label(st: Any, text: str, *, feature: str = "") -> None:

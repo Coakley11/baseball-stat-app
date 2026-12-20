@@ -111,9 +111,10 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
         eff = None
     ctx = store.current_draft_context(session)
     with st.container(border=True):
-        st.markdown("**Your draft settings**")
+        import ui_hierarchy as u1
+
+        u1.section_heading(st, "⚙️", "Your draft settings")
         if eff is not None:
-            import ui_hierarchy as u1
 
             where = {"official": "Active league", "temporary": "Temporary Simulator draft"}.get(eff.source, "App settings")
             u1.identity_banner(st, "🏟️", eff.league_name or eff.source_label, tag=where,
@@ -121,8 +122,7 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
                                       f"{eff.rounds} rounds" if eff.rounds else ""])
             left, right = st.columns(2)
             with left:
-                u1.kv_grid(st, [("📊 Scoring", (f"{eff.scoring_format} · points" if eff.is_points and "point" not in str(eff.scoring_format).lower() else str(eff.scoring_format))),
-                                ("👥 Teams", eff.team_count or ""), ("🔁 Rounds", eff.rounds or "")])
+                u1.kv_grid(st, [("📊 Scoring", _scoring_label(eff))])
             with right:
                 u1.kv_grid(st, [("🗓️ Projection window", f"{eff.projection_window} seasons"),
                                 ("🔮 Projection style", eff.projection_style)])
@@ -158,6 +158,14 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
             args=(session,),
             help="Saved with each new strategy so you remember how it was built.",
         )
+
+
+def _scoring_label(eff: Any) -> str:
+    """The scoring format as the league has it; "points" is added only when the label does not already say so."""
+    fmt = str(getattr(eff, "scoring_format", "") or "").strip()
+    if getattr(eff, "is_points", False):
+        return fmt if "point" in fmt.lower() else (f"{fmt} · points" if fmt else "Points")
+    return fmt or "Categories"
 
 
 def _approach_changed(session: dict[str, Any]) -> None:
@@ -200,7 +208,9 @@ def _render_queue(st: Any, session: dict[str, Any], *, drafted: set[str] | None 
     except ImportError:
         draft_marks = {}
     with st.container(border=True):
-        st.markdown(f"**Global Queue** · {len(queue)} player{'s' if len(queue) != 1 else ''}")
+        import ui_hierarchy as u1
+
+        u1.section_heading(st, "⭐", "Global Queue", suffix=f"{len(queue)} player{'s' if len(queue) != 1 else ''}")
         st.caption("Your general-purpose queue (free). Pro strategies below each keep their own queue; "
                    "they only meet this one when you copy or replace on purpose.")
         loaded = loaded_strategy_state(session, queue)
@@ -283,9 +293,9 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
     except Exception:
         rows = []
     with st.container(border=True, key="draft_strategy_team"):
-        st.markdown("**Your team and needs**")
+        u1.section_heading(st, "📈", "Your team and needs")
         needs = profile["position_needs"]
-        u1.identity_banner(st, "🧢", profile["team"] or "No team selected", tag=profile["fantasy_format"],
+        u1.identity_banner(st, "🧢", profile["team"] or "No team selected",
                            pills=[f"{len(profile['roster'])} drafted",
                                   ("Open: " + ", ".join(needs)) if needs else "No open required slot"])
         if profile["roster"]:
@@ -300,17 +310,17 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
                     with col:
                         u1.section_label(st, title)
                         if some:
-                            u1.chips(st, [(f"{mark} {r.sentence}", tone) for r in some])
+                            u1.chips(st, [(f"{mark} {r.sentence}", tone) for r in some], large=True)
                         else:
                             st.caption("None yet")
             even = [r.label for r in rows if r not in weak and r not in strong]
             if even:
                 st.caption("About even: " + ", ".join(even) + ".")
             if weak:
-                st.markdown("**To improve:** look for " + " and ".join(r.label for r in weak[:2]) + ".")
+                u1.callout(st, "Draft priorities:", "look for " + " and ".join(r.label for r in weak[:2]) + ".")
         elif profile["category_needs"]:
             u1.section_label(st, "Weak for the player pool")
-            u1.chips(st, [(f"⚠️ {c['label']} ({c['level'].lower()})", "warn") for c in profile["category_needs"]])
+            u1.chips(st, [(f"⚠️ {c['label']} ({c['level'].lower()})", "warn") for c in profile["category_needs"]], large=True)
         elif not profile["roster"]:
             st.caption("Strengths and weaknesses appear once your team has drafted players.")
 
@@ -331,7 +341,7 @@ def _roster_people(names: list[str], pool: Any) -> list[dict[str, Any]]:
             from player_photos import mlb_headshot_url, resolve_mlbam_id
 
             pid, _src = resolve_mlbam_id(full_name=n, use_api=False)
-            photo = mlb_headshot_url(pid, size=80) or ""
+            photo = (mlb_headshot_url(pid, size=80) or "").replace("d_people:generic:headshot:83:current.png/", "")  # no generic stand-in: initials show instead
         except Exception:
             photo = ""
         pos = pos_by_name.get(n, "")
@@ -387,7 +397,9 @@ def _render_targets(st: Any, session: dict[str, Any], pool: Any, available: Any,
     import ui_hierarchy as u1
 
     with st.container(border=True, key="draft_strategy_targets"):
-        st.markdown("**Recommended targets**")
+        import ui_hierarchy as _u1
+
+        _u1.section_heading(st, "🎯", "Recommended targets")
         saved = spu.strategies(session)
         chosen = spu.selected(session, saved) if saved else None
         if saved and chosen is None:
@@ -498,7 +510,9 @@ def render_draft_strategy_page(st: Any, session: dict[str, Any], *, pool_fn=None
             render_locked_feature(st, session, "draft_strategies", key="draft_strategy_lock")
         else:  # signed out, or membership still loading
             with st.container(border=True):
-                st.markdown("**Saved strategies**")
+                import ui_hierarchy as _u1s
+
+                _u1s.section_heading(st, "📁", "Saved strategies")
                 st.info(reason)
         return
     from draft_strategy_pro_ui import render_pro_strategies
