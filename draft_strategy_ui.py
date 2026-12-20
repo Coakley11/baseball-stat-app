@@ -121,7 +121,7 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
                                       f"{eff.rounds} rounds" if eff.rounds else ""])
             left, right = st.columns(2)
             with left:
-                u1.kv_grid(st, [("📊 Scoring", f"{eff.scoring_format} · {'points' if eff.is_points else 'categories'}"),
+                u1.kv_grid(st, [("📊 Scoring", (f"{eff.scoring_format} · points" if eff.is_points and "point" not in str(eff.scoring_format).lower() else str(eff.scoring_format))),
                                 ("👥 Teams", eff.team_count or ""), ("🔁 Rounds", eff.rounds or "")])
             with right:
                 u1.kv_grid(st, [("🗓️ Projection window", f"{eff.projection_window} seasons"),
