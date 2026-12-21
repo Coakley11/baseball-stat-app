@@ -495,9 +495,19 @@ def reset_live_draft_setup_to_defaults(
     finally:
         session.pop("_live_draft_setup_force_mode_apply", None)
     # Clear dynamic team-name / slot widgets so defaults re-seed cleanly.
+    _reseeded = ("live_draft_team_name_", "live_slot_")
     for key in list(session.keys()):
-        if str(key).startswith("live_draft_team_name_") or str(key).startswith("live_slot_"):
+        if str(key).startswith(_reseeded):
             session.pop(key, None)
+    # The saved Live Draft Room page snapshot keeps any key the session no longer holds, and a
+    # refresh or sign-in restores it over the defaults (QA 2026-12-13: a converted draft's BN 3
+    # roster came back after Reset). Drop the same keys there.
+    pfs = session.get("page_filter_state")
+    block = pfs.get("Live Draft Room") if isinstance(pfs, dict) else None
+    if isinstance(block, dict):
+        for key in list(block.keys()):
+            if str(key).startswith(_reseeded):
+                block.pop(key, None)
     uid, wid = _resolve_ids(session)
     return reset_user_page_preferences(
         uid,
