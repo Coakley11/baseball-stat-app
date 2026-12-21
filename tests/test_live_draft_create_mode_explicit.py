@@ -7,6 +7,7 @@ Shared room code made this session a non-host guest of that code, and the next c
 
 from __future__ import annotations
 
+from simulator_live_conversion import ROSTER_MODE_FLEXIBLE
 import os
 import unittest
 from unittest import mock
@@ -79,6 +80,8 @@ class SimulatorStartUnderSharedPreferenceAppTest(unittest.TestCase):
             "room_your_team": "Team 3",
             "_start_live_draft_pending": True,
             "_start_live_draft_mode": "simulator",
+            # A conversion starts only with a roster choice confirmed in the Simulator panel.
+            "_simulator_to_live_roster": {"mode": ROSTER_MODE_FLEXIBLE},
         }
         self.harness.fresh_workspace()
         cwd = os.getcwd()
