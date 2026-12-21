@@ -22,6 +22,20 @@ def _active_team_name(session: dict[str, Any]) -> str:
         my_team = str(context.get("my_team_name") or "").strip()
         if my_team:
             return my_team
+        # League alerts follow official ownership. room_your_team can hold the Draft Room Simulator's
+        # team, which may share a name with another manager's league team.
+        try:
+            from fantasy_league_team_ownership import ownership_blocks_archive_team_fallback, owned_team_for_user
+            from fantasy_workspace_team_identity import session_account_identity
+
+            uid = str(session_account_identity(session)[0] or "").strip()
+            owned = str(owned_team_for_user(context, uid) or "").strip() if uid else ""
+            if owned:
+                return owned
+            if ownership_blocks_archive_team_fallback(context):
+                return ""
+        except ImportError:
+            pass
     return str(session.get("room_your_team") or "").strip()
 
 

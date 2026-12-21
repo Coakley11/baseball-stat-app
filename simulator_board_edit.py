@@ -129,6 +129,53 @@ def _handoff(session: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
+def _handoff_teams(session: dict[str, Any], rec: dict[str, Any]) -> list[str]:
+    """Teams of the Live Draft behind the handoff record: recorded with it, or (older records) read from
+    that Live Draft's room or its Saved Draft Library entry. [] when unknown."""
+    teams = [str(t).strip() for t in (rec.get("teams") or []) if str(t).strip()]
+    if teams:
+        return teams
+    room_id = str(rec.get("draft_room_id") or "").strip()
+    if not room_id:
+        return []
+    room = session.get("live_draft_room")
+    if isinstance(room, dict) and str(room.get("draft_room_id") or room.get("room_id") or "").strip() == room_id:
+        teams = [str(t).strip() for t in (room.get("teams") or []) if str(t).strip()]
+        if teams:
+            return teams
+    try:
+        from draft_archive_state import get_draft_archive
+
+        entry = get_draft_archive(session, room_id) or {}
+    except Exception:
+        entry = {}
+    for row in entry.get("draft_board") or []:
+        if isinstance(row, dict):
+            name = str(row.get("Fantasy Team") or row.get("Team") or "").strip()
+            if name and name not in teams:
+                teams.append(name)
+    return teams
+
+
+def _handoff_moved_away_from(session: dict[str, Any], rec: dict[str, Any]) -> bool:
+    """The user reset / started a new board or deleted the Live Draft after this handoff: the working
+    board is no longer a version of that Live Draft (QA 2026-12-13: a new 4-team board after Reset read
+    "Hypothetical mock draft based on your Live Draft — 1 kept, 3 changed, 24 undone").
+
+    A restore is judged as before (``restored``): restoring a kept Live Draft board shows it as one.
+    """
+    try:
+        from simulator_board_history import SUPERSEDED_LIVE_KEY, _timestamp
+    except ImportError:
+        return False
+    marker = session.get(SUPERSEDED_LIVE_KEY)
+    if not isinstance(marker, dict) or str(marker.get("reason") or "") == "restore_previous_board":
+        return False
+    moved_on = _timestamp(marker.get("at"))
+    handed = _timestamp(rec.get("at"))
+    return moved_on is not None and (handed is None or handed <= moved_on)
+
+
 def board_provenance(session: dict[str, Any]) -> dict[str, Any]:
     """How the working board relates to the Live Draft last handed to it.
 
@@ -140,6 +187,8 @@ def board_provenance(session: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "other", "changed_picks": [], "added_picks": [], "removed_picks": [],
                            "original_pick_count": 0, "draft_room_id": ""}
     if not rec or not isinstance(rec.get("original_picks"), dict):
+        return out
+    if _handoff_moved_away_from(session, rec):
         return out
     original = {int(k): str(v) for k, v in rec["original_picks"].items()}
     out["original_pick_count"] = len(original)
@@ -154,6 +203,12 @@ def board_provenance(session: dict[str, Any]) -> dict[str, Any]:
             if _filled(player):
                 current[pk] = str(player).strip()
     if not current:
+        return out
+    handed_teams = _handoff_teams(session, rec)
+    if handed_teams and set(board_team_order(table)) != set(handed_teams):
+        # A board for other teams (the user's own League setup) is a different draft altogether, even
+        # where its pick numbers line up with the Live Draft's (QA 2026-12-12: a new 4-team mock read
+        # as "Hypothetical mock draft based on your Live Draft — 1 kept, 3 changed, 2 undone").
         return out
     shared = set(original) & set(current)
     if not shared and not rec.get("forked"):

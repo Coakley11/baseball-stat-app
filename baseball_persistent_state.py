@@ -38,6 +38,9 @@ _DRAFT_ROOM_SETTINGS_GLOBALS = frozenset(
         "room_team_count",
         "room_rounds",
         "room_your_team",
+        "simulator_your_team",
+        "room_team_names",
+        "simulator_setup_teams",
         "room_window",
         "fantasy_draft_projection_style",
         "draft_shared_settings",
@@ -75,6 +78,11 @@ _GLOBAL_KEYS = (
     "comparison_user_team",
     "draft_room_table",
     "room_your_team",
+    # The Simulator's own "Your Team" (simulator_team_selection); identity sync never writes it.
+    "simulator_your_team",
+    # The Simulator's League setup team names, and the teams the user set there (simulator_team_selection).
+    "room_team_names",
+    "simulator_setup_teams",
     "room_team_count",
     "room_rounds",
     "room_format",
@@ -165,6 +173,7 @@ _WORKFLOW_KEYS = (
     "simulator_previous_boards",
     "simulator_live_handoff",
     "simulator_board_restore_guard",
+    "simulator_superseded_live_draft",
     "live_draft_termination_tombstones",
     "last_draft_board_snapshot",
     "resumable_live_draft_slot",
@@ -790,6 +799,10 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
     _FOREIGN_GLOBAL_KEYS = frozenset(
         {
             "room_your_team",
+            "simulator_your_team",
+            "room_team_names",
+            "simulator_setup_teams",
+            "simulator_superseded_live_draft",
             "room_format",
             "room_team_count",
             "room_rounds",
@@ -826,6 +839,12 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
             pf_live = ss["page_filter_state"].get("Live Draft Room")
             if isinstance(pf_live, dict):
                 pf_live.pop("live_draft_room", None)
+            # Nor its Simulator League setup: reopening on the Simulator restores that page's widgets
+            # from this block.
+            pf_sim = ss["page_filter_state"].get("Draft Room Simulator")
+            if isinstance(pf_sim, dict):
+                for key in _FOREIGN_GLOBAL_KEYS:
+                    pf_sim.pop(key, None)
     else:
         ss.setdefault("page_filter_state", {})
 
@@ -1530,6 +1549,16 @@ def apply_baseball_disk_state(st: Any, state: dict[str, Any]) -> None:
         hydrate_draft_lab_results_state(ss, state)
     except ImportError:
         pass
+
+    if not foreign_blob and not multiplayer_restore and not skip_draft_room:
+        # Older saves keep the Simulator's "Your Team" only in room_your_team, which the identity
+        # sync below rewrites with the league team: carry it into the Simulator's own key first.
+        try:
+            from simulator_team_selection import adopt_saved_simulator_team
+
+            adopt_saved_simulator_team(ss, state)
+        except ImportError:
+            pass
 
     try:
         from suite_identity_guard import enforce_identity_after_state_apply

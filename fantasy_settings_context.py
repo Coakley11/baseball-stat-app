@@ -303,7 +303,8 @@ def sync_league_defaults(session: MutableMapping[str, Any], *, force: bool = Fal
         except ImportError:
             pass
     # The Draft Room Simulator's setup starts from the league's size unless a simulator draft is under way.
-    if not _simulator_draft_in_progress(session):
+    # Not over a League setup the user built on the Simulator (simulator_team_selection).
+    if not _simulator_draft_in_progress(session) and not _user_simulator_setup(session):
         if s.origin.get("team_count") == SOURCE_OFFICIAL and s.team_count:
             session["room_team_count"] = int(s.team_count)
         if s.origin.get("rounds") == SOURCE_OFFICIAL and s.rounds:
@@ -340,4 +341,14 @@ def _simulator_draft_in_progress(session: Mapping[str, Any]) -> bool:
 
         return _simulator_board_pick_count(session) > 0  # type: ignore[arg-type]
     except Exception:
+        return False
+
+
+def _user_simulator_setup(session: Mapping[str, Any]) -> bool:
+    """The user built the Simulator's League setup themselves: the Active League's size never replaces it."""
+    try:
+        from simulator_team_selection import user_simulator_setup
+
+        return bool(user_simulator_setup(session))
+    except ImportError:
         return False

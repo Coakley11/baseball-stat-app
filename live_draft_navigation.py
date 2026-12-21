@@ -235,6 +235,8 @@ PRIVATE_SIMULATOR_RUNTIME_KEYS: tuple[str, ...] = (
     "draft_room_state",
     "room_your_team",
     "room_team_count",
+    "room_team_names",
+    "simulator_setup_teams",
     "room_rounds",
     "room_format",
     "room_window",
@@ -243,6 +245,10 @@ PRIVATE_SIMULATOR_RUNTIME_KEYS: tuple[str, ...] = (
     SIMULATOR_RESUME_IDENTITY_KEY,
     SIMULATOR_BOARD_OWNERSHIP_KEY,
 )
+
+
+# The Simulator's League setup among them (team names, count, rounds; the teams the user set).
+_LEAGUE_SETUP_KEYS = frozenset({"room_team_names", "room_team_count", "room_rounds", "simulator_setup_teams"})
 
 
 def _current_session_ownership(session: dict[str, Any]) -> dict[str, str]:
@@ -979,7 +985,13 @@ def clear_private_baseball_simulator_runtime(
         # this account's kept boards or Live Draft handoff record (entries are account-stamped).
     except Exception:
         pass
+    # Only the board's fingerprint no longer matches (an empty board after Reset / Start new board), with
+    # the same account and workspace: the board goes, but this account's League setup stays, so the new
+    # board is built from it (QA 2026-12-13: Reset gave "2 teams x 20 rounds", Daniel / Team 2).
+    keep_setup = reason.endswith("_board_fingerprint") and not _is_account_change_reason(reason)
     for key in PRIVATE_SIMULATOR_RUNTIME_KEYS:
+        if keep_setup and key in _LEAGUE_SETUP_KEYS:
+            continue
         if key in session:
             session.pop(key, None)
             cleared.append(key)

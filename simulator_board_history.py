@@ -24,11 +24,22 @@ import pandas as pd
 PREVIOUS_BOARDS_KEY = "simulator_previous_boards"
 LIVE_HANDOFF_KEY = "simulator_live_handoff"
 RESTORE_GUARD_KEY = "simulator_board_restore_guard"
-HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY)
+# The finished Live Draft the user explicitly moved the board away from (restored a previous board,
+# reset or started a new board, deleted the Live Draft): it never re-takes the board on its own.
+SUPERSEDED_LIVE_KEY = "simulator_superseded_live_draft"
+HISTORY_SESSION_KEYS = (PREVIOUS_BOARDS_KEY, LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY, SUPERSEDED_LIVE_KEY)
 MAX_PREVIOUS_BOARDS = 3
+MAX_PINNED_BOARDS = 3  # Simulator boards kept at conversion to a Live Draft (in addition to the 3 above)
 
 _RECORD_COLUMNS = ("Round", "Pick", "Team", "Player", "Primary Position", "Position", "playerID")
-_SETTINGS_KEYS = ("room_your_team", "room_team_count", "room_rounds", "room_format", "room_team_names")
+_SETTINGS_KEYS = (
+    "room_your_team",
+    "simulator_your_team",
+    "room_team_count",
+    "room_rounds",
+    "room_format",
+    "room_team_names",
+)
 
 
 def _utc_now_iso() -> str:
@@ -155,8 +166,13 @@ def snapshot_current_board(session: dict[str, Any], *, reason: str, label: str =
 
 
 def _write_entries(session: dict[str, Any], entries: list[dict[str, Any]]) -> None:
-    # Only this account's records survive a write.
-    session[PREVIOUS_BOARDS_KEY] = [e for e in entries if _belongs(session, e)][:MAX_PREVIOUS_BOARDS]
+    # Only this account's records survive a write. Pinned boards (a Simulator board as it was when it was
+    # converted into a Live Draft) do not count against the limit, so keeping one never drops a kept board.
+    owned = [e for e in entries if _belongs(session, e)]
+    pinned = [e for e in owned if e.get("pinned")][:MAX_PINNED_BOARDS]
+    ordinary = [e for e in owned if not e.get("pinned")][:MAX_PREVIOUS_BOARDS]
+    keep = {id(e) for e in pinned + ordinary}
+    session[PREVIOUS_BOARDS_KEY] = [e for e in owned if id(e) in keep]
 
 
 def preserve_current_board(session: dict[str, Any], *, reason: str, label: str = "") -> dict[str, Any] | None:
@@ -165,7 +181,8 @@ def preserve_current_board(session: dict[str, Any], *, reason: str, label: str =
     if entry is None:
         return None
     entries = _owned_entries(session)
-    entries = [e for e in entries if e.get("signature") != entry["signature"]]
+    # A pinned board with the same picks is a different record (it carries its conversion): keep it.
+    entries = [e for e in entries if e.get("pinned") or e.get("signature") != entry["signature"]]
     _write_entries(session, [entry] + entries)
     return entry
 
@@ -234,6 +251,102 @@ def _original_picks(table: pd.DataFrame) -> dict[str, str]:
     return out
 
 
+def _live_room_pick_count(room: dict[str, Any]) -> int:
+    return sum(
+        1 for rec in room.get("draft_board") or []
+        if isinstance(rec, dict) and str(rec.get("fullName") or rec.get("Player") or "").strip()
+    )
+
+
+def _live_room_revision(room: dict[str, Any]) -> str:
+    meta = room.get("meta") if isinstance(room.get("meta"), dict) else {}
+    sync = meta.get("sync") if isinstance(meta.get("sync"), dict) else {}
+    return str(sync.get("revision") or room.get("revision") or "").strip()
+
+
+def _timestamp(value: Any) -> float | None:
+    """Epoch seconds from an epoch number or an ISO-8601 string; None when absent or unreadable."""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        text = str(value).strip().replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (TypeError, ValueError):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+
+def live_room_last_activity(room: dict[str, Any]) -> float | None:
+    """When a Live Draft last changed: its completion time, else its last synced event; None when unknown."""
+    if not isinstance(room, dict):
+        return None
+    record = room.get("live_draft_completion_record")
+    if isinstance(record, dict):
+        done = _timestamp(record.get("completed_at"))
+        if done is not None:
+            return done
+    meta = room.get("meta") if isinstance(room.get("meta"), dict) else {}
+    sync = meta.get("sync") if isinstance(meta.get("sync"), dict) else {}
+    stamps = [_timestamp(v) for v in (sync.get("updated_at"), meta.get("updated_at"), room.get("updated_at"))]
+    stamps = [t for t in stamps if t is not None]
+    return max(stamps) if stamps else None
+
+
+def note_live_draft_superseded(session: dict[str, Any], *, reason: str) -> dict[str, Any]:
+    """The user explicitly replaced the working board (restore, reset / new board, Live Draft deleted).
+
+    Records when, so no finished Live Draft whose last activity is at or before that moment takes the
+    board back on a rerun, refresh, sign-in or another device — including rooms this session never
+    loaded (e.g. a Shared Draft the account joined as a guest, finished elsewhere). The Live Draft the
+    board came from is also recorded by id. A Live Draft in progress, or one finished afterwards,
+    still mirrors (and clears the record).
+    """
+    room_id, picks, revision = "", 0, ""
+    for raw in (session.get("live_draft_room"), session.get("live_draft_state")):
+        if isinstance(raw, dict) and _room_id(raw):
+            room_id, picks, revision = _room_id(raw), _live_room_pick_count(raw), _live_room_revision(raw)
+            break
+    if not room_id:
+        handoff = _live_handoff(session)
+        if handoff and handoff.get("draft_room_id"):
+            room_id = str(handoff["draft_room_id"])
+            picks = len(handoff.get("original_picks") or {})
+    user_id, workspace = _identity(session)
+    record = {"user_id": user_id, "workspace_id": workspace, "draft_room_id": room_id, "pick_count": picks,
+              "revision": revision, "reason": str(reason or ""),
+              "at": datetime.now(timezone.utc).isoformat()}
+    session[SUPERSEDED_LIVE_KEY] = record
+    return record
+
+
+def live_draft_superseded(session: dict[str, Any], room: dict[str, Any]) -> bool:
+    """True when the user moved the board on after this finished Live Draft's last activity.
+
+    Also true for the Live Draft the board came from while it is unchanged, and for a finished Live
+    Draft whose activity time is unknown (it cannot be shown to be newer than the user's move).
+    """
+    rec = session.get(SUPERSEDED_LIVE_KEY)
+    if not isinstance(rec, dict) or not isinstance(room, dict):
+        return False
+    if _room_id(room) and str(rec.get("draft_room_id") or "") == _room_id(room):
+        same_picks = not rec.get("pick_count") or int(rec.get("pick_count") or 0) == _live_room_pick_count(room)
+        rev, rec_rev = _live_room_revision(room), str(rec.get("revision") or "")
+        if same_picks and not (rev and rec_rev and rev != rec_rev):
+            return True
+    moved_on = _timestamp(rec.get("at"))
+    if moved_on is None:
+        return False
+    activity = live_room_last_activity(room)
+    return activity is None or activity <= moved_on
+
+
 def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> None:
     user_id, workspace = _identity(session)
     table = _board_table(session)
@@ -245,9 +358,13 @@ def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> No
         "board_signature": board_signature(table),
         # The actual Live Draft picks, so hypothetical changes can be told apart pick by pick.
         "original_picks": _original_picks(table),
+        # Its teams: a board for other teams is a different draft, not a version of this one.
+        "teams": _team_order(table),
         "at": _utc_now_iso(),
     }
     session.pop(RESTORE_GUARD_KEY, None)
+    # A Live Draft is the current board again: an earlier "moved away" record no longer applies.
+    session.pop(SUPERSEDED_LIVE_KEY, None)
 
 
 def note_mock_pick_beside_finished_live(session: dict[str, Any]) -> None:
@@ -294,6 +411,22 @@ def restore_blocked_reason(session: dict[str, Any]) -> str:
     return ""
 
 
+def _forget_board_derived_caches(session: dict[str, Any]) -> None:
+    """Draft Assistant / AMI views built from the replaced board: rebuilt from the restored one this run.
+
+    Their own fingerprints follow pick counts, team names and player names, which a restored board can
+    share with the board it replaces (same teams, same number of picks)."""
+    for module, name in (
+        ("draft_actions", "_clear_ami_draft_cache"),
+        ("fantasy_context_source", "invalidate_fantasy_workflow_descriptor_cache"),
+        ("draft_assistant_board", "invalidate_draft_assistant_board_cache"),
+    ):
+        try:
+            getattr(__import__(module), name)(session)
+        except Exception:
+            pass
+
+
 def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, Any]:
     """Make a kept board the working board again. The board it replaces is kept in turn."""
     result: dict[str, Any] = {"ok": False, "message": "", "kept_current": False}
@@ -316,9 +449,11 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         ACTIVE_DRAFT_MODE_MANUAL,
         apply_programmatic_board_update,
         mark_draft_room_board_authority,
+        note_board_replaced,
         set_canonical_draft_meta,
     )
 
+    note_live_draft_superseded(session, reason="restore_previous_board")
     kept = preserve_current_board(session, reason="replaced_by_restore")
     result["kept_current"] = kept is not None
     entries = [e for e in _owned_entries(session) if e.get("entry_id") != entry_id]
@@ -328,10 +463,23 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
         if col not in table.columns:
             table[col] = ""
     table["Player"] = table["Player"].fillna("").astype(str)
-    for key, value in dict(entry.get("settings") or {}).items():
+    settings = dict(entry.get("settings") or {})
+    teams = [str(t).strip() for t in (entry.get("teams") or []) if str(t).strip()]
+    if teams and not settings.get("room_team_names"):
+        # Kept while League setup was off-page (its widget keys dropped): the board's own teams and rounds.
+        settings["room_team_names"] = "\n".join(teams)
+        settings["room_team_count"] = len(teams)
+    if not settings.get("room_rounds") and entry.get("rounds"):
+        settings["room_rounds"] = int(entry["rounds"])
+    for key, value in settings.items():
         if key in _SETTINGS_KEYS:
             session[key] = value
+    if settings.get("room_your_team") and not settings.get("simulator_your_team"):
+        # Boards kept before the Simulator had its own team key: their room_your_team was the Simulator's.
+        session["simulator_your_team"] = settings["room_your_team"]
+    note_board_replaced(session)  # the Pick selector starts at the restored board's first open pick
     out = apply_programmatic_board_update(session, table, reason="restore_previous_board")
+    _forget_board_derived_caches(session)
     picks = _pick_count(out)
     mark_draft_room_board_authority(session, pick_count=picks, reason="restore_previous_board")
     set_canonical_draft_meta(session, mode=ACTIVE_DRAFT_MODE_MANUAL, source="restored_previous_board", pick_count=picks)
@@ -380,6 +528,6 @@ def forget_foreign_history(session: dict[str, Any]) -> None:
     raw = session.get(PREVIOUS_BOARDS_KEY)
     if isinstance(raw, list):
         session[PREVIOUS_BOARDS_KEY] = [e for e in raw if _belongs(session, e)]
-    for key in (LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY):
+    for key in (LIVE_HANDOFF_KEY, RESTORE_GUARD_KEY, SUPERSEDED_LIVE_KEY):
         if key in session and not _belongs(session, session.get(key)):
             session.pop(key, None)

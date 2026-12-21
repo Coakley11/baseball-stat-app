@@ -41,6 +41,8 @@ def _developer_ui_visible(st: Any) -> bool:
 
 DRAFT_ROOM_SETTINGS_KEYS = (
     "room_your_team",
+    # The Simulator's own "Your Team" (simulator_team_selection): saved with the board's setup.
+    "simulator_your_team",
     "room_team_count",
     "room_rounds",
     "room_format",
@@ -356,6 +358,25 @@ def ensure_live_draft_synced_to_canonical_board(
         diag["assistant_roster_source"] = "canonical_draft_board" if after > 0 else "empty"
         session[LIVE_HANDOFF_SYNC_DIAG_KEY] = diag
         return diag
+
+    # Nor once the user explicitly moved the board away from this finished Live Draft (restored a
+    # previous board, reset or started a new board, deleted the Live Draft): owner rule 2026-12-12.
+    # Until then the finished Live Draft stays the current board; a new or changed one mirrors again.
+    if live_status == "complete":
+        try:
+            from simulator_board_history import live_draft_superseded
+
+            superseded = live_draft_superseded(session, room)
+        except ImportError:
+            superseded = False
+        if superseded:
+            diag["skipped"] = True
+            diag["skip_reason"] = "live_draft_complete_superseded_by_user"
+            after = table_pick_count(session.get(DRAFT_ROOM_TABLE_KEY))
+            diag["canonical_pick_count_after"] = after
+            diag["assistant_roster_source"] = "canonical_draft_board" if after > 0 else "empty"
+            session[LIVE_HANDOFF_SYNC_DIAG_KEY] = diag
+            return diag
 
     # Lobby / setup rooms must not mirror into the private Simulator board.
     if live_status not in ("in_progress", "paused", "complete"):
@@ -1103,9 +1124,11 @@ def get_all_drafted_player_names(session: dict[str, Any]) -> list[str]:
     """Names on the richest in-memory board — includes Live Draft Room board."""
     table, _, _ = _resolve_richest_draft_board(session)
     names = list(_drafted_players_from_table(table))
-    # Live shared/solo room board is authoritative while a live draft is active.
+    # Live shared/solo room board is authoritative while a live draft is active. A finished one is
+    # only on the working board when it is the current board (mirrored there); after the user restored
+    # a previous board or started a new one, its picks are free again on that board.
     room = session.get("live_draft_room")
-    if isinstance(room, dict):
+    if isinstance(room, dict) and is_live_draft_runtime_active(session):
         board = room.get("draft_board") or []
         if isinstance(board, list):
             for entry in board:
@@ -1289,6 +1312,62 @@ def open_pick_row_options(table: Any) -> list[tuple[int, str]]:
 def pick_label_row_map(table: Any) -> dict[str, int]:
     """Map pick labels from open_pick_row_options to dataframe row indices."""
     return {label: idx for idx, label in open_pick_row_options(table)}
+
+
+# "Assign player to pick" → Pick selector. Its remembered value must not outlive the board it was chosen on
+# (a Reset board with the same team names showed "Pick 10 — QA West" instead of Pick 1).
+BOARD_FORM_PICK_KEY = "dr_board_form_pick"
+_BOARD_FORM_PICK_BOARD_KEY = "_dr_board_form_pick_board"
+# Bumped when the working board is replaced (Reset, Restore Previous Mock Draft, import, new board).
+BOARD_GENERATION_KEY = "_simulator_board_generation"
+
+
+def note_board_replaced(session: dict[str, Any]) -> None:
+    """The working board was replaced: the Pick selector starts again at its first open pick."""
+    try:
+        session[BOARD_GENERATION_KEY] = int(session.get(BOARD_GENERATION_KEY) or 0) + 1
+    except (TypeError, ValueError):
+        session[BOARD_GENERATION_KEY] = 1
+
+
+def _board_form_pick_lineage(session: dict[str, Any], table: Any) -> dict[str, Any]:
+    df = coerce_board_table(table)
+    filled: dict[str, str] = {}
+    teams: list[str] = []
+    if not df.empty and "Player" in df.columns:
+        picks = df["Pick"].tolist() if "Pick" in df.columns else list(range(1, len(df) + 1))
+        for pick, name in zip(picks, df["Player"].tolist()):
+            if _player_cell_filled(name):
+                filled[str(pick)] = str(name).strip().lower()
+    if "Team" in df.columns:
+        teams = list(dict.fromkeys(str(t or "").strip() for t in df["Team"].tolist()))
+    try:
+        generation = int(session.get(BOARD_GENERATION_KEY) or 0)
+    except (TypeError, ValueError):
+        generation = 0
+    return {"generation": generation, "slots": int(len(df)), "teams": teams, "filled": filled}
+
+
+def default_board_form_pick(session: dict[str, Any], table: Any, pick_labels: list[str]) -> None:
+    """Call before the Pick selector is drawn. On a different board than last time it starts at the first open pick.
+
+    The same board continues while picks are only added to it; then a pick the user chose stays chosen.
+    Reset, restore, import, Undo or an edited earlier pick make it a different board."""
+    if not pick_labels:
+        return
+    now = _board_form_pick_lineage(session, table)
+    prev = session.get(_BOARD_FORM_PICK_BOARD_KEY)
+    same_board = (
+        isinstance(prev, dict)
+        and prev.get("generation") == now["generation"]
+        and prev.get("slots") == now["slots"]
+        and prev.get("teams") == now["teams"]
+        and all(now["filled"].get(k) == v for k, v in dict(prev.get("filled") or {}).items())
+    )
+    session[_BOARD_FORM_PICK_BOARD_KEY] = now
+    current = session.get(BOARD_FORM_PICK_KEY)
+    if current not in pick_labels or (not same_board and current != pick_labels[0]):
+        session[BOARD_FORM_PICK_KEY] = pick_labels[0]
 
 
 _BOARD_ASSIGN_SUBMIT_TRACE_KEY = "_draft_room_assign_submit_trace"
@@ -1717,6 +1796,7 @@ def rebuild_simulator_board_for_teams(session: dict[str, Any]) -> pd.DataFrame:
     rounds = int(session.get("room_rounds") or 20)
     session.pop(DRAFT_ROOM_EDITOR_CACHE_KEY, None)
     _forget_saved_mock_draft(session)
+    note_board_replaced(session)
     table = build_snake_board(teams, rounds=rounds)
     return apply_programmatic_board_update(session, table, reason="rebuild_board_teams")
 
@@ -1759,6 +1839,7 @@ def reset_canonical_draft_board(session: dict[str, Any]) -> pd.DataFrame:
     """Fresh snake board — Start New Draft."""
     clear_draft_room_local_edit(session)
     _forget_saved_mock_draft(session)
+    note_board_replaced(session)
     teams = _simulator_team_names(session)
     rounds = int(session.get("room_rounds") or 20)
     table = build_snake_board(teams, rounds=rounds)
@@ -1768,8 +1849,29 @@ def reset_canonical_draft_board(session: dict[str, Any]) -> pd.DataFrame:
     return out
 
 
+def _note_board_superseded(session: dict[str, Any], reason: str) -> None:
+    """An explicit user action replaces the working board: a finished Live Draft does not re-take it."""
+    try:
+        from simulator_board_history import note_live_draft_superseded
+
+        note_live_draft_superseded(session, reason=reason)
+    except Exception:
+        pass
+
+
 def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
-    """Option B: clear practice board only; Live Draft Room record stays if present."""
+    """Option B: clear practice board only; Live Draft Room record stays if present.
+
+    The board it clears is kept in Previous Boards ("Board before Reset") when it has picks, so
+    Restore Previous Mock Draft can bring it back. League setup is not changed."""
+    try:
+        from simulator_board_history import preserve_current_board
+
+        preserve_current_board(session, reason="replaced_by_reset", label="Board before Reset")
+    except ImportError:
+        pass
+    _note_board_superseded(session, "reset_simulator_board")
+    note_board_replaced(session)
     try:
         from workspace_cloud_guard import authorize_explicit_reset
 
@@ -1813,6 +1915,7 @@ def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
 def delete_live_draft_only(session: dict[str, Any]) -> dict[str, Any]:
     """Clear Live Draft Room state only — canonical simulator board and queue stay."""
     trace: dict[str, Any] = {"ok": True, "cleared_live": False}
+    _note_board_superseded(session, "delete_live_draft")
     try:
         from live_draft_state import clear_live_draft_state
 
@@ -1852,6 +1955,7 @@ def delete_active_draft(session: dict[str, Any], *, clear_queue: bool = False) -
         "cleared_board": False,
         "cleared_queue": False,
     }
+    _note_board_superseded(session, "delete_active_draft")
     try:
         from live_draft_state import clear_live_draft_state
 
@@ -2302,8 +2406,11 @@ def sync_live_draft_room_to_canonical_board(session: dict[str, Any], room: Any) 
 
             if not is_multiplayer_draft_active(session):
                 session["room_your_team"] = your_team
+                # The board's setup now comes from this live draft: its user team is the Simulator's.
+                session["simulator_your_team"] = your_team
         except ImportError:
             session["room_your_team"] = your_team
+            session["simulator_your_team"] = your_team
     if cfg.get("scoring_type"):
         session["room_format"] = str(cfg.get("scoring_type"))
 
