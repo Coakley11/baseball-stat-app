@@ -25618,6 +25618,12 @@ elif active_page == "Live Draft Room":
     # Part 9: the League Discussion Room opens from ANY Live Draft screen (QA 2026-12-01: a manager with an
     # unfinished draft could not reach it). While it is open the draft's board and timers aren't drawn —
     # exactly like visiting another page — and nothing of the draft is read or written; "Back" resumes it.
+    try:  # Command Center: a milestone-only look at the room (free in memory; writes only when something changed)
+        from baseball_live_draft_progress import sync_live_draft_activity
+
+        sync_live_draft_activity(st.session_state, st.session_state.get("live_draft_room"))
+    except Exception:
+        pass
     try:
         from league_discussion_ui import note_draft_render, render_room_entry_compact
 

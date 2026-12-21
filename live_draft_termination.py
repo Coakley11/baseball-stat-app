@@ -494,6 +494,14 @@ def _close_backend_room(
 
 def _clear_runtime_pointers(session: dict[str, Any], *, clear_queues: bool) -> list[str]:
     cleared: list[str] = []
+    try:  # the draft is ending, left, cancelled or deleted: it stops being current work in Command Center
+        room_now = session.get("live_draft_room")
+        if isinstance(room_now, dict):
+            from baseball_live_draft_progress import forget_live_draft
+
+            forget_live_draft(session, str(room_now.get("draft_room_id") or ""))
+    except Exception:
+        pass
     for key in TERMINATION_CLEAR_KEYS:
         if key in session:
             session.pop(key, None)

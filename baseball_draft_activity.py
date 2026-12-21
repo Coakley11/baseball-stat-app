@@ -356,22 +356,15 @@ def log_draft_analysis_attempted(
 
 
 def after_live_draft_pick_committed(session: dict[str, Any], room: dict[str, Any]) -> None:
-    """Log pick progress and completion after a successful pick commit."""
+    """Report pick progress and completion as milestones (one updating card; see baseball_live_draft_progress)."""
     if not isinstance(room, dict):
         return
     try:
-        log_live_draft_pick(room, session=session)
+        from baseball_live_draft_progress import sync_live_draft_activity
+
+        sync_live_draft_activity(session, room)
     except Exception:
         pass
-    try:
-        from live_draft_safe_mode import is_draft_truly_complete
-
-        if is_draft_truly_complete(room):
-            log_completed_live_draft(room, session=session)
-    except ImportError:
-        status = str(room.get("status") or "").strip().lower()
-        if status == "complete":
-            log_completed_live_draft(room, session=session)
 
 
 def render_draft_activity_write_debug(st: Any) -> None:
