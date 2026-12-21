@@ -604,7 +604,15 @@ def get_strategy_v2(session: dict[str, Any], strategy_id: str) -> dict[str, Any]
 
 
 def list_strategies_v2(session: dict[str, Any]) -> list[dict[str, Any]]:
-    return [upgrade(s) for s in store.list_strategies(session)]
+    rows = [upgrade(s) for s in store.list_strategies(session)]
+    try:  # the editor's working copies (also read by AMI and the fit indicators) follow what is stored
+        from draft_strategy_work import follow_stored
+
+        for row in rows:
+            follow_stored(session, row)
+    except ImportError:
+        pass
+    return rows
 
 
 def get_v1_backup(session: dict[str, Any], strategy_id: str) -> dict[str, Any] | None:

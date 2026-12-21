@@ -10,6 +10,7 @@ Draft Strategy editor are not touched; no pick, roster or waiver move is made.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Iterable
 
 import draft_strategy_store as store
@@ -20,6 +21,7 @@ SELECTED_KEY = work.SELECTED_KEY  # saved with the account
 RESULT_KEY = "_strategy_add_result"
 CHOOSE = "Choose a strategy…"  # the "Add to" choice when no strategy is selected
 LISTED = 6
+CONFIRM_SECONDS = 90  # how long a confirmation stays under the button, across the page's own reruns
 
 
 def strategies(session: Any) -> list[dict[str, Any]]:
@@ -104,7 +106,9 @@ def reasons(fit: Any) -> str:
 
 
 def add(session: Any, strategy_id: str, player: str) -> tuple[bool, str]:
-    """Save one player to the end of a strategy. Unsaved edits in the editor stay unsaved."""
+    """Save one player to the end of a strategy. Unsaved edits in the editor stay unsaved.
+    True only once the player has been read back from storage."""
+    name = "the strategy"
     try:
         stored = v2.get_strategy_v2(session, strategy_id)
         name = str(stored["name"])
@@ -112,24 +116,13 @@ def add(session: Any, strategy_id: str, player: str) -> tuple[bool, str]:
             return False, f"{player} is already in {name}. Nothing was changed."
         saved = v2.save_strategy_v2(session, v2.insert(stored, {"name": player}, source="research"), stored["revision"])
         if not _place(v2.get_strategy_v2(session, strategy_id), player):
-            return False, f"{player} could not be confirmed in {name}. Check the strategy on Draft Strategy."
-    except store.StrategyError as exc:
-        return False, f"{exc}" + ("" if "nothing was" in str(exc).lower() else " Nothing was saved.")
-    records = session.get(work.WORK_KEY)
-    rec = records.get(strategy_id) if isinstance(records, dict) else None
-    if isinstance(rec, dict):
-        if rec.get("dirty") and not _place(rec["strategy"], player):
-            # The same addition on top of the user's unsaved edits, which now start from the version just saved.
-            mine = v2.insert(rec["strategy"], {"name": player}, source="research")
-            mine = {**mine, "updated_at": saved["updated_at"], "revision": max(mine["revision"], saved["revision"] + 1)}
-            records[strategy_id] = {**rec, "strategy": mine, "base_revision": saved["revision"], "base_updated_at": saved["updated_at"]}
-        elif rec.get("dirty"):
-            records[strategy_id] = {**rec, "strategy": {**rec["strategy"], "updated_at": saved["updated_at"],
-                                                        "revision": max(rec["strategy"]["revision"], saved["revision"] + 1)},
-                                    "base_revision": saved["revision"], "base_updated_at": saved["updated_at"]}
-        else:
-            records[strategy_id] = work._record(saved)
-    return True, f"{player} added to {name} (#{_place(saved, player)}). Your Global Queue was not changed."
+            return False, f"Could not confirm that {player} was saved to {name}. Check the strategy on Draft Strategy."
+    except Exception as exc:  # a failure is reported, never shown as success
+        why = str(exc) if isinstance(exc, store.StrategyError) else f"Something went wrong ({type(exc).__name__})."
+        return False, (f"Could not add {player} to {name}. {why}"
+                       + ("" if "nothing was" in why.lower() else " Nothing was saved."))
+    work.follow_stored(session, saved)  # the editor's copy, with or without unsaved edits
+    return True, f"{player} was added to {name}."
 
 
 def _place(strategy: dict[str, Any], player: str) -> int:
@@ -142,7 +135,9 @@ def _place(strategy: dict[str, Any], player: str) -> int:
 def _on_add(session: Any, pick_key: str, options: dict[str, str], only: str, player: str, key: str) -> None:
     sid = only or options.get(str(session.get(pick_key) or ""), "")
     ok, message = add(session, sid, player) if sid else (False, "Choose a strategy. Nothing was saved.")
-    session[RESULT_KEY] = {"key": key, "ok": ok, "message": message}
+    kind = "added" if ok else "exists" if " is already in " in message else "failed"
+    session[RESULT_KEY] = {"key": key, "kind": kind, "message": message, "player": player, "strategy": sid,
+                           "at": time.time()}
 
 
 def render_player(st: Any, session: Any, player: str, *, key: str, yearly: Any = None, icon: str | None = None, current: bool = True) -> None:
@@ -177,14 +172,27 @@ def render_player(st: Any, session: Any, player: str, *, key: str, yearly: Any =
             st.button("Add to a strategy" if target is None else f"In {name} (#{place})" if place else f"Add to {name}",
                       key=f"{key}_strategy_add_button", icon=icon, disabled=bool(place) or target is None,
                       use_container_width=True, on_click=_on_add, args=(session, pick_key, options, "", player, key))
-    _result(st, session, key)
+        sid = str(target["id"]) if target is not None else ""
+        if not _result(st, session, key, player, sid) and place:
+            st.caption(f"{player} is already in {name}, so it is not added again.")
 
 
-def _result(st: Any, session: Any, key: str) -> None:
+def _result(st: Any, session: Any, key: str, player: str, strategy_id: str) -> bool:
+    """The outcome of the last add for this player and strategy, under the button. It is not dropped on first
+    drawing: the page can run again straight away, and the message has to survive that."""
     got = session.get(RESULT_KEY)
-    if isinstance(got, dict) and got.get("key") == key:
-        session.pop(RESULT_KEY, None)
-        (st.success if got.get("ok") else st.warning)(got["message"])
+    if not (isinstance(got, dict) and got.get("key") == key and got.get("player") == player
+            and time.time() - float(got.get("at") or 0) < CONFIRM_SECONDS):
+        return False
+    if got.get("strategy") and got.get("strategy") != strategy_id:
+        return False
+    if got.get("kind") == "added":
+        st.success(got["message"], icon="✅")
+    elif got.get("kind") == "exists":
+        st.info(got["message"])
+    else:
+        st.error(got["message"])
+    return True
 
 
 def render_list(st: Any, session: Any, players: Iterable[str], *, key: str, yearly: Any = None) -> None:
