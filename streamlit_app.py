@@ -21868,6 +21868,12 @@ elif active_page == "Draft Room Simulator":
             help="Put each fantasy team on its own line. The draft table will use these names.",
             on_change=_draft_room_settings_changed,
         )
+        try:
+            from simulator_team_selection import mark_simulator_setup_shown
+
+            mark_simulator_setup_shown(st.session_state)
+        except ImportError:
+            pass
         room_team_names = [x.strip() for x in team_name_text.splitlines() if x.strip()]
         if len(room_team_names) < int(room_team_count):
             room_team_names += [f"Team {i}" for i in range(len(room_team_names) + 1, int(room_team_count) + 1)]

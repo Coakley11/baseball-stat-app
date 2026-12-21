@@ -158,20 +158,32 @@ def adopt_saved_simulator_team(session: Any, state: dict[str, Any] | None) -> st
 SIMULATOR_PAGE = "Draft Room Simulator"
 SIMULATOR_SETUP_KEY = "simulator_setup_teams"
 SETUP_WIDGET_KEYS = ("room_team_names", "room_team_count", "room_rounds")
+SETUP_CHOICE_KEYS = ("room_format", "room_window")
+SETUP_SHOWN_KEY = "_simulator_setup_fields_shown"
 
 
 def keep_simulator_setup_off_page(session: Any, active_page: Any) -> None:
-    """Keep League setup values through runs that do not draw the Simulator.
+    """Keep League setup values through other pages, and send them to the browser again when the fields return.
 
-    Re-storing a widget's value through Session State on such a run turns it into a plain session
-    value, which Streamlit keeps (the documented way to carry widget values across pages). Not done on
-    the Simulator page itself, where the widgets own the values for that run.
+    Re-storing a widget's value through Session State does both. Off the Simulator it turns the value into a plain
+    session value, which Streamlit keeps. When the fields are about to be drawn again (back from another page, or a
+    new session after a refresh or sign-in) it makes Streamlit send the value with the new field: without this the
+    field is drawn empty although the server holds the names, and the empty value is then sent back and saved over
+    them (QA 2026-12-21). Must run before the widgets are created.
     """
-    if str(active_page or "") == SIMULATOR_PAGE:
-        return
-    for key in SETUP_WIDGET_KEYS:
+    on_page = str(active_page or "") == SIMULATOR_PAGE
+    if not on_page:
+        session[SETUP_SHOWN_KEY] = False
+    elif session.get(SETUP_SHOWN_KEY):
+        return  # the fields are on screen and own their values
+    for key in SETUP_WIDGET_KEYS + (SETUP_CHOICE_KEYS if on_page else ()):
         if key in session:
             session[key] = session[key]
+
+
+def mark_simulator_setup_shown(session: Any) -> None:
+    """Called once the League setup fields have been created."""
+    session[SETUP_SHOWN_KEY] = True
 
 
 def _typed_names(session: Any) -> list[str]:
