@@ -79,11 +79,31 @@ def _record(strategy: dict[str, Any], *, new: bool = False) -> dict[str, Any]:
             "base_updated_at": None if new else s["updated_at"], "dirty": bool(new), "new": bool(new)}
 
 
+def refresh_clean(session: dict[str, Any], stored: Any) -> None:
+    """Replace a working copy that has no unsaved edits when the stored strategy is newer (a player added from
+    another page, another tab or device, or an older copy restored with the workspace). Unsaved edits are never
+    replaced: saving them is refused by the revision check instead."""
+    work = session.get(WORK_KEY)
+    rec = work.get(str((stored or {}).get("id") or "")) if isinstance(work, dict) else None
+    if not isinstance(rec, dict) or rec.get("dirty") or rec.get("new"):
+        return
+    s = v2.upgrade(stored)
+    seen = (int(rec.get("base_revision") or 0), str(rec.get("base_updated_at") or ""))
+    if (s["revision"], str(s.get("updated_at") or "")) > seen:
+        work[s["id"]] = _record(s)
+
+
 def open_strategy(session: dict[str, Any], strategy_id: str) -> dict[str, Any]:
-    """The working copy of a saved strategy (loaded once; an existing copy keeps its edits)."""
+    """The working copy of a saved strategy: an existing one keeps its unsaved edits, and follows storage without any."""
     work = _work(session)
     if strategy_id not in work:
         work[strategy_id] = _record(v2.get_strategy_v2(session, strategy_id))
+    elif not work[strategy_id].get("dirty") and not work[strategy_id].get("new"):
+        # read fresh, past the session's cache, so a change made in another tab shows without a refresh
+        store._require_access(session)
+        row = v2._fetch(store._backend(v2.ITEM_TYPE), strategy_id)
+        if row is not None:
+            refresh_clean(session, row)
     session[OPEN_KEY] = strategy_id
     return work[strategy_id]
 
