@@ -141,28 +141,22 @@ def _write_event(session: dict[str, Any], room: dict[str, Any], event: str, fact
 
 
 def _peer_reported(rid: str, event: str, facts: dict[str, Any]) -> bool:
-    """True when another tab of the same account has evidently reported this transition already.
+    """True when another tab of the same account has already reported this transition.
 
-    The account's own card is the shared record (no new table): a status event is a duplicate when the card
-    already carries the new status; a completion is a duplicate when the card is already gone. One read per
-    transition, never per pick. Any doubt (no cloud, a failed read) answers False, so a transition is at worst
-    reported twice and never lost."""
+    The account's own card is the shared record (no new table), and changing it is the claim: the card moves to
+    the new status, or is retired on completion, for exactly one caller. Any doubt (no cloud, a failed write)
+    answers False, so a transition is at worst reported twice and never lost."""
     try:
+        from baseball_resume_card import claim_card, retire_card
         from suite_guest_storage import guest_session
         from suite_storage_config import cloud_storage_enabled
-        from suite_storage_supabase import load_active_resume_items
 
         if guest_session() or not cloud_storage_enabled():
             return False
-        rows = load_active_resume_items(limit=30, app="baseball")
-        if not isinstance(rows, list):
-            return False
-        card = next((r for r in rows if r.get("item_key") == resume_key(rid)), None)
         if event == "completed_live_draft":
-            return card is None
-        if card is None:
-            return False
-        return str(card.get("subtitle") or "").endswith(_LABEL.get(facts["status"], "\0"))
+            return retire_card(resume_key(rid), only_valid=True) == 0
+        title, subtitle = _card_text(facts)
+        return not claim_card(resume_key(rid), title, subtitle, _LABEL[facts["status"]])
     except Exception:
         return False
 

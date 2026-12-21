@@ -40,11 +40,33 @@ def write_card(key: str, title: str, subtitle: str = "", action_url: str = "") -
     return "created"
 
 
-def retire_card(key: str) -> int:
-    """Mark the card no longer valid; returns how many rows it matched (0 when there was none)."""
+def claim_card(key: str, title: str, subtitle: str, state: str) -> bool:
+    """Move the card to ``state`` (the end of its subtitle), once: True for the one caller that changed it.
+
+    The condition is part of the update itself, so two tabs arriving together cannot both succeed. A card that does
+    not exist yet is created, which also counts as claiming it."""
+    from suite_storage_supabase import _TABLE_RESUME, _now_iso, _request, upsert_resume_item
+
+    _app, params = _row_filter(key)
+    body: dict[str, Any] = {"title": title, "subtitle": subtitle, "valid": True, "updated_at": _now_iso()}
+    rows = _request("PATCH", _TABLE_RESUME, params={**params, "subtitle": f"not.like.*{state}"}, json_body=body,
+                    prefer="return=representation")
+    if isinstance(rows, list) and rows:
+        return True
+    if _request("GET", _TABLE_RESUME, params={**params, "select": "item_key"}):
+        return False
+    upsert_resume_item("baseball", key, title=title, subtitle=subtitle)
+    return True
+
+
+def retire_card(key: str, *, only_valid: bool = False) -> int:
+    """Mark the card no longer valid; returns how many rows it matched (0 when there was none).
+    ``only_valid``: match only a card still offered, so that one caller sees 1 and any later one 0."""
     from suite_storage_supabase import _TABLE_RESUME, _now_iso, _request
 
     _app, params = _row_filter(key)
+    if only_valid:
+        params["valid"] = "eq.true"
     rows = _request("PATCH", _TABLE_RESUME, params=params, json_body={"valid": False, "updated_at": _now_iso()},
                     prefer="return=representation")
     return len(rows) if isinstance(rows, list) else 0

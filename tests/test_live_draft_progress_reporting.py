@@ -26,6 +26,7 @@ class _Writers:
             mock.patch.object(P, "_write_card", side_effect=lambda rid, t, s: self.cards.append((rid, t, s)) or True),
             mock.patch.object(P, "_write_event", side_effect=lambda ses, room, ev, facts: self.events.append(ev) or True),
             mock.patch.object(P, "_invalidate", side_effect=lambda rid: self.invalidated.append(rid)),
+            mock.patch.object(P, "_peer_reported", return_value=False),  # no storage from these tests
         ]
         for p in self._p:
             p.start()
@@ -182,8 +183,15 @@ class TwoTabsOfOneAccountTests(unittest.TestCase):
         def invalidate(rid):
             self.card.pop(rid, None)
 
-        def rows(limit=8, app=None):
-            return [{"item_key": P.resume_key(k), "subtitle": v} for k, v in self.card.items()]
+        def claim(key, title, subtitle, state):  # the conditional update: only a card in another state changes
+            rid = key.rsplit(":", 1)[-1]
+            if rid in self.card and self.card[rid].endswith(state):
+                return False
+            self.card[rid] = subtitle
+            return True
+
+        def retire(key, only_valid=False):
+            return 1 if self.card.pop(key.rsplit(":", 1)[-1], None) is not None else 0
 
         self._p = [
             mock.patch.object(P, "_write_card", side_effect=write_card),
@@ -191,7 +199,8 @@ class TwoTabsOfOneAccountTests(unittest.TestCase):
             mock.patch.object(P, "_invalidate", side_effect=invalidate),
             mock.patch("suite_guest_storage.guest_session", return_value=False),
             mock.patch("suite_storage_config.cloud_storage_enabled", return_value=True),
-            mock.patch("suite_storage_supabase.load_active_resume_items", side_effect=rows),
+            mock.patch("baseball_resume_card.claim_card", side_effect=claim),
+            mock.patch("baseball_resume_card.retire_card", side_effect=retire),
         ]
         for p in self._p:
             p.start()
@@ -235,26 +244,47 @@ class TwoTabsOfOneAccountTests(unittest.TestCase):
             P.sync_live_draft_activity(a, _room(3))
         self.assertEqual(self.events, ["live_draft_paused", "live_draft_resumed"] * 3)
 
-    def test_truly_simultaneous_tabs_are_best_effort_at_most_doubled_never_lost(self) -> None:
+    def test_tabs_holding_the_same_old_view_record_the_transition_once(self) -> None:
         a: dict = {}
         b: dict = {}
         self._both(a, b, _room(3))
-        stale = list(self.card.items())  # both tabs read the card before either has written
-        with mock.patch("suite_storage_supabase.load_active_resume_items",
-                        side_effect=lambda limit=8, app=None: [{"item_key": P.resume_key(k), "subtitle": v} for k, v in stale]):
-            self.clock[0] += 1
-            P.sync_live_draft_activity(a, _room(3, status="paused"))
-            P.sync_live_draft_activity(b, _room(3, status="paused"))
-        self.assertIn(self.events.count("live_draft_paused"), (1, 2))
-        self.assertGreaterEqual(self.events.count("live_draft_paused"), 1)
+        self._both(a, b, _room(3, status="paused"))
+        self.clock[0] += 1
+        P.sync_live_draft_activity(b, _room(3))
+        P.sync_live_draft_activity(a, _room(3))
+        self.assertEqual(self.events.count("live_draft_resumed"), 1)
 
     def test_a_failed_check_never_loses_a_transition(self) -> None:
         a: dict = {}
         P.sync_live_draft_activity(a, _room(3))
-        with mock.patch("suite_storage_supabase.load_active_resume_items", side_effect=RuntimeError("down")):
+        with mock.patch("baseball_resume_card.claim_card", side_effect=RuntimeError("down")):
             self.clock[0] += 1
             P.sync_live_draft_activity(a, _room(3, status="paused"))
         self.assertEqual(self.events, ["live_draft_paused"])
+
+
+class CardClaimTests(unittest.TestCase):
+    def _claim(self, answers):
+        import baseball_resume_card as C
+
+        calls = []
+        def request(method, table, **kw):
+            calls.append((method, kw.get("params")))
+            return answers[method]
+        with mock.patch.object(C, "_row_filter", return_value=("baseball", {"item_key": "eq.k"})), \
+                mock.patch("suite_storage_supabase._request", side_effect=request), \
+                mock.patch("suite_storage_supabase.upsert_resume_item") as create:
+            won = C.claim_card("k", "t", "x · Paused", "Paused")
+        return won, calls, create.call_count
+
+    def test_the_condition_is_part_of_the_update(self) -> None:
+        won, calls, created = self._claim({"PATCH": [{}], "GET": []})
+        self.assertEqual((won, created), (True, 0))
+        self.assertEqual(calls, [("PATCH", {"item_key": "eq.k", "subtitle": "not.like.*Paused"})])
+
+    def test_a_card_already_in_that_state_is_not_claimed_and_a_missing_one_is_created(self) -> None:
+        self.assertEqual(self._claim({"PATCH": [], "GET": [{}]})[::2], (False, 0))
+        self.assertEqual(self._claim({"PATCH": [], "GET": []})[::2], (True, 1))
 
 
 if __name__ == "__main__":
