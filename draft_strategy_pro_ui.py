@@ -208,10 +208,10 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
                 _flash(st, "success", f"Your edits are saved as **{saved['name']}**. **{s['name']}** now shows the "
                                       "version saved elsewhere.")
             st.rerun()
-    if rec.get("dirty"):
+    if rec.get("dirty") and not rec.get("behind"):
         st.warning("Unsaved changes in this strategy. Save to keep them; other strategies and your Global "
                    "Queue are not affected.", icon=_icons.EDIT)
-    else:
+    elif not rec.get("dirty"):
         st.caption("✅ All changes saved.")
     if save_col.button("Save strategy", key=f"dsp_{sid}_save_btn", type="primary", icon=_icons.SAVE,
                        disabled=not rec.get("dirty") or bool(rec.get("behind")), use_container_width=True):
