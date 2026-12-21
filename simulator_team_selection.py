@@ -173,7 +173,7 @@ def keep_simulator_setup_off_page(session: Any, active_page: Any) -> None:
     """
     on_page = str(active_page or "") == SIMULATOR_PAGE
     if not on_page:
-        session[SETUP_SHOWN_KEY] = False
+        session.pop(SETUP_SHOWN_KEY, None)  # the fields are gone: send their values again when they return
     elif session.get(SETUP_SHOWN_KEY):
         return  # the fields are on screen and own their values
     for key in SETUP_WIDGET_KEYS + (SETUP_CHOICE_KEYS if on_page else ()):

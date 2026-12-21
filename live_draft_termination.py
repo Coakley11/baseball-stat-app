@@ -789,6 +789,17 @@ def permanently_delete_live_draft(
             # Saved as a board restore: the account copy's larger (Live-mirrored) board is not copied back.
             save_reason = "restore_previous_board"
             session["_sim_board_tools_pending_persist"] = "restore_previous_board"
+            if st is not None:
+                # Save the restored board now, as the Simulator page would on its next draw: if the user refreshes or
+                # signs out first, the account copy must not still hold the Live-mirrored board (QA 2026-12-21).
+                try:
+                    from draft_room_state import persist_draft_board_to_storage
+
+                    persist_draft_board_to_storage(st, session, session.get("draft_room_table"),
+                                                   reason="restore_previous_board")
+                    session.pop("_sim_board_tools_pending_persist", None)
+                except Exception:
+                    pass  # the pending save above still runs when the Simulator is next drawn
 
     # Mark locally dirty so enrich_save_payload cannot reinject the deleted room.
     session["_live_draft_locally_dirty"] = True
