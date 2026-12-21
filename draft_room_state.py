@@ -48,6 +48,8 @@ DRAFT_ROOM_SETTINGS_KEYS = (
     "room_format",
     "room_window",
     "room_team_names",
+    # The teams the user set (simulator_team_selection): restored with the names, as their recovery copy.
+    "simulator_setup_teams",
     "fantasy_draft_projection_style",
 )
 

@@ -42,5 +42,24 @@ class ResendTests(unittest.TestCase):
         self.assertIn("room_team_names", self.run_page(sim.SIMULATOR_PAGE))
 
 
+class RecoveryCopyTests(unittest.TestCase):
+    def test_the_copy_is_saved_and_loaded_with_the_board_settings(self) -> None:
+        import draft_room_state as drs
+
+        saved = drs._room_settings_from_session({"room_team_names": "A\nB", "simulator_setup_teams": ["A", "B"]})
+        self.assertEqual(saved["simulator_setup_teams"], ["A", "B"])
+        self.assertEqual(drs._room_settings_from_blob(saved)["simulator_setup_teams"], ["A", "B"])
+
+    def test_blank_names_come_back_from_the_copy_and_typed_names_replace_it(self) -> None:
+        s = {"room_team_names": "", "room_team_count": 2, "simulator_setup_teams": ["A", "B"]}
+        self.assertTrue(sim.restore_blank_setup_names(s))
+        self.assertEqual(s["room_team_names"], "A\nB")
+        s["room_team_names"] = "C\nD"
+        sim.remember_simulator_setup(s)
+        s["room_team_names"] = ""
+        sim.restore_blank_setup_names(s)
+        self.assertEqual(s["room_team_names"], "C\nD")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -103,6 +103,9 @@ def apply_pending_saved_mock_resume(session: dict[str, Any]) -> dict[str, Any]:
     session.update(room_team_names="\n".join(teams), room_team_count=len(teams), room_rounds=rounds,
                    room_your_team=entry["team_name"], simulator_your_team=entry["team_name"],
                    room_format=entry.get("fantasy_format") or "5x5 Roto")
+    from simulator_team_selection import remember_simulator_setup
+
+    remember_simulator_setup(session)  # the loaded teams are now the recovery copy: older names must not return
     config = dict(entry.get("projection_settings") or {})
     config.update(teams=teams, team_count=len(teams), num_teams=len(teams), rounds=rounds,
                   picks_per_team=rounds, fantasy_format=session["room_format"],

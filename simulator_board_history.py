@@ -518,6 +518,9 @@ def restore_previous_board(session: dict[str, Any], entry_id: str, *, live_draft
     if settings.get("room_your_team") and not settings.get("simulator_your_team"):
         # Boards kept before the Simulator had its own team key: their room_your_team was the Simulator's.
         session["simulator_your_team"] = settings["room_your_team"]
+    from simulator_team_selection import remember_simulator_setup
+
+    remember_simulator_setup(session)  # the restored teams are now the recovery copy: older names must not return
     note_board_replaced(session)  # the Pick selector starts at the restored board's first open pick
     out = apply_programmatic_board_update(session, table, reason="restore_previous_board")
     _forget_board_derived_caches(session)
