@@ -46,6 +46,38 @@ class StaleWorkingCopyTests(_Base):
         work.save(self.s, "gbl")
         self.assertEqual(self.names("gbl"), ["José Ramírez", "Pete Alonso", "Matt Olson"])
 
+    def test_an_outside_addition_keeps_notes_pins_objectives_and_order(self) -> None:
+        work.open_strategy(self.s, "gbl")
+        work.edit(self.s, "gbl", v2.insert, {"name": "Pete Alonso"}, 0)
+        work.edit(self.s, "gbl", v2.add_note, "Pete Alonso", "late target")
+        work.edit(self.s, "gbl", v2.pin, "Pete Alonso")
+        before = copy.deepcopy(self.s[work.WORK_KEY]["gbl"]["strategy"])
+        self.assertTrue(ui.add({}, "gbl", "Matt Olson")[0])
+        self.assertEqual(self.queue_shown(self.s), ["Pete Alonso", "José Ramírez", "Matt Olson"])
+        now = self.s[work.WORK_KEY]["gbl"]["strategy"]
+        for key in ("notes", "pins", "preferences"):
+            self.assertEqual(now[key], before[key], key)
+        self.queue_shown(self.s)  # looking again adds nothing twice
+        work.save(self.s, "gbl")
+        self.assertEqual(self.names("gbl"), ["Pete Alonso", "José Ramírez", "Matt Olson"])
+        self.assertEqual(self.mem.rows["gbl"]["preferences"], before["preferences"])
+
+    def test_the_same_player_added_on_both_sides_appears_once(self) -> None:
+        work.open_strategy(self.s, "gbl")
+        work.edit(self.s, "gbl", v2.insert, {"name": "Matt Olson"})
+        self.assertTrue(ui.add({}, "gbl", "Matt Olson")[0])
+        self.assertEqual(self.queue_shown(self.s), ["José Ramírez", "Matt Olson"])
+
+    def test_a_conflict_can_be_kept_as_a_copy_without_touching_the_saved_version(self) -> None:
+        self._removed_elsewhere()
+        self.queue_shown(self.s)
+        saved = work.save_copy(self.s, "gbl")
+        self.assertEqual(saved["name"], "Good balanced lineup (my edits)")
+        self.assertEqual([e["name"] for e in saved["queue"]], ["José Ramírez", "Pete Alonso"])
+        self.assertEqual(saved["preferences"], self.mem.rows["gbl"]["preferences"])
+        self.assertEqual(self.names("gbl"), [])
+        self.assertEqual(self.queue_shown(self.s), [])
+
     def _removed_elsewhere(self) -> None:
         work.open_strategy(self.s, "gbl")
         work.edit(self.s, "gbl", v2.insert, {"name": "Pete Alonso"})

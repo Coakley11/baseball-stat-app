@@ -198,16 +198,23 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
                f"saved {__import__('activity_time').format_display_datetime(rec.get('base_updated_at') or s.get('updated_at'), fallback='—')}")
     save_col, discard_col = st.columns(2)
     if rec.get("behind"):
-        st.error("This strategy was also changed somewhere else, so these unsaved edits cannot be saved over it. "
-                 "They are still shown here: note what you want to keep, then choose Discard changes to load the "
-                 "saved version.")
+        st.error(f"**{s['name']}** was also changed somewhere else (another tab or device) while you had unsaved "
+                 "edits here, so saving would overwrite that change. Nothing has been lost: the other change is saved, "
+                 "and your edits are shown below. **Save my edits as a copy** keeps both as two strategies. "
+                 "**Discard changes** drops your edits and loads the saved version.")
+        if st.button("Save my edits as a copy", key=f"dsp_{sid}_copy_btn", type="primary", icon=_icons.SAVE):
+            saved = _try(st, work.save_copy, session, sid)
+            if saved:
+                _flash(st, "success", f"Your edits are saved as **{saved['name']}**. **{s['name']}** now shows the "
+                                      "version saved elsewhere.")
+            st.rerun()
     if rec.get("dirty"):
         st.warning("Unsaved changes in this strategy. Save to keep them; other strategies and your Global "
                    "Queue are not affected.", icon=_icons.EDIT)
     else:
         st.caption("✅ All changes saved.")
     if save_col.button("Save strategy", key=f"dsp_{sid}_save_btn", type="primary", icon=_icons.SAVE,
-                       disabled=not rec.get("dirty"), use_container_width=True):
+                       disabled=not rec.get("dirty") or bool(rec.get("behind")), use_container_width=True):
         saved = _try(st, work.save, session, sid)
         if saved:
             _flash(st, "success", f"Saved **{saved['name']}**.")

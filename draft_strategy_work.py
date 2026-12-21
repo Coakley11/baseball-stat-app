@@ -21,6 +21,7 @@ account switch (draft_queue_contract.clear_queue_for_account_change).
 from __future__ import annotations
 
 import copy
+import uuid
 from typing import Any, Callable
 
 import draft_strategy_store as store
@@ -198,6 +199,24 @@ def save(session: dict[str, Any], strategy_id: str) -> dict[str, Any]:
         raise StrategyError("Open the strategy before saving it.")
     saved = v2.save_strategy_v2(session, rec["strategy"], rec["base_revision"])
     _work(session)[strategy_id] = _record(saved)
+    return saved
+
+
+def save_copy(session: dict[str, Any], strategy_id: str) -> dict[str, Any]:
+    """Keep both versions after a conflict: the unsaved edits become a new strategy, and the original opens as it was
+    saved elsewhere. Nothing is written to the original."""
+    rec = _work(session).get(strategy_id)
+    if not isinstance(rec, dict):
+        raise StrategyError("Open the strategy before saving it.")
+    mine = copy.deepcopy(rec["strategy"])
+    names = {str(s.get("name") or "").lower() for s in store.list_strategies(session)}
+    name, n = "", 1
+    while not name or name.lower() in names:
+        tail = " (my edits)" if n == 1 else f" (my edits {n})"
+        name, n = str(mine["name"])[: store.NAME_MAX - len(tail)].rstrip() + tail, n + 1
+    mine.update({"id": uuid.uuid4().hex[:12], "name": name, "revision": 0, "edits": [], "created_at": store._now()})
+    saved = v2.save_strategy_v2(session, mine, None)
+    _work(session).pop(strategy_id, None)  # reopens as stored
     return saved
 
 
