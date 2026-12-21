@@ -7,7 +7,6 @@ Shared room code made this session a non-host guest of that code, and the next c
 
 from __future__ import annotations
 
-from simulator_live_conversion import ROSTER_MODE_FLEXIBLE
 import os
 import unittest
 from unittest import mock
@@ -18,6 +17,7 @@ from live_draft_setup_mode import (
     SETUP_MODE_SOLO,
     stamp_room_setup_mode,
 )
+from simulator_live_conversion import ROSTER_MODE_FLEXIBLE
 
 _SHARED_PREF = {"live_draft_setup_mode": SETUP_MODE_SHARED, "preferred_next_draft_mode": SETUP_MODE_SHARED}
 
