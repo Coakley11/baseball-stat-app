@@ -247,6 +247,9 @@ _PAGE_STATE_SKIP_KEYS = frozenset({
     # Canonical live draft blob (room + player pool); persisted at the top level, never
     # restored from a page snapshot. The "live_draft_" prefix captured a full copy.
     "live_draft_state",
+    # Ended/deleted Live Draft ids (account workflow key, saved at the top level). As a Live Draft Room
+    # "widget" it was dropped when a reload restored that page, so an ended draft could load again.
+    "live_draft_termination_tombstones",
     "ml_full_generation_requested",
     "ml_tuning_apply_requested",
     "ml_predictions_df",
@@ -272,6 +275,7 @@ _PAGE_STATE_SKIP_KEYS = frozenset({
     "_draft_import_block_entered",
     "_draft_import_just_staged",
     "_simulator_to_live_show_confirm",
+    "_simulator_to_live_blocked_message",
     "_start_live_draft_pending",
     "_start_live_draft_mode",
     "_live_draft_start_feedback",

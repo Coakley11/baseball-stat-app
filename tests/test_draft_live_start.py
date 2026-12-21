@@ -6,60 +6,33 @@ import unittest
 
 import pandas as pd
 
-from draft_live_start import find_live_pool_row, replay_simulator_board_on_live_room
+from draft_live_start import find_live_pool_row
+from simulator_live_conversion import ConversionError, build_converted_room, plan_conversion
 
 
 class TestDraftLiveStart(unittest.TestCase):
-    def test_replay_skips_missing_players_and_continues(self) -> None:
+    def test_missing_simulator_player_blocks_instead_of_shifting_picks(self) -> None:
+        """Replaces the old replay test: a pick that is not in the pool no longer gets skipped (which
+        moved every later pick to another team) — the whole conversion is blocked and nothing is built."""
         pool = pd.DataFrame(
             [
-                {"fullName": "Mike Trout", "playerID": "1"},
-                {"fullName": "Ronald Acuna Jr.", "playerID": "2"},
+                {"fullName": "Mike Trout", "playerID": "1", "Primary Position": "OF"},
+                {"fullName": "Ronald Acuna Jr.", "playerID": "2", "Primary Position": "OF"},
             ]
         )
-        room = {
-            "draft_board": [],
-            "drafted_player_ids": [],
-            "current_pick_index": 0,
-            "pick_order": [{"Pick": 1}, {"Pick": 2}, {"Pick": 3}],
-            "rosters": {},
-        }
         board = pd.DataFrame(
             [
-                {"Pick": 1, "Player": "Mike Trout"},
-                {"Pick": 2, "Player": "Unknown Player"},
-                {"Pick": 3, "Player": "Ronald Acuna Jr."},
+                {"Round": 1, "Pick": 1, "Team": "A", "Player": "Mike Trout"},
+                {"Round": 1, "Pick": 2, "Team": "B", "Player": "Unknown Player"},
+                {"Round": 2, "Pick": 3, "Team": "B", "Player": "Ronald Acuna Jr."},
+                {"Round": 2, "Pick": 4, "Team": "A", "Player": ""},
             ]
         )
-        picks: list[str] = []
-
-        def make_pick(r, row, verdict=""):
-            picks.append(str(row.get("fullName")))
-            room["draft_board"].append(row)
-            room["drafted_player_ids"].append(str(row.get("playerID")))
-            room["current_pick_index"] = int(room.get("current_pick_index", 0)) + 1
-            return True, "ok"
-
-        def current_slot(r):
-            idx = int(r.get("current_pick_index", 0))
-            if idx >= len(r.get("pick_order", [])):
-                return None
-            return r["pick_order"][idx]
-
-        def available(r):
-            drafted = set(r.get("drafted_player_ids") or [])
-            return pool[~pool["playerID"].isin(drafted)]
-
-        trace = replay_simulator_board_on_live_room(
-            room,
-            board,
-            make_pick_fn=make_pick,
-            current_slot_fn=current_slot,
-            available_fn=available,
-        )
-        self.assertEqual(trace["applied"], 2)
-        self.assertEqual(trace["skipped"], 1)
-        self.assertEqual(picks, ["Mike Trout", "Ronald Acuna Jr."])
+        plan = plan_conversion(board, your_team="A", slots={"OF": 1, "BN": 1}, slots_source="test", pool=pool)
+        self.assertFalse(plan["ok"])
+        self.assertTrue(any("Pick 2 (B): Unknown Player" in p for p in plan["problems"]))
+        with self.assertRaises(ConversionError):
+            build_converted_room(plan, {}, pool, init_room_fn=lambda cfg, p: self.fail("room built"))
 
     def test_last_name_pool_match(self) -> None:
         pool = pd.DataFrame([{"fullName": "Ronald Acuna Jr.", "playerID": "1"}])

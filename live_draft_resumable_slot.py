@@ -40,6 +40,7 @@ PARK_CLEAR_ACTIVE_KEYS = (
     "_shared_draft_room_created_flash",
     "_draft_join_flash",
     "_simulator_to_live_show_confirm",
+    "_simulator_to_live_blocked_message",
     "_live_draft_history_view",
 )
 

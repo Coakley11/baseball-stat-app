@@ -525,5 +525,75 @@ class LiveDraftRosterSlotsTests(unittest.TestCase):
         self.assertNotIn("Aaron Judge", scored_names)
 
 
+# The user's Live Draft setup Roster Settings: C/1B/2B/3B/SS 1, OF 3, UTIL 1, BN 5 (14 slots).
+_USER_SETUP_SLOTS = {
+    "live_slot_c": 1, "live_slot_1b": 1, "live_slot_2b": 1, "live_slot_3b": 1, "live_slot_ss": 1,
+    "live_slot_of": 3, "live_slot_dh": 1, "live_slot_p": 0, "live_slot_bench": 5,
+}
+
+
+def _converted_room(*, scoped: bool = True) -> dict:
+    """A Live Draft made from a 3-round Simulator board with a Flexible roster (BN 3, this draft only)."""
+    from tests.test_live_draft_state import _sample_room
+
+    room = _sample_room()
+    cfg = dict(room["config"])
+    cfg.pop("slot_instances", None)
+    cfg["slots"] = {"C": 0, "1B": 0, "2B": 0, "3B": 0, "SS": 0, "OF": 0, "DH": 0, "P": 0, "BN": 3}
+    if scoped:
+        cfg["roster_slots_scope"] = "this_draft"
+    room["config"] = freeze_slot_instances_on_config(cfg)
+    return room
+
+
+class ThisDraftRosterScopeTests(unittest.TestCase):
+    """A room whose slots were chosen for that draft only never rewrites the setup Roster Settings,
+    even when an older build restores a room a newer build created (QA 2026-12-13: BN 3)."""
+
+    def test_sync_leaves_setup_alone_for_a_this_draft_room(self) -> None:
+        session = dict(_USER_SETUP_SLOTS)
+        sync_live_slot_widgets_from_config(session, _converted_room()["config"])
+        self.assertEqual(session, _USER_SETUP_SLOTS)
+
+    def test_an_ordinary_room_still_mirrors_its_slots(self) -> None:
+        session = dict(_USER_SETUP_SLOTS)
+        sync_live_slot_widgets_from_config(session, _converted_room(scoped=False)["config"])
+        self.assertEqual((session["live_slot_c"], session["live_slot_bench"]), (0, 3))
+
+    def test_refresh_restore_keeps_the_setup_roster_settings(self) -> None:
+        from unittest.mock import MagicMock
+
+        from baseball_persistent_state import apply_baseball_disk_state, build_baseball_disk_state
+        from live_draft_state import LIVE_DRAFT_ROOM_KEY, prepare_live_draft_state
+
+        st = MagicMock()
+        st.session_state = {"active_page": "Live Draft Room", "page_filter_state": {},
+                            LIVE_DRAFT_ROOM_KEY: _converted_room(), **_USER_SETUP_SLOTS}
+        prepare_live_draft_state(st.session_state)
+        blob = build_baseball_disk_state(st)
+        st2 = MagicMock()
+        st2.session_state = {"page_filter_state": {}, **_USER_SETUP_SLOTS}
+        apply_baseball_disk_state(st2, blob)
+        room = prepare_live_draft_state(st2.session_state)
+        self.assertEqual((room or {}).get("config", {}).get("roster_slots_scope"), "this_draft")
+        self.assertEqual({k: st2.session_state.get(k) for k in _USER_SETUP_SLOTS}, _USER_SETUP_SLOTS)
+
+    def test_sign_in_cloud_restore_keeps_the_setup_roster_settings(self) -> None:
+        from live_draft_state import (
+            LIVE_DRAFT_ROOM_KEY,
+            LIVE_DRAFT_STATE_KEY,
+            apply_cloud_live_draft_state_if_allowed,
+            prepare_live_draft_state,
+            room_to_persist_dict,
+        )
+
+        blob = room_to_persist_dict(_converted_room())
+        cloud = {LIVE_DRAFT_STATE_KEY: blob, "page_filter_state": {"Live Draft Room": {LIVE_DRAFT_ROOM_KEY: blob}}}
+        session: dict = dict(_USER_SETUP_SLOTS)
+        self.assertTrue(apply_cloud_live_draft_state_if_allowed(session, cloud))
+        prepare_live_draft_state(session)
+        self.assertEqual({k: session.get(k) for k in _USER_SETUP_SLOTS}, _USER_SETUP_SLOTS)
+
+
 if __name__ == "__main__":
     unittest.main()

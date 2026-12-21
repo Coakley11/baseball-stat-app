@@ -40,6 +40,9 @@ _SETTINGS_KEYS = (
     "room_format",
     "room_team_names",
 )
+# Kept with the original Simulator board at conversion (Live picks later remove drafted players from the queue).
+_CONVERSION_LIST_KEYS = ("draft_queue", "workflow_favorite_targets", "draft_assistant_focus_players",
+                         "workflow_recently_viewed")
 
 
 def _utc_now_iso() -> str:
@@ -173,6 +176,30 @@ def _write_entries(session: dict[str, Any], entries: list[dict[str, Any]]) -> No
     ordinary = [e for e in owned if not e.get("pinned")][:MAX_PREVIOUS_BOARDS]
     keep = {id(e) for e in pinned + ordinary}
     session[PREVIOUS_BOARDS_KEY] = [e for e in owned if id(e) in keep]
+
+
+def snapshot_conversion_source(session: dict[str, Any], *, conversion_key: str) -> dict[str, Any] | None:
+    """The Simulator board as it is now, before a conversion builds anything (nothing is written)."""
+    entry = snapshot_current_board(session, reason="converted_to_live_draft",
+                                   label="Simulator board before conversion to Live Draft")
+    if entry is not None:
+        entry["pinned"] = True
+        entry["conversion_key"] = str(conversion_key or "")
+        entry["lists"] = {k: [str(x) for x in session.get(k) if str(x).strip()]
+                          for k in _CONVERSION_LIST_KEYS if isinstance(session.get(k), list)}
+    return entry
+
+
+def pin_conversion_source(session: dict[str, Any], entry: dict[str, Any] | None, *, draft_room_id: str = "") -> bool:
+    """After a successful conversion: keep the original Simulator board, restorable, without dropping any other
+    kept board. The same conversion confirmed again keeps one copy."""
+    if not isinstance(entry, dict):
+        return False
+    entry = dict(entry, draft_room_id=str(draft_room_id or ""))
+    key = entry.get("conversion_key")
+    entries = [e for e in _owned_entries(session) if not (key and e.get("conversion_key") == key)]
+    _write_entries(session, [entry] + entries)
+    return True
 
 
 def preserve_current_board(session: dict[str, Any], *, reason: str, label: str = "") -> dict[str, Any] | None:
@@ -427,10 +454,24 @@ def _forget_board_derived_caches(session: dict[str, Any]) -> None:
             pass
 
 
-def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, Any]:
-    """Make a kept board the working board again. The board it replaces is kept in turn."""
+def restore_conversion_source(session: dict[str, Any], conversion_key: str) -> dict[str, Any]:
+    """An unfinished converted Live Draft was just ended or deleted: the Simulator goes back to the board it was
+    converted from (picks, teams, rounds, its team, settings, queue and watchlist), as Restore would. That kept
+    original then is the working board, so it leaves Previous Boards like any restored board."""
+    key = str(conversion_key or "")
+    entry = next((e for e in _owned_entries(session) if key and e.get("pinned") and e.get("conversion_key") == key),
+                 None)
+    if entry is None:
+        return {"ok": False, "error": "not_found", "message": ""}
+    return restore_previous_board(session, str(entry.get("entry_id") or ""), live_draft_ended=True)
+
+
+def restore_previous_board(session: dict[str, Any], entry_id: str, *, live_draft_ended: bool = False) -> dict[str, Any]:
+    """Make a kept board the working board again. The board it replaces is kept in turn.
+
+    ``live_draft_ended``: the caller has just ended the Live Draft (restore_conversion_source)."""
     result: dict[str, Any] = {"ok": False, "message": "", "kept_current": False}
-    blocked = restore_blocked_reason(session)
+    blocked = "" if live_draft_ended else restore_blocked_reason(session)
     if blocked:
         result["error"] = blocked
         result["message"] = (
@@ -485,6 +526,11 @@ def restore_previous_board(session: dict[str, Any], entry_id: str) -> dict[str, 
     set_canonical_draft_meta(session, mode=ACTIVE_DRAFT_MODE_MANUAL, source="restored_previous_board", pick_count=picks)
     if entry.get("saved_mock_draft_id"):
         session["saved_mock_board_draft_id"] = entry["saved_mock_draft_id"]
+    if entry.get("pinned") and isinstance(entry.get("lists"), dict):  # the original Simulator's queue and watchlist
+        for key, value in entry["lists"].items():
+            if key in _CONVERSION_LIST_KEYS and isinstance(value, list):
+                session[key] = list(value)
+        result["restored_lists"] = sorted(entry["lists"])
     _write_entries(session, entries if kept is None else [kept] + [e for e in entries if e.get("entry_id") != kept["entry_id"]])
     user_id, workspace = _identity(session)
     session[RESTORE_GUARD_KEY] = {
@@ -515,6 +561,10 @@ def describe_entry(entry: dict[str, Any]) -> str:
         "live_draft_board": "Live Draft picks",
         "hypothetical_from_live_draft": "Hypothetical continuation",
     }.get(str(entry.get("origin") or ""), "Board")
+    if entry.get("pinned"):  # not the Live Draft's board: the Simulator as it was before it was converted
+        teams_n = len(teams)
+        return (f"📌 Original Simulator board (before conversion to Live Draft) — {int(entry.get('pick_count') or 0)} of "
+                f"{int(entry.get('slot_count') or 0)} picks · {teams_n} teams ({team_text}) · with its queue and watchlist")
     label = str(entry.get("label") or "").strip()
     head = f"{label} · {origin}" if label else origin
     return (
