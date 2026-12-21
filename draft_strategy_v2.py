@@ -605,11 +605,11 @@ def get_strategy_v2(session: dict[str, Any], strategy_id: str) -> dict[str, Any]
 
 def list_strategies_v2(session: dict[str, Any]) -> list[dict[str, Any]]:
     rows = [upgrade(s) for s in store.list_strategies(session)]
-    try:  # working copies without unsaved edits (also read by AMI and the fit indicators) follow what is stored
-        from draft_strategy_work import refresh_clean
+    try:  # the editor's working copies (also read by AMI and the fit indicators) follow what is stored
+        from draft_strategy_work import follow_stored
 
         for row in rows:
-            refresh_clean(session, row)
+            follow_stored(session, row)
     except ImportError:
         pass
     return rows

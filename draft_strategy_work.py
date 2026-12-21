@@ -79,31 +79,56 @@ def _record(strategy: dict[str, Any], *, new: bool = False) -> dict[str, Any]:
             "base_updated_at": None if new else s["updated_at"], "dirty": bool(new), "new": bool(new)}
 
 
-def refresh_clean(session: dict[str, Any], stored: Any) -> None:
-    """Replace a working copy that has no unsaved edits when the stored strategy is newer (a player added from
-    another page, another tab or device, or an older copy restored with the workspace). Unsaved edits are never
-    replaced: saving them is refused by the revision check instead."""
+def _added_elsewhere(stored: dict[str, Any], base_revision: int) -> list[str] | None:
+    """The players added since ``base_revision`` when additions are the only change since; otherwise None."""
+    since = [e for e in stored.get("edits") or [] if int(e.get("rev") or 0) > base_revision]
+    if {int(e["rev"]) for e in since} != set(range(base_revision + 1, stored["revision"] + 1)):
+        return None
+    ops = [op for e in since for op in e.get("ops") or []]
+    return [str(op.get("player") or "") for op in ops] if all(op.get("op") == "insert" for op in ops) else None
+
+
+def follow_stored(session: dict[str, Any], stored: Any) -> None:
+    """Bring a working copy up to date with a newer stored strategy (a player added from another page, tab or device,
+    or an older copy restored with the workspace). Without unsaved edits the copy is replaced. With them, players
+    added elsewhere are added to the copy, so saving keeps both. After any other change elsewhere the unsaved edits
+    stay as they are, marked ``behind``: saving them is refused by the revision check, so neither side is lost."""
     work = session.get(WORK_KEY)
     rec = work.get(str((stored or {}).get("id") or "")) if isinstance(work, dict) else None
-    if not isinstance(rec, dict) or rec.get("dirty") or rec.get("new"):
+    if not isinstance(rec, dict) or rec.get("new"):
         return
     s = v2.upgrade(stored)
-    seen = (int(rec.get("base_revision") or 0), str(rec.get("base_updated_at") or ""))
-    if (s["revision"], str(s.get("updated_at") or "")) > seen:
+    base = int(rec.get("base_revision") or 0)
+    if (s["revision"], str(s.get("updated_at") or "")) <= (base, str(rec.get("base_updated_at") or "")):
+        return
+    if not rec.get("dirty"):
         work[s["id"]] = _record(s)
+        return
+    added = None if rec.get("behind") else _added_elsewhere(s, base)
+    if added is None:
+        work[s["id"]] = {**rec, "behind": True}
+        return
+    mine = rec["strategy"]
+    have = {v2.player_key(e.get("name")) for e in mine["queue"]}
+    for entry in s["queue"]:
+        key = v2.player_key(entry.get("name"))
+        if key in added and key not in have:
+            mine = v2.insert(mine, dict(entry), source=str(entry.get("source") or "research"))
+    mine = {**mine, "updated_at": s["updated_at"], "revision": max(mine["revision"], s["revision"] + 1)}
+    work[s["id"]] = {**rec, "strategy": mine, "base_revision": s["revision"], "base_updated_at": s["updated_at"]}
 
 
 def open_strategy(session: dict[str, Any], strategy_id: str) -> dict[str, Any]:
-    """The working copy of a saved strategy: an existing one keeps its unsaved edits, and follows storage without any."""
+    """The working copy of a saved strategy: unsaved edits are kept, and newer stored changes are followed."""
     work = _work(session)
     if strategy_id not in work:
         work[strategy_id] = _record(v2.get_strategy_v2(session, strategy_id))
-    elif not work[strategy_id].get("dirty") and not work[strategy_id].get("new"):
+    elif not work[strategy_id].get("new"):
         # read fresh, past the session's cache, so a change made in another tab shows without a refresh
         store._require_access(session)
         row = v2._fetch(store._backend(v2.ITEM_TYPE), strategy_id)
         if row is not None:
-            refresh_clean(session, row)
+            follow_stored(session, row)
     session[OPEN_KEY] = strategy_id
     return work[strategy_id]
 

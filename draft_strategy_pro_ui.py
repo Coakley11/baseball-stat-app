@@ -197,6 +197,10 @@ def _render_header(st: Any, session: dict[str, Any], rec: dict[str, Any]) -> Non
                f"{_plural(len(s['pins']), 'pin')} · {_plural(v2.note_count(s), 'note')} · "
                f"saved {__import__('activity_time').format_display_datetime(rec.get('base_updated_at') or s.get('updated_at'), fallback='—')}")
     save_col, discard_col = st.columns(2)
+    if rec.get("behind"):
+        st.error("This strategy was also changed somewhere else, so these unsaved edits cannot be saved over it. "
+                 "They are still shown here: note what you want to keep, then choose Discard changes to load the "
+                 "saved version.")
     if rec.get("dirty"):
         st.warning("Unsaved changes in this strategy. Save to keep them; other strategies and your Global "
                    "Queue are not affected.", icon=_icons.EDIT)

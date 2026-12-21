@@ -121,20 +121,7 @@ def add(session: Any, strategy_id: str, player: str) -> tuple[bool, str]:
         why = str(exc) if isinstance(exc, store.StrategyError) else f"Something went wrong ({type(exc).__name__})."
         return False, (f"Could not add {player} to {name}. {why}"
                        + ("" if "nothing was" in why.lower() else " Nothing was saved."))
-    records = session.get(work.WORK_KEY)
-    rec = records.get(strategy_id) if isinstance(records, dict) else None
-    if isinstance(rec, dict):
-        if rec.get("dirty") and not _place(rec["strategy"], player):
-            # The same addition on top of the user's unsaved edits, which now start from the version just saved.
-            mine = v2.insert(rec["strategy"], {"name": player}, source="research")
-            mine = {**mine, "updated_at": saved["updated_at"], "revision": max(mine["revision"], saved["revision"] + 1)}
-            records[strategy_id] = {**rec, "strategy": mine, "base_revision": saved["revision"], "base_updated_at": saved["updated_at"]}
-        elif rec.get("dirty"):
-            records[strategy_id] = {**rec, "strategy": {**rec["strategy"], "updated_at": saved["updated_at"],
-                                                        "revision": max(rec["strategy"]["revision"], saved["revision"] + 1)},
-                                    "base_revision": saved["revision"], "base_updated_at": saved["updated_at"]}
-        else:
-            records[strategy_id] = work._record(saved)
+    work.follow_stored(session, saved)  # the editor's copy, with or without unsaved edits
     return True, f"{player} was added to {name}."
 
 
