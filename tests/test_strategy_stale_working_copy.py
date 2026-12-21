@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import unittest
+from unittest import mock
 
 import draft_strategy_v2 as v2
 import draft_strategy_work as work
@@ -44,6 +45,38 @@ class StaleWorkingCopyTests(_Base):
         with self.assertRaises(Exception):
             work.save(self.s, "gbl")
         self.assertEqual(self.names("gbl"), ["José Ramírez", "Matt Olson"])
+
+
+class ConfirmationTests(_Base):
+    def shown(self, player: str = "Matt Olson") -> list[tuple[str, str]]:
+        st = mock.Mock()
+        ui._result(st, self.s, "k", player, "gbl")
+        return [(c[0], c[1][0]) for c in st.method_calls]
+
+    def click(self) -> None:
+        ui._on_add(self.s, "pick", {}, "gbl", "Matt Olson", "k")
+
+    def test_success_is_named_shown_after_saving_and_survives_a_rerun(self) -> None:
+        self.click()
+        self.assertEqual(self.names("gbl"), ["José Ramírez", "Matt Olson"])
+        expected = [("success", "Matt Olson was added to Good balanced lineup.")]
+        self.assertEqual(self.shown(), expected)
+        self.assertEqual(self.shown(), expected)
+        self.assertEqual(self.shown("Pete Alonso"), [])
+
+    def test_a_second_add_says_it_is_already_there(self) -> None:
+        self.click()
+        self.click()
+        self.assertEqual(self.shown()[0][0], "info")
+        self.assertEqual(self.names("gbl"), ["José Ramírez", "Matt Olson"])
+
+    def test_a_failed_save_is_an_error_never_a_success(self) -> None:
+        with mock.patch.object(self.mem, "put", side_effect=OSError("down")):
+            self.click()
+        (kind, message), = self.shown()
+        self.assertEqual(kind, "error")
+        self.assertIn("Matt Olson", message)
+        self.assertEqual(self.names("gbl"), ["José Ramírez"])
 
 
 if __name__ == "__main__":

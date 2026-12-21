@@ -70,7 +70,7 @@ class AddTests(_Base):
         before = self.mem.fetch("gc")
         ok, msg = ui.add(self.s, "gbl", "Ben Rice")
         self.assertTrue(ok, msg)
-        self.assertIn("Ben Rice added to Good balanced lineup (#2)", msg)
+        self.assertIn("Ben Rice was added to Good balanced lineup.", msg)
         self.assertEqual(self.names("gbl"), ["José Ramírez", "Ben Rice"])
         self.assertEqual(self.mem.rows["gc"], before)
         self.assertEqual(self.s["draft_queue"], ["Aaron Judge"])
