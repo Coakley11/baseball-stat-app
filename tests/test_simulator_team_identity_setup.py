@@ -30,6 +30,7 @@ from simulator_team_selection import (
     SIMULATOR_SETUP_KEY,
     SIMULATOR_TEAM_KEY,
     keep_simulator_setup_off_page,
+    mark_simulator_setup_shown,
     remember_simulator_setup,
     resolve_simulator_team,
     user_simulator_setup,
@@ -99,6 +100,8 @@ class SetupSurvivesOtherPages(unittest.TestCase):
 
     def test_the_simulator_page_itself_leaves_its_widgets_alone(self) -> None:
         s = _RecordingSession({"room_team_names": "x", "room_team_count": 4})
+        mark_simulator_setup_shown(s)  # the fields are on screen (before that their values are sent to the browser)
+        s.writes.clear()
         keep_simulator_setup_off_page(s, "Draft Room Simulator")
         self.assertEqual(s.writes, [])
 
