@@ -793,6 +793,12 @@ def soft_delete(session: dict[str, Any], strategy_id: str, *, confirmed: bool,
     _check_base(stored, base_revision, base_updated_at)
     row = _to_trash(stored, reason="deleted", at=store._now())  # the copy first: a failed delete loses nothing
     _delete(backend, strategy_id)
+    try:  # Command Center: the resume link goes with the strategy, whichever screen deleted it
+        from baseball_strategy_activity import report_strategy_deleted
+
+        report_strategy_deleted(session, stored)
+    except Exception:
+        pass
     return row
 
 

@@ -375,16 +375,9 @@ def delete_strategy(session: dict[str, Any], strategy_id: str, *, confirmed: boo
         raise StrategyError(PAUSED_MESSAGE)
     if not confirmed:
         raise StrategyError("Confirm before deleting this strategy.")
-    doomed = get_strategy(session, strategy_id)
     import draft_strategy_v2 as v2
 
     v2.soft_delete(session, strategy_id, confirmed=True)
-    try:  # Command Center: the strategy's resume link goes away with it
-        from baseball_strategy_activity import report_strategy_deleted
-
-        report_strategy_deleted(session, doomed)
-    except Exception:
-        pass
     forget_loaded(session, strategy_id)
     import draft_strategy_work as work
 

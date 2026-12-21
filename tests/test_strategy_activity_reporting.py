@@ -125,5 +125,21 @@ class StrategyActivityTests(unittest.TestCase):
         self.assertEqual(len(c.events), 1)
 
 
+class DeletionPathTests(unittest.TestCase):
+    """The screen deletes through draft_strategy_v2.soft_delete, so the report must hang there."""
+
+    def test_soft_delete_reports_the_deletion(self) -> None:
+        import draft_strategy_v2 as v2
+
+        stored = _strategy()
+        with mock.patch("strategy_deletion_guard.deletion_allowed", return_value=True), \
+                mock.patch.object(v2.store, "_require_access"), mock.patch.object(v2.store, "_backend"), \
+                mock.patch.object(v2, "_fetch", return_value=stored), mock.patch.object(v2, "_check_base"), \
+                mock.patch.object(v2, "_to_trash", return_value={"trash_id": "t"}), mock.patch.object(v2, "_delete"), \
+                mock.patch.object(A, "report_strategy_deleted") as report:
+            v2.soft_delete({}, "s1", confirmed=True)
+        report.assert_called_once_with({}, stored)
+
+
 if __name__ == "__main__":
     unittest.main()
