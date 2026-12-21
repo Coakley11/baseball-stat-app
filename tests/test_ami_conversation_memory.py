@@ -41,6 +41,7 @@ class _Store(unittest.TestCase):
         self.s: dict = {"draft_queue": ["Aaron Judge", "Juan Soto"],
                         "draft_queue_plan": {"pins": [], "notes": {}, "moves": []}, "_suite_auth_user_id": "uid-A"}
         work.open_strategy(self.s, "G")
+        work.select(self.s, "G")  # selected explicitly (owner 2026-12-13: opening in the editor never selects)
 
     def ask(self, q: str, page: str = PAGE):
         return ask(q, session_state=self.s, active_page=page, dataset=DS)
@@ -93,6 +94,7 @@ class StrategySwitching(_Store):
     def test_save_goes_to_newly_selected_strategy(self) -> None:
         self.ask("Compare Aaron Judge and Mookie Betts")
         work.open_strategy(self.s, "P")
+        work.select(self.s, "P")  # "Make this my selected strategy"
         r = self.ask("Save that finding.")
         self.assertIn("**Power bats**", r.answer)
         p = sp.pending(self.s)
@@ -104,6 +106,7 @@ class StrategySwitching(_Store):
         p = sp.pending(self.s)
         self.assertEqual(p.strategy_id, "G")
         work.open_strategy(self.s, "P")  # the user switches before pressing Save
+        work.select(self.s, "P")
         self.assertTrue(sp.apply_proposal(self.s, p.id)["ok"])
         self.assertEqual(len(self.research("G")), 1)
         self.assertEqual(self.research("P"), [])

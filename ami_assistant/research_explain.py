@@ -103,7 +103,7 @@ def explain_decline(ds: Any, name: str) -> str | None:
 
 def why_ranked_lead(session: Mapping[str, Any], profile: Any, names: list[str]) -> str:
     """“You ranked X #1 and Y #4 …”, with the user's notes, before the data comparison."""
-    from ami_assistant.strategy_context import selected_strategy
+    from ami_assistant.strategy_context import selected_record
     from ami_assistant.strategy_review import queue_names
 
     if not profile.has_strategy:
@@ -112,12 +112,9 @@ def why_ranked_lead(session: Mapping[str, Any], profile: Any, names: list[str]) 
     def rank(n: str) -> int:
         n = n.lower()
         return next((i for i, q in enumerate(queue, 1) if q == n or q.startswith(n) or n.startswith(q)), 0)
-    sel = selected_strategy(session)
     notes = {}
     try:
-        import draft_strategy_work as work
-
-        rec = (session.get(work.WORK_KEY) or {}).get(sel.get("id")) or {}
+        _sid, rec = selected_record(session)  # the selected strategy, open in the editor or not (owner 2026-12-13)
         notes = (rec.get("strategy") or {}).get("notes") or {}
     except Exception:
         notes = {}

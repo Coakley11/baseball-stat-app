@@ -257,7 +257,7 @@ class OwnerNamedActionTests(unittest.TestCase):
         self.assertIn('btn_label = "🔴 Draft Player"', (ROOT / "live_draft_room_ui.py").read_text(encoding="utf-8"))
 
     def test_add_to_queue_is_the_gold_star_everywhere(self) -> None:
-        self.assertEqual(_widget_icons("draft_strategy_ui.py")["Add to Queue"], ["⭐"])
+        self.assertEqual(_widget_icons("draft_strategy_ui.py")["Add to Global Queue"], ["⭐"])
         self.assertEqual(_widget_icons("draft_queue_panel.py")["Add"], ["⭐"])
         self.assertEqual(_widget_icons("live_draft_room_ui.py")["Queued"], ["⭐"])
         for name in ("draft_ui.py", "live_draft_room_ui.py"):

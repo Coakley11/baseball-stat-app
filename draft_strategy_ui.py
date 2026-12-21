@@ -111,21 +111,26 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
         eff = None
     ctx = store.current_draft_context(session)
     with st.container(border=True):
-        st.markdown("**Your draft settings**")
+        import ui_hierarchy as u1
+
+        u1.section_heading(st, "⚙️", "Your draft settings")
         if eff is not None:
-            rows = [f"- **Settings from:** {eff.source_label}"]
-            if eff.team_count:
-                rows.append(f"- **Teams:** {eff.team_count}")
-            if eff.rounds:
-                rows.append(f"- **Rounds:** {eff.rounds}")
-            rows.append(f"- **Scoring format:** {eff.scoring_format}")
-            if eff.is_points and eff.points_weights:
-                rows.append("- **Points:** " + ", ".join(f"{k} {v:g}" for k, v in list(eff.points_weights.items())[:8]))
-            elif eff.categories:
-                rows.append("- **Categories:** " + ", ".join(eff.categories))
-            rows.append(f"- **Projection window:** {eff.projection_window} seasons")
-            rows.append(f"- **Projection style:** {eff.projection_style}")
-            st.markdown("\n".join(rows))
+
+            where = {"official": "Active league", "temporary": "Temporary Simulator draft"}.get(eff.source, "App settings")
+            u1.identity_banner(st, "🏟️", eff.league_name or eff.source_label, tag=where,
+                               pills=[f"{eff.team_count} teams" if eff.team_count else "",
+                                      f"{eff.rounds} rounds" if eff.rounds else ""])
+            left, right = st.columns(2)
+            with left:
+                u1.kv_grid(st, [("📊 Scoring", _scoring_label(eff))])
+            with right:
+                u1.kv_grid(st, [("🗓️ Projection window", f"{eff.projection_window} seasons"),
+                                ("🔮 Projection style", eff.projection_style)])
+            scored = ([(f"{k} {v:g}", "") for k, v in list(eff.points_weights.items())[:10]] if eff.is_points
+                      else [(str(c), "") for c in eff.categories])
+            if scored:
+                u1.section_label(st, "Points" if eff.is_points else "Scoring categories")
+                u1.chips(st, scored)
             changed = differs_from_league(session)
             if changed:
                 st.caption("Changed on a research page: " + "; ".join(changed) + ".")
@@ -134,15 +139,9 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
 
                     restore_league_defaults(session, source_page="Draft Strategy Assistant")
                     st.rerun()
-            if eff.source == "official":
-                st.caption("Your Active League's saved settings (choose another league in **Saved Draft Library**). "
-                           "Saved strategies keep the settings they were built with.")
-            elif eff.source == "temporary":
-                st.caption("A temporary Simulator mock draft is in use; turn its override off to return to your Active "
-                           "League's settings. Nothing is saved to the league.")
-            else:
-                st.caption("No Active League: these are the app's draft settings. Choose a league in **Saved Draft "
-                           "Library** to use its settings everywhere.")
+            st.caption({"official": "From your Active League; change it in **Saved Draft Library**. Saved strategies keep the settings they were built with.",
+                        "temporary": "A temporary Simulator mock draft is in use; nothing is saved to the league."}.get(
+                eff.source, "No Active League: these are the app's draft settings. Choose a league in **Saved Draft Library**."))
         else:
             rows = [f"- **{label}:** {ctx[key]}" for key, label in _SETTING_LABELS if ctx.get(key) not in (None, "")]
             st.markdown("\n".join(rows) if rows else "No draft settings yet.")
@@ -159,6 +158,14 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
             args=(session,),
             help="Saved with each new strategy so you remember how it was built.",
         )
+
+
+def _scoring_label(eff: Any) -> str:
+    """The scoring format as the league has it; "points" is added only when the label does not already say so."""
+    fmt = str(getattr(eff, "scoring_format", "") or "").strip()
+    if getattr(eff, "is_points", False):
+        return fmt if "point" in fmt.lower() else (f"{fmt} · points" if fmt else "Points")
+    return fmt or "Categories"
 
 
 def _approach_changed(session: dict[str, Any]) -> None:
@@ -201,7 +208,9 @@ def _render_queue(st: Any, session: dict[str, Any], *, drafted: set[str] | None 
     except ImportError:
         draft_marks = {}
     with st.container(border=True):
-        st.markdown(f"**Global Queue** · {len(queue)} player{'s' if len(queue) != 1 else ''}")
+        import ui_hierarchy as u1
+
+        u1.section_heading(st, "⭐", "Global Queue", suffix=f"{len(queue)} player{'s' if len(queue) != 1 else ''}")
         st.caption("Your general-purpose queue (free). Pro strategies below each keep their own queue; "
                    "they only meet this one when you copy or replace on purpose.")
         loaded = loaded_strategy_state(session, queue)
@@ -268,6 +277,186 @@ def _add_to_queue(st: Any, session: dict[str, Any], name: str, position: str = "
     st.rerun()
 
 
+def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool: Any) -> None:
+    """The team in the active league or draft: not the team a saved strategy is building."""
+    import ui_hierarchy as u1
+    from team_category_standing import STRONG, WEAK, split_teams, standings, team_board
+
+    rows = []
+    try:
+        from fantasy_league_context import get_active_league_context
+        from fantasy_season_results import scoring_categories
+
+        context = get_active_league_context(session)
+        mine, rivals = split_teams(team_board(context), pool, profile["team"])
+        rows = standings(mine, rivals, scoring_categories(context)) if profile["roster"] else []
+    except Exception:
+        rows = []
+    with st.container(border=True, key="draft_strategy_team"):
+        u1.section_heading(st, "📈", "Your team and needs")
+        needs = profile["position_needs"]
+        u1.identity_banner(st, "🧢", profile["team"] or "No team selected",
+                           pills=[f"{len(profile['roster'])} drafted",
+                                  ("Open: " + ", ".join(needs)) if needs else "No open required slot"])
+        if profile["roster"]:
+            u1.section_label(st, "Roster")
+            u1.people_rows(st, _roster_people(profile["roster"], pool, session))
+        if rows:
+            weak, strong = [r for r in rows if r.level == WEAK], [r for r in rows if r.level == STRONG]
+            if weak or strong:
+                col_weak, col_strong = st.columns(2)
+                for col, title, some, tone, mark in ((col_weak, "Needs work", weak, "warn", "⚠️"),
+                                                     (col_strong, "Strengths", strong, "good", "✅")):
+                    with col:
+                        u1.section_label(st, title)
+                        if some:
+                            u1.chips(st, [(f"{mark} {r.sentence}", tone) for r in some], large=True)
+                        else:
+                            st.caption("None yet")
+            even = [r.label for r in rows if r not in weak and r not in strong]
+            if even:
+                st.caption("About even: " + ", ".join(even) + ".")
+            if weak:
+                u1.callout(st, "Draft priorities:", "look for " + " and ".join(r.label for r in weak[:2]) + ".")
+        elif profile["category_needs"]:
+            u1.section_label(st, "Weak for the player pool")
+            u1.chips(st, [(f"⚠️ {c['label']} ({c['level'].lower()})", "warn") for c in profile["category_needs"]], large=True)
+        elif not profile["roster"]:
+            st.caption("Strengths and weaknesses appear once your team has drafted players.")
+
+
+def _roster_people(names: list[str], pool: Any, session: Any = None) -> list[dict[str, Any]]:
+    """Roster rows with position and photo. Photos use the app's shared headshot lookup (ids on file first, then a
+    few cached MLB lookups per run, as the queues do); with no photo the row shows initials."""
+    pos_by_name: dict[str, str] = {}
+    try:
+        if pool is not None and "fullName" in pool.columns and "Primary Position" in pool.columns:
+            sub = pool[pool["fullName"].astype(str).isin(set(names))]
+            pos_by_name = dict(zip(sub["fullName"].astype(str), sub["Primary Position"].astype(str)))
+    except Exception:
+        pos_by_name = {}
+    out = []
+    try:
+        from player_photos import reset_queue_photo_budget
+
+        if session is not None:
+            reset_queue_photo_budget(session)
+    except Exception:
+        pass
+    for n in names[:24]:
+        photo = ""
+        try:
+            from player_photos import mlb_headshot_url, queue_photo_info
+
+            info = queue_photo_info(session, n, None) if session is not None else {}
+            url = str(info.get("headshot_url") or "")
+            if not url and info.get("mlbam_id"):
+                url = mlb_headshot_url(info.get("mlbam_id"), size=80) or ""
+            photo = url.replace("d_people:generic:headshot:83:current.png/", "")  # no generic stand-in: initials show instead
+        except Exception:
+            photo = ""
+        pos = pos_by_name.get(n, "")
+        out.append({"name": n, "positions": [pos] if pos and pos.lower() != "nan" else [], "photo": photo})
+    return out
+
+
+def _drafting_now(session: dict[str, Any]) -> bool:
+    """A Live Draft in progress or the Simulator override: general targets must still be available there."""
+    from fantasy_context_source import is_live_draft_in_progress, simulator_board_sync_enabled
+
+    return bool(is_live_draft_in_progress(session) or simulator_board_sync_enabled(session))
+
+
+def _strategy_targets(st: Any, session: dict[str, Any], judge: Any, strategy_id: str, saved: bool) -> None:
+    """Targets for a saved strategy: the whole player pool, judged by its own objectives (strategy_fit, as AMI)."""
+    import strategy_fit as sf
+    import strategy_player_ui as spu
+    import ui_hierarchy as u1
+
+    obj = judge.profile.saved_objectives
+    u1.chips(st, [(f"♟️ For your strategy: {judge.name}", "good"), (f"🗓️ {judge.window} seasons", ""),
+                  (f"📊 {judge.settings.scoring_format}", ""),
+                  ("📍 Allowed: " + ", ".join(obj.eligible) if obj and obj.eligible else "📍 Every position allowed", "")]
+             + ([("⭐ Prefers " + ", ".join(obj.positions), "")] if obj and obj.positions else []))
+    choice = st.selectbox("Position", ["All positions", *(p for p in sf.POSITIONS if not (obj and obj.eligible) or p in obj.eligible)],
+                          key=f"draft_strategy_target_pos_{strategy_id}", help="Only for this list. The strategy's saved positions do not change.")
+    rows = sf.candidates(judge.ds, judge.profile, judge.queue, settings=judge.settings,
+                         positions=() if choice == "All positions" else (choice,), limit=8)
+    if not rows:
+        st.caption("No player meets this strategy's requirements here. Lower a requirement or choose another position.")
+    for i, r in enumerate(rows, 1):
+        fit = sf.evaluate(judge.ds, judge.profile, judge.queue, r["player_id"], settings=judge.settings)
+        info, add = st.columns([5, 2])
+        info.markdown(f"**{i}. {r['name']}** · {'/'.join(r['positions'])} · {'★ ' if fit.fits else ''}{fit.label}  \n"
+                      + sf.standout(judge.ds, judge.profile, judge.queue, r, settings=judge.settings))
+        if add.button(f"Add to {judge.name}", key=f"dst_add_{strategy_id}_{r['player_id']}_btn", icon=_icons.ADD_TO_QUEUE,
+                      use_container_width=True, disabled=not saved):
+            ok, message = spu.add(session, strategy_id, r["name"])
+            _flash(st, "success" if ok else "warning", message)
+            st.rerun()
+    if not saved:
+        st.caption("Save this new strategy first; then you can add players from here.")
+    n = len(judge.queue)
+    st.caption(f"From every MLB hitter in the last {judge.window} seasons, judged by this strategy's objectives. Players on a team in your "
+               "league, on the Simulator board, in your Global Queue or in another strategy are included: this plan is for a future draft. "
+               f"Left out: the {n} player{'s' if n != 1 else ''} already in {judge.name}, and anyone who misses a requirement.")
+
+
+def _render_targets(st: Any, session: dict[str, Any], pool: Any, available: Any, profile: dict[str, Any], queue: list[str]) -> None:
+    import draft_strategy_plan as plan
+    import strategy_player_ui as spu
+    import ui_hierarchy as u1
+
+    with st.container(border=True, key="draft_strategy_targets"):
+        import ui_hierarchy as _u1
+
+        _u1.section_heading(st, "🎯", "Recommended targets")
+        saved = spu.strategies(session)
+        chosen = spu.selected(session, saved) if saved else None
+        if saved and chosen is None:
+            # Owner 2026-12-13: never targets for a strategy the user didn't select (not the one open in the editor).
+            st.caption("No strategy selected for the app: choose one with **Make this my selected strategy** to see "
+                       "targets for it.")
+        if chosen is not None:
+            general = f"General targets for my {'draft' if _drafting_now(session) else 'Global Queue'}"
+            source = st.radio("Recommend for", [f"My strategy: {chosen['name']}", general], horizontal=True, key="draft_strategy_target_source")
+            if source != general:
+                try:
+                    _strategy_targets(st, session, spu.Judge(session, chosen, None), str(chosen["id"]), True)
+                except Exception as exc:  # advice; the rest of the page must keep working
+                    st.warning(f"Recommendations are unavailable right now ({type(exc).__name__}).")
+                return
+        drafting = _drafting_now(session)
+        positions = ["All positions"] + list(plan.DEPTH_POSITIONS)
+        needs = profile["position_needs"]
+        default_pos = needs[0] if drafting and needs and needs[0] in positions else "All positions"
+        choice = st.selectbox("Position", positions, index=positions.index(default_pos), key="draft_strategy_target_pos")
+        source_pool = available if drafting else plan.whole_pool(pool)
+        u1.chips(st, [("🔴 Still available in this draft" if drafting else "🌐 Every player", "good"), (f"📊 {profile['fantasy_format']}", ""),
+                      (f"📍 {choice}", "")])
+        targets = plan.recommended_targets(session, source_pool, profile, queue=queue,
+                                           position="" if choice == "All positions" else choice, limit=8)
+        if not targets:
+            st.caption("No recommendations: the projection pool is empty or every remaining player is queued.")
+        taken = {n.lower() for n in profile["drafted"]} if not drafting else set()
+        for t in targets:
+            info_col, add_col = st.columns([5, 2])
+            bits = [t["position"]]
+            if t["adp"] is not None:
+                bits.append(f"ADP {t['adp']:.0f}")
+            if t["fills_need"]:
+                bits.append("fills a need of your team")
+            if t["name"].lower() in taken:
+                bits.append("on a team in your league")
+            info_col.markdown(f"**{t['rank']}. {t['name']}** · " + " · ".join(bits)
+                              + (f"  \n{t['reason']}" if t["reason"] else ""))
+            if add_col.button("Add to Global Queue", key=f"dsq_add_{t['name']}_btn", icon=_icons.ADD_TO_QUEUE, use_container_width=True):
+                _add_to_queue(st, session, t["name"], t["position"], t["team"])
+        st.caption("Ranked by the same Decision Score as Draft Assistant, for your team and scoring format. "
+                   + ("Drafted players are left out. " if drafting else "Players on teams in your league are included: this is for future drafts. ")
+                   + "Players already in your Global Queue are left out. Nothing is added unless you choose it.")
+
+
 def _render_plan(st: Any, session: dict[str, Any], pool_fn) -> dict[str, Any]:
     """Team needs, positional depth and explained targets. Returns what the queue panel reuses."""
     import draft_strategy_plan as plan
@@ -284,22 +473,8 @@ def _render_plan(st: Any, session: dict[str, Any], pool_fn) -> dict[str, Any]:
     out["drafted"] = {n.lower() for n in profile["drafted"]}
     out["backups"] = plan.backups_for_queue(available, queue)
 
-    with st.container(border=True):
-        st.markdown("**Your team and needs**")
-        team = profile["team"] or "No team selected"
-        st.markdown(f"Team **{team}** · {profile['fantasy_format']} · {len(profile['roster'])} drafted so far")
-        if profile["roster"]:
-            st.caption("Roster: " + ", ".join(profile["roster"][:15]))
-        needs = profile["position_needs"]
-        st.markdown("**Open positions:** " + (", ".join(needs) if needs else "none required yet"))
-        if profile["category_needs"]:
-            st.markdown("**Weak categories:** " + ", ".join(
-                f"{c['label']} ({c['level'].lower()})" for c in profile["category_needs"]))
-        if profile["strengths"] and profile["roster"]:
-            st.markdown("**Strengths:** " + ", ".join(profile["strengths"]))
-        if not profile["roster"]:
-            st.caption("Category strengths and weaknesses appear once your team has drafted players "
-                       "(Draft Room Simulator or Live Draft Room).")
+    _render_team(st, session, profile, pool)
+    _render_targets(st, session, pool, available, profile, queue)
 
     depth = plan.positional_depth(available)
     if depth:
@@ -311,28 +486,6 @@ def _render_plan(st: Any, session: dict[str, Any], pool_fn) -> dict[str, Any]:
             )
             st.caption("Thin positions are worth addressing earlier; deep ones can wait.")
 
-    with st.container(border=True):
-        st.markdown("**Recommended targets**")
-        positions = ["All positions"] + list(plan.DEPTH_POSITIONS)
-        default_pos = needs[0] if needs and needs[0] in positions else "All positions"
-        choice = st.selectbox("Position", positions, index=positions.index(default_pos), key="draft_strategy_target_pos")
-        targets = plan.recommended_targets(session, available, profile, queue=queue,
-                                           position="" if choice == "All positions" else choice, limit=8)
-        if not targets:
-            st.caption("No recommendations: the projection pool is empty or every remaining player is queued.")
-        for t in targets:
-            info_col, add_col = st.columns([5, 2])
-            bits = [t["position"]]
-            if t["adp"] is not None:
-                bits.append(f"ADP {t['adp']:.0f}")
-            if t["fills_need"]:
-                bits.append("fills a need")
-            info_col.markdown(f"**{t['rank']}. {t['name']}** · " + " · ".join(bits)
-                              + (f"  \n{t['reason']}" if t["reason"] else ""))
-            if add_col.button("Add to Queue", key=f"dsq_add_{t['name']}_btn", icon=_icons.ADD_TO_QUEUE, use_container_width=True):
-                _add_to_queue(st, session, t["name"], t["position"], t["team"])
-        st.caption("Ranked by the same Decision Score as Draft Assistant, for your team and scoring format. "
-                   "Nothing is added to your queue unless you choose it.")
     return out
 
 
@@ -352,6 +505,12 @@ def render_draft_strategy_page(st: Any, session: dict[str, Any], *, pool_fn=None
     else:
         st.caption(pro_note_text("draft_strategies", "locked"))
     _show_flash(st)
+    try:  # Command Center: the Global Queue's card moves only on a substantial change
+        from baseball_strategy_activity import sync_queue_activity
+
+        sync_queue_activity(session, store._queue(session))
+    except Exception:
+        pass
     _render_settings(st, session)
     plan_state = _render_plan(st, session, pool_fn) if pool_fn is not None else {}
     queue = _render_queue(st, session, drafted=plan_state.get("drafted"), backups=plan_state.get("backups"))
@@ -362,7 +521,9 @@ def render_draft_strategy_page(st: Any, session: dict[str, Any], *, pool_fn=None
             render_locked_feature(st, session, "draft_strategies", key="draft_strategy_lock")
         else:  # signed out, or membership still loading
             with st.container(border=True):
-                st.markdown("**Saved strategies**")
+                import ui_hierarchy as _u1s
+
+                _u1s.section_heading(st, "📁", "Saved strategies")
                 st.info(reason)
         return
     from draft_strategy_pro_ui import render_pro_strategies

@@ -369,6 +369,38 @@ def ask(
                                context_summary=ctx.summary(), timings_ms={"total_ms": _ms(t_all)},
                                provider="deterministic")
         q2, notes = rw.text, list(rw.notes)
+        # Research about a saved strategy (who to add, how to research, does he fit, which of two, what next) before any
+        # reader of the strategy: naming a strategy makes it the subject, not the question (owner 2026-12-10).
+        if session is not None:
+            from ami_assistant import research_coach as rcoach
+
+            coached = rcoach.handle(session, q2, dataset=dataset, conv=conv, page=ctx.page, page_players=ctx.players,
+                                    names=_resolved_names(dataset, q2))
+            if coached is not None:
+                done, plan = coached
+                text = done.text if not notes else "_I took " + "; ".join(notes) + "._\n\n" + done.text
+                if remember:
+                    conv.add_turn(Turn(q, done.text, rcoach.INTENT, "app_data", ["strategy_fit"]))
+                    if done.listed:
+                        conv.note_players(done.listed, listed=True)
+                        conv.player_names, conv.player_ids, conv.subject_player = [], [], ""
+                    elif done.players:
+                        conv.note_players(done.players, pair=done.pair)
+                        conv.player_names, conv.player_ids = list(done.players[:1]), []
+                        conv.recommended = done.players[0] if done.pair else ""
+                    conv.strategy_focus = done.focus
+                    conv.focus_page, conv.page = ctx.page, ctx.page
+                    conv.strategy_id, conv.strategy = profile.strategy_id, plan.name
+                    if plan.strategy_id != profile.strategy_id:  # another strategy was named: keep working on that one
+                        conv.working_strategy_id, conv.working_strategy = plan.strategy_id, plan.name
+                        conv.working_for = profile.strategy_id
+                    save_conversation(session, conv)
+                return AmiResponse(answer=text, intent=rcoach.INTENT, grounding="app_data",
+                                   grounding_label=GROUNDING_LABELS.get("app_data", ""),
+                                   tools=[{"tool": f"research_coach:{done.kind}", "ok": True, "ms": _ms(t_all), "error_code": ""}],
+                                   context_summary=ctx.summary(), used_context=["strategy", "conversation"],
+                                   timings_ms={"total_ms": _ms(t_all)}, provider="deterministic",
+                                   followups=done.followups[:3])
         # Saved Draft Strategy requests are recognised by object and operation first (owner testing 2026-12-08:
         # "draft", "right now" and "add" used to win over "my … strategy"). Reads answer from the saved
         # strategy; changes become one proposal the user confirms.
@@ -491,7 +523,10 @@ def ask(
                                    [f"How has {names[0]}'s power changed?"])
 
         if (is_rank_between(q2) or WHY_RANKED.search(q2)) and len(names) == 2:
-            ranked = rank_between(names, dataset, profile)
+            from ami_assistant.settings_context import ami_settings as _effective
+            from ami_assistant.strategy_review import queue_names as _queue_names
+
+            ranked = rank_between(names, dataset, profile, queue=_queue_names(session or {}), settings=_effective(session))
             if ranked is not None:
                 text = ranked.text
                 if WHY_RANKED.search(q2):  # "Why is Witt ranked higher than Freeman?": the user's own ranking first
@@ -553,7 +588,8 @@ def ask(
         from ami_assistant.strategy_coach import load_coach
         from ami_assistant.strategy_review import NEXT, STRATEGY_REVIEW, handle_strategy_review
 
-        coaching = isinstance(session, dict) and load_coach(session) is not None
+        # Not isinstance(session, dict): the running app's session is Streamlit's own mapping, so this never applied there.
+        coaching = session is not None and load_coach(session) is not None
         if not (coaching and NEXT.search(q2)) and not re.search(r"\b(?:global queue|draft (?:next|now))\b", q2, re.I):
             last_next = conv.strategy_focus.startswith("next:") and conv.turns and conv.turns[-1].intent == STRATEGY_REVIEW
             review = handle_strategy_review(session or {}, q2, dataset=dataset, profile=profile, page=ctx.page)

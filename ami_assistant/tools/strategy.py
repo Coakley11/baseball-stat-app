@@ -78,7 +78,17 @@ def _work_records(session: Mapping[str, Any]) -> dict[str, Any]:
     return recs if isinstance(recs, dict) else {}
 
 
-def _open_id(session: Mapping[str, Any]) -> str:
+def _open_id(session: Mapping[str, Any], strategies: list[dict[str, Any]] | None = None) -> str:
+    """The strategy AMI calls "selected": the account's selected one (``draft_strategy_work.selected_id``), never the
+    one open in the editor (owner 2026-12-13). Given ``strategies``, "" when the selection no longer exists."""
+    import draft_strategy_work as work
+
+    live = {str(s.get("id")) for s in strategies} if strategies is not None else None
+    return work.selected_id(session, live)
+
+
+def _editor_id(session: Mapping[str, Any]) -> str:
+    """The strategy open in the Draft Strategy editor (not the selection)."""
     import draft_strategy_work as work
 
     return str(session.get(work.OPEN_KEY) or "")
@@ -126,9 +136,11 @@ def _entries(strategy: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         key = name.lower()
         note = notes.get(key) if isinstance(notes.get(key), dict) else {}
+        items = [clean_text(n.get("text"), NOTE_LIMIT) for n in note.get("items") or [] if isinstance(n, dict)]
         out.append({"rank": rank, "name": name, "position": clean_text(e.get("position"), 20),
                     "team": clean_text(e.get("team"), 10), "pinned": key in pins,
-                    "note": clean_text(note.get("text"), NOTE_LIMIT),
+                    "note": " / ".join(t for t in items if t) or clean_text(note.get("text"), NOTE_LIMIT),
+                    "note_count": len(items) or (1 if note.get("text") else 0),
                     "note_source": clean_text(note.get("source"), 20)})
     return out
 
@@ -189,13 +201,15 @@ def _pick(session: Mapping[str, Any], strategies: list[dict[str, Any]], name: st
           ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any], ToolResult | None]:
     """(saved strategy or None, unsaved working copy or None, how it was chosen, failure)."""
     recs = _work_records(session)
-    open_id = _open_id(session)
+    stored_id = _open_id(session)
     live_ids = {str(s["id"]) for s in strategies}
-    open_rec = recs.get(open_id) if isinstance(recs.get(open_id), dict) else None
+    open_id = stored_id if stored_id in live_ids else ""
+    # A brand-new strategy that was never saved exists only in the editor: reachable by its name, never selected.
+    open_rec = recs.get(_editor_id(session)) if isinstance(recs.get(_editor_id(session)), dict) else None
     open_new = bool(open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict))
     how: dict[str, Any] = {"chosen_by": ""}
-    if open_id and open_id not in live_ids and not open_new:
-        how["open_strategy_missing"] = True  # e.g. deleted elsewhere; never read
+    if stored_id and stored_id not in live_ids:
+        how["open_strategy_missing"] = True  # the selected strategy was deleted elsewhere; never read
     if name:
         hits, _ = match_strategy(name, strategies)
         new_hit = open_new and match_strategy(name, [open_rec["strategy"]])[0]
@@ -213,14 +227,13 @@ def _pick(session: Mapping[str, Any], strategies: list[dict[str, Any]], name: st
                                           candidates=_names(strategies))
     elif open_id in live_ids:
         chosen, how["chosen_by"] = next(s for s in strategies if str(s["id"]) == open_id), "selected"
-    elif open_new:
-        return None, _view(open_rec["strategy"]), {"chosen_by": "selected", "never_saved": True}, None
-    elif len(strategies) == 1:
-        chosen, how["chosen_by"] = strategies[0], "only_one"
     elif not strategies:
         return None, None, how, fail(tool_name, NO_STRATEGIES, "You don't have any saved Draft Strategies yet.")
     else:
-        return None, None, how, fail(tool_name, WHICH_STRATEGY, "Which strategy do you mean?",
+        # No valid selection: ask, never guess (owner 2026-12-13).
+        gone = ("The strategy you had selected is no longer saved (it may have been deleted). "
+                if how.get("open_strategy_missing") else "")
+        return None, None, how, fail(tool_name, WHICH_STRATEGY, gone + "Which strategy do you mean?",
                                       candidates=_names(strategies))
     rec = recs.get(str(chosen["id"])) if isinstance(recs.get(str(chosen["id"])), dict) else None
     unsaved = None
@@ -259,7 +272,7 @@ def list_my_strategies(*, session: Mapping[str, Any]) -> ToolResult:
         return failure
     from activity_time import format_display_date
 
-    open_id = _open_id(session)
+    open_id = _open_id(session, strategies)
     recs = _work_records(session)
     rows = [{"name": clean_text(s.get("name"), NAME_LIMIT), "players": len(s.get("queue") or []),
              "selected": str(s["id"]) == open_id,
@@ -267,7 +280,7 @@ def list_my_strategies(*, session: Mapping[str, Any]) -> ToolResult:
              # Stored UTC → the viewer's display date ("Dec 9, 2026"), like every other date shown.
              "updated_at": format_display_date(s.get("updated_at"),
                                                fallback=clean_text(s.get("updated_at"), 40)[:10])} for s in strategies]
-    open_rec = recs.get(open_id) if isinstance(recs.get(open_id), dict) else None
+    open_rec = recs.get(_editor_id(session)) if isinstance(recs.get(_editor_id(session)), dict) else None
     never_saved = (clean_text(open_rec["strategy"].get("name"), NAME_LIMIT)
                    if open_rec and open_rec.get("new") and isinstance(open_rec.get("strategy"), dict) else "")
     return ToolResult("list_my_strategies", True, {"strategies": rows, "never_saved_open": never_saved})

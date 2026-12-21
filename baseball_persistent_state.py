@@ -148,6 +148,8 @@ _WORKFLOW_KEYS = (
     "draft_queue_plan",
     "draft_queue_adaptive",
     "_draft_strategy_loaded",
+    "selected_draft_strategy_id",
+    "ami_voice_notice_seen",
     "draft_archive_teams",
     "active_draft_archive_id",
     "fantasy_league_context_state",
@@ -533,6 +535,8 @@ def build_baseball_disk_state(st: Any) -> dict[str, Any]:
                     state[key] = copy.deepcopy(ss[key])
             except Exception:
                 state[key] = ss[key]
+    # selected_draft_strategy_id is saved as the user chose it ("Make this my selected strategy"); the strategy open in
+    # the editor is never copied into it (owner 2026-12-13: editing another strategy must not change the selection).
     for key in _WORKFLOW_KEYS:
         if key in ss:
             try:

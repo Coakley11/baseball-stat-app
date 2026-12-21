@@ -98,7 +98,8 @@ class CoachFlowTests(_Base):
     def test_the_objective_follows_the_user_across_pages_for_saves(self) -> None:
         self.ask("I want to draft power hitters into my Power-Hitting strategy", page="Trend Value")
         self.ask("Where did I rank Aaron Judge?", page="Comparison Tool")
-        self.s.pop("_draft_strategy_open_id", None)  # no strategy selected in the editor
+        self.s.pop("_draft_strategy_open_id", None)  # no strategy open in the editor ...
+        self.s.pop("selected_draft_strategy_id", None)  # ... and none selected
         self.ask("Save this finding to my strategy", page="Comparison Tool")
         p = sp.pending(self.s)
         self.assertIsNotNone(p)

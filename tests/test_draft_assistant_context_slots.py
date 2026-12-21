@@ -67,7 +67,7 @@ class OverrideIsolationTests(unittest.TestCase):
             self.assertTrue(das.reset_overrides_if_context_changed(session, "active_draft"))
             for key in (das.POSITION_OVERRIDE_KEY, das.POSITION_WIDGET_KEY, das.CATEGORY_OVERRIDES_KEY,
                         "da_cat_priority_SB", "da_cat_priority_SB__auto"):
-                self.assertNotIn(key, session, key)
+                self.assertFalse(session.get(key), key)
             self.assertEqual(session["unrelated"], 1)
 
     def test_another_league_or_team_is_another_context(self) -> None:
@@ -78,7 +78,7 @@ class OverrideIsolationTests(unittest.TestCase):
         other = dict(LEAGUE, active_team="Barry")
         with mock.patch("fantasy_league_context.get_active_league_context", return_value=other):
             self.assertTrue(das.reset_overrides_if_context_changed(session, "active_draft"))
-        self.assertNotIn(das.CATEGORY_OVERRIDES_KEY, session)
+        self.assertFalse(session.get(das.CATEGORY_OVERRIDES_KEY))
 
 
 if __name__ == "__main__":

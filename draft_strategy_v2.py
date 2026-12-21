@@ -7,7 +7,8 @@ order, ``name``, ``approach``, ``context``) still work and Load into queue is un
     {schema_version: 2, id, name, created_at, updated_at, revision: int, approach,
      queue: [{name, player_id, position, team, added_at, source}],     # the strategy's own queue
      players: [{rank, name, player_id, position, note}],                # v1 mirror of queue + notes
-     notes: {player_key: {text, updated_at, source: user | ami_confirmed}},
+     notes: {player_key: {items: [{id, text, at, updated_at, source: user | ami_confirmed}],  # the player's notes
+                          text, updated_at, source}},                   # derived from items, for older readers
      pins: [player_key], priorities: {}, preferences: {}, settings: {},
      context: {}, explanations: [str],
      provenance: {migrated_from, migrated_at, created_from},
@@ -49,6 +50,7 @@ RESEARCH_ITEM_TYPE = "draft_strategy_research"
 MAX_BYTES = 512 * 1024
 QUEUE_MAX = 300
 NOTE_MAX = 500
+NOTES_PER_PLAYER = 20
 PINS_MAX = 25
 EDITS_MAX = 50
 RESEARCH_MAX = 100
@@ -155,7 +157,7 @@ def _reconcile_mirror(s: dict[str, Any], raw_players: Any) -> None:
         text = str(p.get("note") or "").strip()
         key = player_key(p.get("name"))
         if text and text != str((s["notes"].get(key) or {}).get("text") or ""):
-            s["notes"][key] = {**(s["notes"].get(key) or {}), "text": text, "updated_at": stamp, "source": "user"}
+            s["notes"][key] = _note_record([_note_item(text, at=stamp)], (s["notes"].get(key) or {}).get("mlbam_id"))
 
 
 def _dedupe(entries: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -168,20 +170,45 @@ def _dedupe(entries: list[dict[str, str]]) -> list[dict[str, str]]:
     return out
 
 
-def _clean_notes(raw: Any) -> dict[str, dict[str, str]]:
-    out: dict[str, dict[str, str]] = {}
+def _note_item(text: str, *, at: str, source: str = "user", updated_at: str = "", note_id: str = "") -> dict[str, str]:
+    # A note from before several were possible has no id; "n1" is stable, so upgrade stays pure and repeatable.
+    return {"id": note_id or "n1", "text": text, "at": at, "updated_at": updated_at or at,
+            "source": source if source in NOTE_SOURCES else "user"}
+
+
+def _note_record(items: list[dict[str, str]], mlbam_id: Any = None) -> dict[str, Any]:
+    """One player's notes. ``items`` is the only original; text, time and source are derived from it for code (and
+    older releases) that know one note per player, so nothing written there is lost either."""
+    newest = max(reversed(items), key=lambda n: n["updated_at"])  # on a tie, the one added last
+    rec: dict[str, Any] = {"items": items, "text": "\n".join(n["text"] for n in items), "updated_at": newest["updated_at"],
+                           "source": newest["source"]}
+    if str(mlbam_id or "").strip():
+        rec["mlbam_id"] = str(mlbam_id).strip()[:20]
+    return rec
+
+
+def _clean_notes(raw: Any) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
     for k, v in (raw or {}).items() if isinstance(raw, dict) else ():
         if isinstance(v, str):
             v = {"text": v}
         if not isinstance(v, dict):
             continue
         # Stored text is never trimmed (NOTE_MAX applies to new notes only).
-        key, text = player_key(k), str(v.get("text") or "").strip()
-        if key and text:
-            src = v.get("source") if v.get("source") in NOTE_SOURCES else "user"
-            out[key] = {"text": text, "updated_at": str(v.get("updated_at") or ""), "source": src}
-            if str(v.get("mlbam_id") or "").strip():
-                out[key]["mlbam_id"] = str(v["mlbam_id"]).strip()[:20]
+        key, text, at = player_key(k), str(v.get("text") or "").strip(), str(v.get("updated_at") or "")
+        items: list[dict[str, str]] = []
+        for n in v.get("items") if isinstance(v.get("items"), list) else ():
+            if not isinstance(n, dict) or not str(n.get("text") or "").strip():
+                continue
+            nid = _text(n.get("id"), 20)
+            if not nid or nid in {i["id"] for i in items}:
+                nid = next(f"n{c}" for c in range(1, 10_000) if f"n{c}" not in {i["id"] for i in items})
+            items.append(_note_item(str(n["text"]).strip(), at=str(n.get("at") or at), source=str(n.get("source") or ""),
+                                    updated_at=str(n.get("updated_at") or ""), note_id=nid))
+        if not items and text:
+            items = [_note_item(text, at=at, source=str(v.get("source") or ""))]
+        if key and items:
+            out[key] = _note_record(items, v.get("mlbam_id"))
     return out
 
 
@@ -231,6 +258,18 @@ def note_for(strategy: dict[str, Any], name: Any, mlbam_id: Any = None) -> dict[
                 return note
     note = notes.get(player_key(name))
     return note if isinstance(note, dict) else None
+
+
+def notes_of(strategy: dict[str, Any], name: Any, mlbam_id: Any = None) -> list[dict[str, str]]:
+    """Every note on a player, oldest first (the list both Queue and Notes & research show)."""
+    rec = note_for(strategy, name, mlbam_id)
+    if not rec:
+        return []
+    return list(_clean_notes({"x": rec}).get("x", {}).get("items") or [])
+
+
+def note_count(strategy: dict[str, Any]) -> int:
+    return sum(len(r["items"]) for r in _clean_notes(strategy.get("notes")).values())
 
 
 def encoded_size(s: dict[str, Any]) -> int:
@@ -360,7 +399,8 @@ def replace_queue(strategy: dict[str, Any], players: list[Any], *, context: dict
 
 def set_note(strategy: dict[str, Any], name: str, text: str, *, source: str = "user", actor: str = "user",
              at: str | None = None) -> dict[str, Any]:
-    """Set (or, with empty text, remove) the research note for a player."""
+    """Replace everything noted on a player with one note (or, with empty text, remove it all). To keep what is there
+    use ``add_note``, ``edit_note`` or ``delete_note``."""
     key, body = player_key(name), str(text or "").strip()
     if not key:
         raise StrategyError("Choose a player for the note.")
@@ -374,12 +414,95 @@ def set_note(strategy: dict[str, Any], name: str, text: str, *, source: str = "u
         if not body:
             s["notes"].pop(key, None)
         elif (s["notes"].get(key) or {}).get("text") != body or s["notes"][key].get("source") != source:
-            s["notes"][key] = {"text": body, "updated_at": stamp, "source": source}
-            entry = next((e for e in s["queue"] if player_key(e["name"]) == key), None)
-            if entry and entry.get("mlbam_id") and entry.get("id_status") == ID_OK:
-                s["notes"][key]["mlbam_id"] = entry["mlbam_id"]
+            s["notes"][key] = _note_record([_note_item(body, at=stamp, source=source)], _stable_id(s, key))
 
     return _apply(strategy, {"op": "set_note", "player": key, "source": source}, m, actor=actor, at=stamp)
+
+
+def _stable_id(s: dict[str, Any], key: str) -> str:
+    entry = next((e for e in s["queue"] if player_key(e["name"]) == key), None) or {}
+    if entry.get("mlbam_id") and entry.get("id_status") == ID_OK:
+        return entry["mlbam_id"]
+    return str((s["notes"].get(key) or {}).get("mlbam_id") or "")
+
+
+def _note_body(name: Any, text: Any) -> tuple[str, str]:
+    key, body = player_key(name), str(text or "").strip()
+    if not key:
+        raise StrategyError("Choose a player for the note.")
+    if not body:
+        raise StrategyError("Write the note first.")
+    if len(body) > NOTE_MAX:
+        raise StrategyError(f"Notes can be up to {NOTE_MAX} characters.")
+    return key, body
+
+
+def _note_key(s: dict[str, Any], name: Any) -> str:
+    """Where this player's notes are kept (also after a name change, through his stable id)."""
+    key = player_key(name)
+    entry = next((e for e in s["queue"] if player_key(e["name"]) == key), None) or {}
+    rec = note_for(s, name, entry.get("mlbam_id"))
+    return next((k for k, r in s["notes"].items() if r is rec), key)
+
+
+def add_note(strategy: dict[str, Any], name: str, text: str, *, source: str = "user", actor: str = "user",
+             at: str | None = None) -> dict[str, Any]:
+    """Add one more note on a player; the earlier ones stay. The same words twice are kept once."""
+    import uuid
+
+    key, body = _note_body(name, text)
+    if source not in NOTE_SOURCES:
+        raise StrategyError("Unknown note source.")
+    stamp = at or store._now()
+
+    def m(s: dict[str, Any]) -> None:
+        where = _note_key(s, name)
+        items = list((s["notes"].get(where) or {}).get("items") or [])
+        if any(n["text"] == body for n in items):
+            return
+        if len(items) >= NOTES_PER_PLAYER:
+            raise StrategyError(f"A player can have up to {NOTES_PER_PLAYER} notes. Delete one first.")
+        items.append(_note_item(body, at=stamp, source=source, note_id=uuid.uuid4().hex[:8]))
+        s["notes"][where] = _note_record(items, _stable_id(s, key))
+
+    return _apply(strategy, {"op": "add_note", "player": key, "source": source}, m, actor=actor, at=stamp)
+
+
+def edit_note(strategy: dict[str, Any], name: str, note_id: str, text: str, *, actor: str = "user",
+              at: str | None = None) -> dict[str, Any]:
+    """Change one note; every other note on the player stays as it is."""
+    key, body = _note_body(name, text)
+    stamp = at or store._now()
+
+    def m(s: dict[str, Any]) -> None:
+        where = _note_key(s, name)
+        items = list((s["notes"].get(where) or {}).get("items") or [])
+        if not any(n["id"] == note_id for n in items):
+            raise StrategyError("That note no longer exists.")
+        s["notes"][where] = _note_record(
+            [{**n, "text": body, "updated_at": stamp, "source": "user"} if n["id"] == note_id and n["text"] != body else n
+             for n in items], _stable_id(s, key))
+
+    return _apply(strategy, {"op": "edit_note", "player": key}, m, actor=actor, at=stamp)
+
+
+def delete_note(strategy: dict[str, Any], name: str, note_id: str, *, actor: str = "user",
+                at: str | None = None) -> dict[str, Any]:
+    """Delete one note; every other note on the player stays."""
+    key = player_key(name)
+
+    def m(s: dict[str, Any]) -> None:
+        where = _note_key(s, name)
+        items = list((s["notes"].get(where) or {}).get("items") or [])
+        left = [n for n in items if n["id"] != note_id]
+        if len(left) == len(items):
+            raise StrategyError("That note no longer exists.")
+        if left:
+            s["notes"][where] = _note_record(left, _stable_id(s, key))
+        else:
+            s["notes"].pop(where, None)
+
+    return _apply(strategy, {"op": "delete_note", "player": key}, m, actor=actor, at=at)
 
 
 def pin(strategy: dict[str, Any], name: str, *, actor: str = "user", at: str | None = None) -> dict[str, Any]:
@@ -534,6 +657,12 @@ def save_strategy_v2(session: dict[str, Any], strategy: dict[str, Any], base_rev
             store._store_call(backups.put, s["id"], str(stored.get("name") or s["name"]),
                               {"backup_of": s["id"], "backed_up_at": now, "strategy": copy.deepcopy(stored)})
     store._store_call(backend.put, s["id"], s["name"], s)
+    try:  # Command Center: a created or meaningfully changed strategy updates its one card (best effort)
+        from baseball_strategy_activity import report_strategy_saved
+
+        report_strategy_saved(session, stored, s)
+    except Exception:
+        pass
     return s
 
 
@@ -664,6 +793,12 @@ def soft_delete(session: dict[str, Any], strategy_id: str, *, confirmed: bool,
     _check_base(stored, base_revision, base_updated_at)
     row = _to_trash(stored, reason="deleted", at=store._now())  # the copy first: a failed delete loses nothing
     _delete(backend, strategy_id)
+    try:  # Command Center: the resume link goes with the strategy, whichever screen deleted it
+        from baseball_strategy_activity import report_strategy_deleted
+
+        report_strategy_deleted(session, stored)
+    except Exception:
+        pass
     return row
 
 

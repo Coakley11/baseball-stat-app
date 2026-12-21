@@ -141,7 +141,7 @@ class StrategyComposer:
         focus = self.plan.focus or sr.F_SUMMARY
         lead: list[str] = []
         if d.get("open_strategy_missing"):
-            lead.append("_The strategy that was open in the editor is no longer saved (it may have been deleted), "
+            lead.append("_The strategy you had selected is no longer saved (it may have been deleted), "
                         "so I didn't use it._")
         if saved is None and isinstance(unsaved, dict):  # a new strategy that was never saved
             body = self._focus(unsaved, focus, d, label="in the editor (not saved yet)", research=[])
@@ -295,7 +295,7 @@ class StrategyComposer:
 
     def _summary(self, view, who, label, research) -> str:
         entries = view["entries"]
-        notes = sum(1 for e in entries if e.get("note"))
+        notes = sum(int(e.get("note_count") or bool(e.get("note"))) for e in entries)
         pins = sum(1 for e in entries if e.get("pinned"))
         lines = [f"{who}: {len(entries)} player{'s' if len(entries) != 1 else ''} · {pins} pinned · "
                  f"{notes} note{'s' if notes != 1 else ''} · {len(research)} research entr{'y' if len(research) == 1 else 'ies'} · "

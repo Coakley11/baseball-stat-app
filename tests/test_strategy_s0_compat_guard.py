@@ -188,8 +188,11 @@ class SliceTwoFormatTests(unittest.TestCase):
                 dss.update_strategy(session, BIG_ID, confirm_overwrite=True)
             after = ws.raw()[BIG_ID]
             kept = set(before) - {"players", "queue", "context", "updated_at", "name", "revision", "edits"}
-            for field in kept:
-                self.assertEqual(after[field], before[field], field)  # notes, pins, settings ...
+            for field in kept - {"notes"}:
+                self.assertEqual(after[field], before[field], field)  # pins, settings ...
+            for key, note in before["notes"].items():  # since 2026-12-10 a note may also carry its list (items)
+                self.assertEqual({k: v for k, v in after["notes"][key].items() if k != "items"}, note)
+            self.assertEqual(set(after["notes"]), set(before["notes"]))
             self.assertEqual([p["name"] for p in after["players"]], ["Juan Soto", "Aaron Judge"])
             if "queue" in after:  # Slice 2's store keeps its own queue in step with players
                 self.assertEqual([e["name"] for e in after["queue"]], ["Juan Soto", "Aaron Judge"])
