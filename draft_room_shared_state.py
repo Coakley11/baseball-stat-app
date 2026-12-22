@@ -11,6 +11,8 @@ import copy
 import json
 import random
 import string
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -1075,6 +1077,26 @@ def get_shared_room_store() -> SharedRoomStore:
     return _DEFAULT_STORE
 
 
+# Every tab of a draft asks for the same room document about once a second (the expiry check, the chat's commissioner check
+# and the timer's authority check each read it). Reads within the caller's max_age_sec share one copy for this whole server
+# process, as the per-tab soft cache already allowed each tab to; a write on this server drops it at once
+# (forget_process_room_documents, called by the store on every write), and force=True always reads the database.
+_PROCESS_DOC_LOCK = threading.Lock()
+_PROCESS_DOCS: dict[str, tuple[float, str]] = {}
+_PROCESS_DOCS_VERSION = 0
+
+
+def forget_process_room_documents() -> None:
+    global _PROCESS_DOCS_VERSION
+    with _PROCESS_DOC_LOCK:
+        _PROCESS_DOCS_VERSION += 1
+        _PROCESS_DOCS.clear()
+
+
+def _process_doc_cacheable(store: Any) -> bool:
+    return store is None and shared_room_backend_name() == "supabase"
+
+
 def load_shared_room_document(
     session: dict[str, Any] | None,
     room_code: str,
@@ -1107,8 +1129,27 @@ def load_shared_room_document(
                 age = max_age_sec + 1
             if age <= max_age_sec and isinstance(cache.get("document"), dict):
                 return cache["document"]
+    shared = _process_doc_cacheable(store)
+    version = 0
+    if shared:
+        with _PROCESS_DOC_LOCK:
+            version, hit = _PROCESS_DOCS_VERSION, _PROCESS_DOCS.get(code)
+        if hit is not None and not force and time.monotonic() - hit[0] <= max_age_sec:
+            document = json.loads(hit[1])
+            if isinstance(session, dict):
+                session[SHARED_DOC_SOFT_CACHE_KEY] = {"room_code": code, "loaded_at": now, "document": document}
+            return document
     backend = store or get_shared_room_store()
     document = backend.load(code)
+    if shared and isinstance(document, dict):
+        try:
+            text = json.dumps(document, default=str)
+        except (TypeError, ValueError):
+            text = ""
+        if text:
+            with _PROCESS_DOC_LOCK:
+                if version == _PROCESS_DOCS_VERSION:  # nothing was written while this read was under way
+                    _PROCESS_DOCS[code] = (time.monotonic(), text)
     if isinstance(session, dict):
         session[SHARED_DOC_SOFT_CACHE_KEY] = {
             "room_code": code,

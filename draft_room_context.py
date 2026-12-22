@@ -489,7 +489,7 @@ def sync_shared_draft_room(
 
     head_diverged = False
     if not force:
-        load_head = getattr(backend, "load_head", None)
+        load_head = getattr(backend, "load_head_recent", None) or getattr(backend, "load_head", None)
         if callable(load_head):
             head = load_head(room_code)
             if isinstance(head, dict):
