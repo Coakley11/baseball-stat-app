@@ -32,25 +32,36 @@ _POSITION_QUESTION_ALIASES: dict[str, tuple[str, ...]] = {
     "P": ("pitcher", "pitchers", "pitching"),
 }
 
+_APP_ATTRS = (
+    "live_draft_current_slot",
+    "live_draft_next_pick_for_team",
+    "live_draft_recommendations",
+    "serialize_live_draft_room",
+)
+_APP_MODULE: Any = None  # the last running app module that had them all
+
+
 def _import_baseball_app():
-    """Load the Streamlit entry module (Linux deploy uses Streamlit_app.py)."""
+    """Load the Streamlit entry module (Linux deploy uses Streamlit_app.py).
+
+    QA 2026-12-22: Streamlit swaps ``__main__`` for each session's run. While another session's run had only just started,
+    its module did not define these functions yet, the check below failed, and ``import streamlit_app`` EXECUTED THE WHOLE
+    31,000-line app again, for tens of seconds, with every other session's thread waiting on the import lock; a Pause click
+    sat behind it. Inside the running app the answer is the running module, or the last one that had the functions."""
+    global _APP_MODULE
     import importlib
     import sys
+    from pathlib import Path
 
-    # Under ``streamlit run`` the app executes as ``__main__``, so importing it by name
-    # compiled the 31k-line script again and re-executed its top level inside the
-    # Live Draft paint fragment. Reuse the running module when it is this app.
     main = sys.modules.get("__main__")
-    if main is not None and all(
-        hasattr(main, attr)
-        for attr in (
-            "live_draft_current_slot",
-            "live_draft_next_pick_for_team",
-            "live_draft_recommendations",
-            "serialize_live_draft_room",
-        )
-    ):
+    if main is not None and all(hasattr(main, attr) for attr in _APP_ATTRS):
+        _APP_MODULE = main
         return main
+    if _APP_MODULE is not None and all(hasattr(_APP_MODULE, attr) for attr in _APP_ATTRS):
+        return _APP_MODULE
+    if Path(str(getattr(main, "__file__", "") or "")).name.lower() == "streamlit_app.py":
+        # The app is running but has not defined them yet (its first run): never execute a second copy of it.
+        raise ImportError("the running app has not defined its Live Draft functions yet")
 
     last_exc: Exception | None = None
     for name in ("streamlit_app", "Streamlit_app"):
