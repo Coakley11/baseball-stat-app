@@ -96,6 +96,13 @@ def _request(method: str, path: str, **kwargs: Any) -> Any:
     # Shared rooms are multi-writer — never serve GET from the session read cache.
     kwargs.setdefault("use_cache", False)
     writes = method.upper() != "GET"
+    if not writes:
+        try:  # a click waiting on this page's script goes first; reads only, never a write
+            from live_draft_click_priority import yield_to_pending_rerun
+
+            yield_to_pending_rerun()
+        except ImportError:
+            pass
     if writes:
         forget_waiting_rooms()
     try:
