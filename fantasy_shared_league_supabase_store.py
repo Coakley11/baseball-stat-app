@@ -18,6 +18,13 @@ def _utc_now_iso() -> str:
 def _request(method: str, path: str, **kwargs: Any) -> Any:
     from suite_storage_supabase import _invalidate_read_cache_for_table, _request as supabase_request
 
+    if method.upper() == "GET":
+        try:  # a click waiting on this page's script goes first; reads only, never a write
+            from live_draft_click_priority import yield_to_pending_rerun
+
+            yield_to_pending_rerun()
+        except ImportError:
+            pass
     try:
         result = supabase_request(method, path, **kwargs)
     except RuntimeError as exc:
