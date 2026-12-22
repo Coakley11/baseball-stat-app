@@ -789,26 +789,6 @@ def permanently_delete_live_draft(
             # Saved as a board restore: the account copy's larger (Live-mirrored) board is not copied back.
             save_reason = "restore_previous_board"
             session["_sim_board_tools_pending_persist"] = "restore_previous_board"
-            if st is not None:
-                # Save the restored board now, as the Simulator page would on its next draw: if the user refreshes or
-                # signs out first, the account copy must not still hold the Live-mirrored board (QA 2026-12-21).
-                # Any Streamlit session-state access can raise its rerun signal (not an Exception): that interrupted the
-                # save and left the Live-mirrored board in the account. Repeat the save, then pass the signal on.
-                _pending_signal: BaseException | None = None
-                for _attempt in range(3):
-                    try:
-                        from draft_room_state import persist_draft_board_to_storage
-
-                        persist_draft_board_to_storage(st, session, session.get("draft_room_table"),
-                                                       reason="restore_previous_board")
-                        session.pop("_sim_board_tools_pending_persist", None)
-                        break
-                    except Exception:
-                        break  # the pending save above still runs when the Simulator is next drawn
-                    except BaseException as signal:  # noqa: BLE001 - rerun/stop signals must be re-raised
-                        _pending_signal = signal
-                if _pending_signal is not None:
-                    raise _pending_signal
 
     # Mark locally dirty so enrich_save_payload cannot reinject the deleted room.
     session["_live_draft_locally_dirty"] = True
@@ -890,6 +870,27 @@ def permanently_delete_live_draft(
     }
     session["_live_draft_session_ended_notice"] = session[ENDED_NOTICE_KEY]
     session.pop("_live_draft_controls_locked", None)
+
+    if st is not None and simulator_restored and simulator_restored.get("ok"):
+        # Save the restored board now, as the Simulator page would on its next draw: if the user refreshes or
+        # signs out first, the account copy must not still hold the Live-mirrored board (QA 2026-12-21).
+        # Any Streamlit session-state access can raise its rerun signal (not an Exception): that interrupted the
+        # save and left the Live-mirrored board in the account. Repeat the save, then pass the signal on.
+        _pending_signal: BaseException | None = None
+        for _attempt in range(3):
+            try:
+                from draft_room_state import persist_draft_board_to_storage
+
+                persist_draft_board_to_storage(st, session, session.get("draft_room_table"),
+                                               reason="restore_previous_board")
+                session.pop("_sim_board_tools_pending_persist", None)
+                break
+            except Exception:
+                break  # the pending save above still runs when the Simulator is next drawn
+            except BaseException as signal:  # noqa: BLE001 - rerun/stop signals must be re-raised
+                _pending_signal = signal
+        if _pending_signal is not None:
+            raise _pending_signal
 
     try:
         from baseball_persistent_state import force_save_baseball_state
