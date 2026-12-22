@@ -24,6 +24,12 @@ def _request(method: str, path: str, **kwargs: Any) -> Any:
         raise RuntimeError(str(exc)) from exc
     if method.upper() != "GET":
         _invalidate_read_cache_for_table(_TABLE)
+        try:
+            from fantasy_shared_league_authz import clear_checked_load_cache
+
+            clear_checked_load_cache()
+        except ImportError:
+            pass
     return result
 
 

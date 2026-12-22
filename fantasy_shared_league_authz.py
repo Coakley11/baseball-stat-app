@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 import time
 from typing import Any, Iterable, MutableMapping
 
@@ -289,6 +290,7 @@ def stored_commissioner(league_id: str, *, store: Any = None, fresh: bool = Fals
 
 
 def clear_stored_commissioner_cache(league_id: str = "") -> None:
+    clear_checked_load_cache(league_id)
     if league_id:
         _COMMISSIONER_CACHE.pop(str(league_id).strip(), None)
     else:
@@ -302,6 +304,36 @@ LOAD_MISSING = "missing"
 LOAD_ERROR = "error"
 
 
+# Every page run of the Live Draft read each saved league several times for the visibility pass (QA 2026-12-22: ~540 network
+# reads and ~19% of run time in 8 minutes). League documents hold no per-account data (the decision about WHO may read one is
+# made from the document afterwards), so the default store's found/missing result is shared for this whole server process for
+# _CHECKED_TTL_S (the same age the copy decisions and the stored-commissioner lookups already allow). A write on this server
+# drops it at once (invalidate_shared_league_doc_cache, clear_league_copy_decisions); fresh=True, an explicit store and every
+# authorization of a WRITE read the database. Errors are never kept.
+_CHECKED_TTL_S = 12.0
+_CHECKED_CACHE: dict[str, tuple[float, str, str]] = {}  # league id -> (read at, status, document as JSON text)
+_CHECKED_LOCK = threading.Lock()
+_CHECKED_VERSION = 0
+
+
+def clear_checked_load_cache(league_id: str = "") -> None:
+    global _CHECKED_VERSION
+    with _CHECKED_LOCK:
+        _CHECKED_VERSION += 1
+        if league_id:
+            _CHECKED_CACHE.pop(str(league_id).strip(), None)
+        else:
+            _CHECKED_CACHE.clear()
+
+
+def _checked_load_shared_ok(store: Any) -> bool:
+    try:
+        from fantasy_shared_league_supabase_store import SupabaseSharedLeagueStore
+    except ImportError:
+        return False
+    return isinstance(store, SupabaseSharedLeagueStore)
+
+
 def checked_load(league_id: str, store: Any = None, *, fresh: bool = False) -> tuple[str, dict[str, Any] | None]:
     """(found | missing | error, document). The stores' load() returns None both for "no such
     league" and for a failed request, and an authorization decision must not mistake one for the
@@ -309,10 +341,32 @@ def checked_load(league_id: str, store: Any = None, *, fresh: bool = False) -> t
     lid = str(league_id or "").strip()
     if not lid:
         return LOAD_MISSING, None
+    shared = False
     if store is None:
         from fantasy_shared_league_store import get_shared_league_store
 
         store = get_shared_league_store()
+        shared = not fresh and _checked_load_shared_ok(store)
+    if shared:
+        with _CHECKED_LOCK:
+            version, hit = _CHECKED_VERSION, _CHECKED_CACHE.get(lid)
+        if hit is not None and time.monotonic() - hit[0] < _CHECKED_TTL_S:
+            return hit[1], (json.loads(hit[2]) if hit[1] == LOAD_FOUND else None)
+        status, doc = _checked_load_uncached(lid, store, fresh)
+        if status in (LOAD_FOUND, LOAD_MISSING):
+            try:
+                text = json.dumps(doc, default=str) if status == LOAD_FOUND else ""
+            except (TypeError, ValueError):
+                text = None
+            if text is not None:
+                with _CHECKED_LOCK:
+                    if version == _CHECKED_VERSION:  # nothing was written while this read was under way
+                        _CHECKED_CACHE[lid] = (time.monotonic(), status, text)
+        return status, doc
+    return _checked_load_uncached(lid, store, fresh)
+
+
+def _checked_load_uncached(lid: str, store: Any, fresh: bool) -> tuple[str, dict[str, Any] | None]:
     loader = getattr(store, "load_checked", None)
     if callable(loader):
         try:
@@ -1000,6 +1054,7 @@ def league_copy_hidden(session: MutableMapping[str, Any] | None, context: dict[s
 
 
 def clear_league_copy_decisions() -> None:
+    clear_checked_load_cache()
     _COPY_DECISIONS.clear()
     _COMMISSIONER_CACHE.clear()
 
