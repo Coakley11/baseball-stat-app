@@ -235,6 +235,27 @@ class UnfinishedConvertedDraftReturnsTheSimulator(_Base):
         self._assert_original(signed_in, before)
         self.assertNotEqual((signed_in.get("live_draft_room") or {}).get("status"), "in_progress")
 
+    def test_end_from_a_tab_older_than_the_account_copy_is_refused_not_merged(self) -> None:
+        """QA 2026-12-21 (conversion I1): another session saved after this tab loaded, so this tab's End save is
+        refused as stale and the account keeps the Live board. A refreshed tab's End save is accepted."""
+        from suite_cloud_state import CLOUD_READ_OK
+        from workspace_cloud_guard import note_cloud_revision_seen, prepare_cloud_full_session_write
+
+        session, _room, _before, cloud_before = self._converted_with_live_picks()
+        self._terminate(permanently_end_live_draft, session)
+        saved = _built_state(session)
+
+        def plan(seen: str):
+            note_cloud_revision_seen(session, seen)
+            return prepare_cloud_full_session_write(
+                saved, session=session, read_status=CLOUD_READ_OK, cloud_state=cloud_before,
+                cloud_updated_at="2026-12-13T10:05:00", save_reason="restore_previous_board")
+
+        stale = plan("2026-12-13T10:00:00")  # the account copy is newer than the tab last loaded
+        self.assertFalse(stale.allowed)
+        self.assertEqual(stale.reason, "stale_or_unhydrated_cloud_revision")
+        self.assertTrue(plan("2026-12-13T10:05:00").allowed)  # after a refresh the tab has the latest copy
+
     def test_end_returns_the_original_simulator_board(self) -> None:
         self._check(permanently_end_live_draft, "discard")
 
