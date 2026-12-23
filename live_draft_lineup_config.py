@@ -202,8 +202,9 @@ def resolve_live_draft_lineup_slot_config(
     ):
         if candidate:
             return candidate
-    if roster_size_hint == 10 or _context_roster_size(context) == 10:
-        return build_live_draft_slot_config(roster_size=10)
+    # A 10-player roster used to be assumed to have the standard hitter set; positions are no longer guessed (Owner QA
+    # C4). Only the named one-time repair below applies the standard set, deliberately, to the league it was made for.
+    _ = roster_size_hint
     return None
 
 
@@ -264,7 +265,7 @@ def repair_live_draft_lineup_config_for_context(
         roster_size_hint=_context_roster_size(ctx),
     )
     if not slot_cfg and allow_standard_fallback and _context_roster_size(ctx) == 10:
-        slot_cfg = build_live_draft_slot_config(roster_size=10)
+        slot_cfg = build_live_draft_slot_config(roster_size=10, slots=dict(STANDARD_10_HITTER_SLOTS))
         trace["source"] = "standard_10_hitter_fallback"
     elif slot_cfg:
         trace["source"] = "archive_or_shared"
