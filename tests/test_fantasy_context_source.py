@@ -323,7 +323,7 @@ class FantasyContextSourceTests(unittest.TestCase):
         display = fantasy_context_using_display(session)
         self.assertEqual(display["kind"], "active_draft")
         active_caption = fantasy_context_using_caption(session)
-        self.assertIn("Active Draft: Practice Draft", active_caption)
+        self.assertIn("Active league: Practice Draft", active_caption)  # Owner QA 1.7 identity line
         self.assertNotIn("Temporary", active_caption)
         self.assertNotIn("unsaved", active_caption.lower())
 

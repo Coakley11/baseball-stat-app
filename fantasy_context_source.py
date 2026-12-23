@@ -763,7 +763,11 @@ def fantasy_context_using_caption(session: dict[str, Any]) -> str:
     if display["kind"] == "active_draft":
         ident = active_league_identity(session)
         if ident.get("line"):
-            return f"Active league: {ident['line']}"
+            line = ident["line"]
+            team = str(display.get("team") or "").strip()
+            if team and not ident.get("my_team"):
+                line = f"{line} · My team: {team}"
+            return f"Active league: {line}"
         name = display.get("draft_name") or "Active Draft"
         heading = str(display.get("active_heading") or "Active Draft").strip()
         team = str(display.get("team") or "").strip()
