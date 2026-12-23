@@ -362,6 +362,38 @@ class TestIdempotency(_Base):
         self.assertEqual(sorted(s for s, _ in results), ["attached", "created"])
         self.assertEqual(len({r["draft_room_id"] for _, r in results}), 1)
 
+    def test_two_devices_and_processes_name_the_same_live_draft(self) -> None:
+        """Different reset counters, separate registries (as in two server processes): one Live Draft id."""
+        owner = "user:u1|ws:w1"
+        plan_a = slc.plan_from_session(_session(_simulator_board_epoch=3), pool=_pool())
+        plan_b = slc.plan_from_session(_session(_simulator_board_epoch=9), pool=_pool())
+        self.assertEqual(plan_a["conversion_key"], plan_b["conversion_key"])
+        ids = []
+        for plan in (plan_a, plan_b):
+            slc.reset_registry_for_tests()  # another server process has no shared memory
+            _s, room = slc.claim_conversion(
+                owner, plan["conversion_key"],
+                lambda plan=plan: slc.build_converted_room(plan, {}, _pool(), init_room_fn=_init_room))
+            ids.append(room["draft_room_id"])
+            self.assertEqual(room["config"].get("draft_room_id", room["draft_room_id"]), room["draft_room_id"])
+            self.assertEqual(len(room["draft_board"]), len(FIRST_EIGHT))
+        self.assertEqual(ids[0], ids[1])
+        self.assertEqual(ids[0], slc.stable_room_id(owner, plan_a["conversion_key"]))
+
+    def test_a_genuinely_new_draft_from_the_same_board_gets_a_new_id(self) -> None:
+        owner = "user:u1|ws:w1"
+        plan = slc.plan_from_session(_session(), pool=_pool())
+        first = slc.stable_room_id(owner, plan["conversion_key"])
+        second = slc.stable_room_id(owner, plan["conversion_key"], {first})
+        third = slc.stable_room_id(owner, plan["conversion_key"], {first, second})
+        self.assertEqual(len({first, second, third}), 3)
+        self.assertEqual(slc.stable_room_id("", plan["conversion_key"]), "")
+        self.assertNotEqual(first, slc.stable_room_id("user:u2|ws:w1", plan["conversion_key"]))
+        _s, room = slc.claim_conversion(owner, plan["conversion_key"],
+                                        lambda: slc.build_converted_room(plan, {}, _pool(), init_room_fn=_init_room),
+                                        retired_ids={first})
+        self.assertEqual(room["draft_room_id"], second)
+
     def test_other_accounts_and_retired_drafts_are_not_shared(self) -> None:
         ra = _convert(_session(_suite_auth_user_id="u1"))
         rb = _convert(_session(_suite_auth_user_id="u2"))
@@ -382,7 +414,8 @@ class TestIdempotency(_Base):
         k2 = slc.plan_from_session(_session(FIRST_EIGHT[:7]))["conversion_key"]
         k3 = slc.plan_from_session(_session(_simulator_board_epoch=4))["conversion_key"]
         self.assertTrue(k1.startswith("simconv-"))
-        self.assertEqual(len({k1, k2, k3}), 3)
+        self.assertEqual(len({k1, k2}), 2)
+        self.assertEqual(k1, k3)  # a different reset counter on another device is not a different draft
         self.assertEqual(k1, slc.plan_from_session(_session())["conversion_key"])
 
 

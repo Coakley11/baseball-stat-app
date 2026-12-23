@@ -821,9 +821,10 @@ def adjust_bench_to_rounds(session: dict[str, Any], rounds: int) -> bool:
 
 def conversion_key(*, teams: list[str], rounds: int, your_team: str, picks: list[dict[str, Any]],
                    board_epoch: int = 0) -> str:
+    # board_epoch is accepted for older callers and deliberately not part of the identity: two devices of one
+    # account can hold different reset counters for the same board, and must still name the same conversion.
     payload = {
-        "v": 1,
-        "epoch": int(board_epoch or 0),
+        "v": 2,
         "teams": list(teams),
         "rounds": int(rounds),
         "your_team": str(your_team or ""),
@@ -1276,6 +1277,38 @@ def _prune(now: float) -> None:
         _REGISTRY.pop(k, None)
 
 
+STABLE_ID_MAX_GENERATIONS = 500
+
+
+def stable_room_id(owner: str, key: str, retired_ids: Any = frozenset()) -> str:
+    """The Live Draft id every device and server process of this account derives for this Simulator draft.
+
+    Same account + same board gives the same id, so two simultaneous confirmations (other tab, other
+    device, other server process) end up with one Live Draft once their account copies merge. Starting a
+    genuinely new draft from the same board is possible after the first one is retired: the next id is
+    the first generation that is not retired. "" when sessions cannot be tied to one account.
+    """
+    if not owner or not key:
+        return ""
+    retired = {str(x) for x in (retired_ids or ())}
+    for generation in range(STABLE_ID_MAX_GENERATIONS):
+        digest = hashlib.sha256(f"{owner}|{key}|{generation}".encode("utf-8")).hexdigest()
+        candidate = digest[:8].upper()
+        if candidate not in retired:
+            return candidate
+    return ""
+
+
+def _assign_room_id(room: dict[str, Any], new_id: str) -> None:
+    old = _room_id(room)
+    if not new_id or new_id == old:
+        return
+    for holder in [room] + [v for v in room.values() if isinstance(v, dict)]:
+        for field in ("draft_room_id", "draft_id", "room_id"):
+            if field in holder and str(holder.get(field) or "") == old:
+                holder[field] = new_id
+
+
 def _key_lock(ident: tuple[str, str]) -> threading.Lock:
     with _REGISTRY_GUARD:
         lock = _KEY_LOCKS.get(ident)
@@ -1312,6 +1345,7 @@ def claim_conversion(
         if entry and entry.get("draft_room_id") not in retired_ids:
             return "attached", _copy_room(entry["room"])
         room = build_fn()
+        _assign_room_id(room, stable_room_id(owner, key, retired_ids))
         with _REGISTRY_GUARD:
             _REGISTRY[ident] = {"room": _copy_room(room), "draft_room_id": _room_id(room), "at": stamp}
         return "created", room
