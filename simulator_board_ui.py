@@ -56,6 +56,22 @@ def _on_continue_as_mock() -> None:
         st.session_state["_sim_board_tools_pending_persist"] = "fork_live_draft_as_mock"
 
 
+MIRRORED_BOARD_NOTICE = (
+    "This board is currently synchronized with your active Live Draft. "
+    "Your original Simulator board is preserved in Previous Boards."
+)
+
+
+def _has_pinned_original(session: dict[str, Any]) -> bool:
+    """A converted Live Draft is running and the Simulator board it came from is kept (pinned) in Previous Boards."""
+    try:
+        from simulator_board_history import list_previous_boards
+
+        return any(isinstance(e, dict) and e.get("pinned") for e in list_previous_boards(session))
+    except Exception:
+        return False
+
+
 def render_provenance_banner(st: Any, session: dict[str, Any]) -> None:
     try:
         from simulator_board_edit import board_provenance
@@ -64,7 +80,9 @@ def render_provenance_banner(st: Any, session: dict[str, Any]) -> None:
         return
     prov = board_provenance(session)
     if is_live_draft_runtime_active(session):
-        if prov["kind"] != "other":
+        if _has_pinned_original(session):
+            st.info(MIRRORED_BOARD_NOTICE)
+        elif prov["kind"] != "other":
             st.caption("Your Live Draft is in progress: this board mirrors its picks as they are made.")
         return
     if prov["kind"] == "live_draft":
