@@ -64,6 +64,34 @@ def _resolve_commissioner(session: dict[str, Any]) -> tuple[bool, Any]:
             return False, None
 
 
+def _refresh_controls_only(st: Any, session: dict[str, Any], room: dict[str, Any], source: str) -> bool:
+    """After a shared-room Pause/Resume whose full save was deferred: repaint only this control section.
+
+    The timer and clock banner are their own sections and redraw from the room on their next 1 s tick; other managers'
+    pages pick the change up through their room poll as before. Returns False (caller falls back to a page run) when
+    the change was not deferred (Solo, or the shared write failed) or this is not running inside the section."""
+    trace = session.get("_live_draft_last_save_trace") or {}
+    if not (isinstance(trace, dict) and trace.get("deferred") and trace.get("reason") == source):
+        return False
+    try:
+        from live_draft_poll_ui import SELF_COMMIT_REPAINT_KEY, _room_paint_key
+
+        # This session made the change itself: its poll must not answer it with a full page run.
+        session[SELF_COMMIT_REPAINT_KEY] = _room_paint_key(session)
+    except ImportError:
+        pass
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+        if ctx is None or not getattr(ctx, "current_fragment_id", None):
+            return False
+    except Exception:
+        return False
+    st.rerun(scope="fragment")
+    return True
+
+
 def render_live_draft_control_center(
     st: Any,
     session: dict[str, Any],
@@ -170,13 +198,14 @@ def render_live_draft_control_center(
                 pass
             if emit_pause_rerun_request_entry is not None:
                 emit_pause_rerun_request_entry(st, session, room, room_status=str(room.get("status") or status))
-            try:
-                from live_draft_safe_mode import request_live_draft_rerun
+            if not _refresh_controls_only(st, session, room, "pause_draft"):
+                try:
+                    from live_draft_safe_mode import request_live_draft_rerun
 
-                if not request_live_draft_rerun(st, session, "pause_draft", room=room):
+                    if not request_live_draft_rerun(st, session, "pause_draft", room=room):
+                        st.rerun()
+                except ImportError:
                     st.rerun()
-            except ImportError:
-                st.rerun()
         try:
             from live_draft_stage1_pause_sibling_callsite_diag import emit_sibling_callsite_marker
 
@@ -257,12 +286,13 @@ def render_live_draft_control_center(
                 )
             except ImportError:
                 pass
-            try:
-                from live_draft_safe_mode import request_live_draft_rerun
+            if not _refresh_controls_only(st, session, room, "resume_draft"):
+                try:
+                    from live_draft_safe_mode import request_live_draft_rerun
 
-                request_live_draft_rerun(st, session, "resume_draft", room=room)
-            except ImportError:
-                st.rerun()
+                    request_live_draft_rerun(st, session, "resume_draft", room=room)
+                except ImportError:
+                    st.rerun()
 
     if layout != "bar":
         bot1, bot2 = st.columns(2)

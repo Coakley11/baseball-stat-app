@@ -725,8 +725,12 @@ def append_live_draft_chat_message(
     *,
     message_type: str = "user",
     system_key: str | None = None,
+    client_message_id: str = "",
 ) -> tuple[bool, str]:
-    """Persist a chat message on the shared room document without bumping board revision."""
+    """Persist a chat message on the shared room document without bumping board revision.
+
+    ``client_message_id`` (one per composed message, kept until it is confirmed stored) makes a retry or a second
+    press of Send idempotent: the stored message is reported as sent instead of being added again."""
     cleaned = sanitize_chat_text(text)
     if not cleaned:
         return False, "Type a message first."
@@ -753,7 +757,7 @@ def append_live_draft_chat_message(
     new_message = {
         "id": uuid.uuid4().hex[:12],
         "message_id": "",
-        "client_message_id": "",
+        "client_message_id": str(client_message_id or "").strip(),
         "league_id": league_id,
         "draft_id": draft_id,
         "room_id": league_id,
@@ -789,6 +793,12 @@ def append_live_draft_chat_message(
                     return True, "", chat  # idempotent system event
         if any(str(m.get("id") or "") == new_message["id"] for m in messages):
             return True, "", chat  # an earlier try was stored and only its answer was lost
+        client_key = str(new_message.get("client_message_id") or "")
+        if client_key and any(
+            str(m.get("client_message_id") or "") == client_key and str(m.get("participant_id") or "") == participant_id
+            for m in messages
+        ):
+            return True, "", chat  # the same composed message: a retry or a second press of Send
         if msg_type == MSG_TYPE_USER and messages:
             last = messages[-1]
             if (
@@ -1117,9 +1127,11 @@ def append_direct_message(
     return _mutate_chat(session, _mutator)
 
 
-def post_announcement(session: dict[str, Any], text: str) -> tuple[bool, str]:
+def post_announcement(session: dict[str, Any], text: str, *, client_message_id: str = "") -> tuple[bool, str]:
     """A commissioner announcement: public, kept in the transcript and pinned above it."""
-    return append_live_draft_chat_message(session, text, message_type=MSG_TYPE_ANNOUNCEMENT)
+    return append_live_draft_chat_message(
+        session, text, message_type=MSG_TYPE_ANNOUNCEMENT, client_message_id=client_message_id
+    )
 
 
 def latest_announcement(chat: dict[str, Any] | None) -> dict[str, Any] | None:

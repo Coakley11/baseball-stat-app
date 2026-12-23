@@ -216,6 +216,12 @@ def render_live_draft_poll_fragment(st: Any, session: dict[str, Any]) -> None:
 
     @fragment(run_every=timedelta(seconds=interval_sec))
     def _poll_tick() -> None:
+        try:
+            from live_draft_state import flush_deferred_live_draft_save
+
+            flush_deferred_live_draft_save(st, session)  # a Pause/Resume full save deferred out of the click
+        except ImportError:
+            pass
         local_rev = _local_revision(session)
         suppressed = _poll_suppressed_reason(session)
         if suppressed:

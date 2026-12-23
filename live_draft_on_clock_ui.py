@@ -1374,6 +1374,12 @@ def render_live_on_clock_banner(
     @fragment(run_every=1)
     def _banner_tick() -> None:
         try:
+            from live_draft_state import flush_deferred_live_draft_save
+
+            flush_deferred_live_draft_save(st, session)  # a Pause/Resume full save deferred out of the click
+        except ImportError:
+            pass
+        try:
             from live_draft_rerun_scope import mark_live_draft_timer_tick
 
             mark_live_draft_timer_tick(session)

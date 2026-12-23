@@ -583,6 +583,12 @@ def render_live_draft_timer_bar(st: Any, session: dict[str, Any], room: dict[str
         @fragment(run_every=1)
         def _timer_tick() -> None:
             try:
+                from live_draft_state import flush_deferred_live_draft_save
+
+                flush_deferred_live_draft_save(st, session)  # a Pause/Resume full save deferred out of the click
+            except ImportError:
+                pass
+            try:
                 from live_draft_render_trace import ldr_rerun as _ldr_rerun
                 from live_draft_render_trace import ldr_step as _ldr_step
             except ImportError:

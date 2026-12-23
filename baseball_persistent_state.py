@@ -2090,6 +2090,14 @@ def sync_baseball_cloud_workspace(st: Any) -> bool:
 
 def autosave_baseball_state(st: Any) -> None:
     before_save_at = st.session_state.get("_suite_persist_last_save_at")
+    try:
+        if st.session_state.get("_live_draft_deferred_full_save"):
+            # A Pause/Resume deferred its full save: write it now (this run's autosave would compare against it).
+            from live_draft_state import flush_deferred_live_draft_save
+
+            flush_deferred_live_draft_save(st, st.session_state)
+    except Exception:
+        pass
     autosave_if_changed(st, APP_ID, build_state=build_baseball_disk_state)
     try:
         from comparison_state import clear_comparison_local_edit

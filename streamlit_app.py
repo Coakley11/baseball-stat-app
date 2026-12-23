@@ -10709,6 +10709,9 @@ def _persist_live_draft_room(room, *, reason: str, rerun: bool = True) -> None:
     _no_rerun = reason in ("start_draft",)
     if _no_rerun:
         rerun = False
+    # Pause/Resume in a shared room: the control panel, timer and clock banner refresh themselves (their own sections);
+    # a full page run here only made the next click wait behind it (QA 2026-12-23: 4-7 s per click).
+    _control_only = reason in ("pause_draft", "resume_draft")
     try:
         from live_draft_start_progress import defer_cloud_autosave_during_start, is_live_draft_start_in_flight, mark_start_step
 
@@ -10750,7 +10753,17 @@ def _persist_live_draft_room(room, *, reason: str, rerun: bool = True) -> None:
     except Exception:
         pass
 
-    commit_live_draft_room(st, st.session_state, room, reason=reason)
+    _shared_room = False
+    try:
+        from draft_room_context import is_multiplayer_draft_active as _is_mp
+
+        _shared_room = bool(_is_mp(st.session_state))
+    except ImportError:
+        pass
+    _defer_full = bool(_control_only and _shared_room and shared_ok)
+    if _defer_full:
+        rerun = False
+    commit_live_draft_room(st, st.session_state, room, reason=reason, defer_full_save=_defer_full)
     try:
         from draft_room_state import sync_live_draft_room_to_canonical_board
 

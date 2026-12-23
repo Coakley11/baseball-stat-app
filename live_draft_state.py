@@ -1,6 +1,8 @@
 """Canonical Live Draft Room state — JSON-safe persistence for board, pool, and settings."""
 
 from __future__ import annotations
+
+import time
 from suite_guest_storage import probe_dir as _guest_probe_dir
 
 import copy
@@ -2262,7 +2264,45 @@ def live_draft_envelope_summary(state: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def commit_live_draft_room(st: Any, session: dict[str, Any], room: dict[str, Any] | None, *, reason: str) -> dict[str, Any]:
+DEFERRED_FULL_SAVE_KEY = "_live_draft_deferred_full_save"
+
+
+def flush_deferred_live_draft_save(st: Any, session: dict[str, Any]) -> bool:
+    """Write the full saved state that a Pause/Resume click deferred (see commit_live_draft_room's defer_full_save).
+
+    Called from the Live Draft's own section refreshes, which run right after the click's response was sent, so the
+    click no longer waits for this write. Returns True when a save ran."""
+    try:
+        pending = session.get(DEFERRED_FULL_SAVE_KEY)
+    except Exception:
+        return False
+    if not pending:
+        return False
+    try:
+        session.pop(DEFERRED_FULL_SAVE_KEY, None)
+        from baseball_persistent_state import force_save_baseball_state
+
+        return bool(force_save_baseball_state(st, reason=str(pending.get("save_reason") if isinstance(pending, dict) else pending) or "live_draft_pick"))
+    except Exception:
+        return False
+
+
+def commit_live_draft_room(
+    st: Any,
+    session: dict[str, Any],
+    room: dict[str, Any] | None,
+    *,
+    reason: str,
+    defer_full_save: bool = False,
+) -> dict[str, Any]:
+    if defer_full_save and room is not None:
+        # The shared room document was already saved (compare-and-swap) and is the authority every session and every
+        # reopen reads; only the account's own full saved state is written a moment later, outside the click.
+        write_canonical_live_draft_state(session, room, reason=reason, local_edit=True)
+        session[DEFERRED_FULL_SAVE_KEY] = {"save_reason": "live_draft_pick", "reason": reason, "at": time.time()}
+        trace = {"reason": reason, "saved": False, "deferred": True, "disk": False, "cloud": False, "error": ""}
+        session["_live_draft_last_save_trace"] = trace
+        return trace
     """Canonical write + force-save after a live draft mutation."""
     try:
         from live_draft_perf import PHASE_PERSIST, live_draft_perf_action

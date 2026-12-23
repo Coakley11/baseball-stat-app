@@ -405,6 +405,18 @@ CHAT_DM_TARGET_KEY = "_live_draft_chat_dm_target"  # participant id, or "" for e
 CHAT_DM_CLIENT_ID_KEY = "_live_draft_chat_dm_client_id"
 
 
+CHAT_PUBLIC_CLIENT_ID_KEY = "_live_draft_chat_public_client_id"
+
+
+def _public_client_id(session: dict[str, Any]) -> str:
+    """One id per composed public message, kept until the message is confirmed stored (then dropped)."""
+    client_id = str(session.get(CHAT_PUBLIC_CLIENT_ID_KEY) or "").strip()
+    if not client_id:
+        client_id = uuid.uuid4().hex
+        session[CHAT_PUBLIC_CLIENT_ID_KEY] = client_id
+    return client_id
+
+
 def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str = CHAT_COMPOSER_KEY) -> tuple[bool, str]:
     """Persist a chat message and clear composer state. Does not call st.rerun()."""
     reply_to = str(session.get(CHAT_REPLY_TO_KEY) or "").strip()
@@ -420,8 +432,10 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
             client_message_id=client_id,
         )
     elif session.get(CHAT_ANNOUNCE_KEY):
-        ok, err = post_announcement(session, text)
+        client_id = _public_client_id(session)
+        ok, err = post_announcement(session, text, client_message_id=client_id)
         if ok:
+            session.pop(CHAT_PUBLIC_CLIENT_ID_KEY, None)
             # The toggle already exists in this run; switch it off on the next draw.
             session[CHAT_ANNOUNCE_RESET_KEY] = True
     elif str(session.get(CHAT_DM_TARGET_KEY) or "").strip():
@@ -436,7 +450,9 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
         if ok:
             session.pop(CHAT_DM_CLIENT_ID_KEY, None)
     else:
-        ok, err = append_live_draft_chat_message(session, text)
+        ok, err = append_live_draft_chat_message(session, text, client_message_id=_public_client_id(session))
+        if ok:
+            session.pop(CHAT_PUBLIC_CLIENT_ID_KEY, None)
     if ok:
         mark_chat_seen(session)
         session["_live_draft_chat_force_scroll"] = True
@@ -459,6 +475,8 @@ CHAT_UNSENT_KEY = "_live_draft_chat_unsent_text"
 # Set by the Send callback; the form body then skips its own post (it would send twice).
 CHAT_SEND_HANDLED_KEY = "_live_draft_chat_send_handled_at"
 CHAT_SEND_HANDLED_TTL_SEC = 30.0
+CHAT_LAST_SENT_KEY = "_live_draft_chat_last_sent"
+CHAT_RESUBMIT_WINDOW_SEC = 5.0
 
 
 # Back-compat alias used by older call sites / tests.
@@ -704,7 +722,18 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
             try:
                 if text is None:
                     text = str(session.get(f"{form_key}_input") or "")
-                _post_message(st, session, text)
+                last = session.get(CHAT_LAST_SENT_KEY)
+                if (
+                    isinstance(last, (list, tuple)) and len(last) == 2 and str(text).strip()
+                    and str(last[0]) == str(text).strip() and time.time() - float(last[1]) <= CHAT_RESUBMIT_WINDOW_SEC
+                ):
+                    # A second press of Send before the cleared box was drawn: the message is already stored.
+                    session[f"{form_key}_input"] = ""
+                    session[CHAT_SEND_HANDLED_KEY] = time.time()
+                    return
+                if _post_message(st, session, text):
+                    session[CHAT_LAST_SENT_KEY] = (str(text).strip(), time.time())
+                    session[f"{form_key}_input"] = ""  # cleared only once the message is confirmed stored
                 session[CHAT_SEND_HANDLED_KEY] = time.time()
                 return
             except BaseException as exc:
@@ -714,7 +743,9 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
                 if type(exc).__name__ != "RerunException" or attempt:
                     raise
 
-    with st.form(form_key, clear_on_submit=True):
+    # The box is cleared by the Send callback only after the message is confirmed stored, so a failed send keeps the
+    # text where it was typed.
+    with st.form(form_key, clear_on_submit=False):
         placeholder = (
             "Type a private reply…"
             if session.get(CHAT_REPLY_TO_KEY)
