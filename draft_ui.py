@@ -1899,6 +1899,7 @@ def copy_sim_convert_settings_to_live(session: dict[str, Any]) -> None:
         "sim_convert_live_draft_proj_window": "live_draft_proj_window",
         "sim_convert_live_draft_proj_style": "live_draft_proj_style",
         "sim_convert_live_draft_auto_rule": "live_draft_auto_rule",
+        "sim_convert_live_draft_scoring": "live_draft_scoring",
     }
     for src, dst in mapping.items():
         if src in session:
@@ -1922,6 +1923,12 @@ def seed_sim_convert_settings_from_canonical(session: dict[str, Any]) -> None:
     lookback, style = sim_convert_canonical_defaults(session)
     session.setdefault("sim_convert_live_draft_proj_window", lookback)
     session.setdefault("sim_convert_live_draft_proj_style", style)
+    # Scoring format, timer and auto-pick rule start from the Live Draft setup / league setup values.
+    for src, dst in (("sim_convert_live_draft_scoring", "live_draft_scoring"),
+                     ("sim_convert_live_draft_timer", "live_draft_timer"),
+                     ("sim_convert_live_draft_auto_rule", "live_draft_auto_rule")):
+        if session.get(dst) not in (None, ""):
+            session.setdefault(src, session[dst])
 
 
 def on_open_simulator_convert_panel() -> None:

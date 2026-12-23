@@ -472,7 +472,7 @@ class TestRosterSlots(_Base):
                    "Cal Raleigh", "William Contreras"]
         out = _convert(_session(players))
         self.assertEqual(out["status"], "blocked")
-        self.assertTrue(any(p.startswith("Daniel's 3 Simulator picks do not all fit") and "only 2" in p
+        self.assertTrue(any(p.startswith("Daniel: William Contreras (C) has no spot") and "Step 2" in p
                             for p in out["gate"]["problems"]), out["gate"]["problems"])
 
     def test_utility_bench_and_multi_position_fit(self) -> None:

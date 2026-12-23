@@ -25112,6 +25112,7 @@ elif active_page == "Live Draft Room":
                                     init_room_fn=live_draft_init_room,
                                 ),
                                 retired_ids=_sim_retired,
+                                id_key=str(_sim_plan_final.get("source_key") or ""),
                             )
                         else:
                             new_room = live_draft_init_room(config, pool_live)
@@ -25910,7 +25911,12 @@ elif active_page == "Live Draft Room":
             ROSTER_MODE_LABELS as _ROSTER_MODE_LABELS,
             ROSTER_MODE_POSITIONS as _ROSTER_POSITIONS,
             SLOT_LABELS as _CONV_SLOT_LABELS,
+            PANEL_MANAGE_TEAM_KEY as _PANEL_MANAGE_TEAM_KEY,
+            PANEL_ROUNDS_KEY as _PANEL_ROUNDS_KEY,
+            PANEL_TEAM_PREFIX as _PANEL_TEAM_PREFIX,
             adjust_bench_to_rounds as _adjust_bench_to_rounds,
+            apply_panel_slots as _apply_panel_slots,
+            seed_panel_conversion_choices as _seed_panel_conversion_choices,
             carried_lists_summary as _carried_lists_summary,
             conversion_preview as _conversion_preview,
             describe_unfinished as _describe_unfinished,
@@ -25976,6 +25982,7 @@ elif active_page == "Live Draft Room":
         # The roster is the panel's own choice (prefilled from the active league or the saved draft
         # settings); editing it never changes the league or the saved settings.
         _seed_panel_roster(st.session_state)
+        _conv_base = _seed_panel_conversion_choices(st.session_state)
         _conv_roster = _panel_roster_choice(st.session_state)
         _conv_pool = None
         try:
@@ -25993,17 +26000,101 @@ elif active_page == "Live Draft Room":
         _conv_rounds = int(_conv_plan.get("rounds") or 0)
         with st.container(border=True):
             st.markdown("#### Convert simulator board to live draft")
-            st.markdown("**Step 1 — What carries over from the Simulator**")
-            st.caption(
-                "Every Simulator pick keeps its pick number and its team. Teams, their order, your team, "
-                "rounds and snake order come from the Simulator board. The Simulator board, queue, "
-                "watchlist and saved history are not changed."
+            st.markdown("**Step 1 — Review, extend and rename**")
+            _orig_teams = list(_conv_base.get("teams") or [])
+            _orig_rounds = int(_conv_base.get("rounds") or 0)
+            st.markdown(
+                f"**Locked — these come from the Simulator and cannot change here:** the number of teams "
+                f"({len(_orig_teams)}), the existing picks with their original pick numbers, and the team order and "
+                "snake sequence. To change the number of teams, start a new draft."
             )
+            st.markdown(
+                "**You can change here:** team names and the team you manage (Step 1), total rounds (Step 1), "
+                "roster positions (Step 2), scoring format, timer, projection window and rebalancing style (Step 3). "
+                "Everything you change applies only to the new Live Draft; the Simulator board and its saved copies "
+                "are never modified."
+            )
+            _orig_complete = bool(_conv_base.get("complete"))
+            _choice_extend = "Extend and Continue as Live Draft"
+            _choice_save = "Save Draft Board"
+            _choice_active = "Set Active Draft"
+            _complete_choice = _choice_extend
+            if _orig_complete:
+                st.info(
+                    f"This Simulator draft is complete ({_conv_base.get('total_picks')} of "
+                    f"{_conv_base.get('total_picks')} picks). Choose what to do with it:"
+                )
+                _complete_choice = st.radio(
+                    "What do you want to do with this completed draft?",
+                    [_choice_extend, _choice_save, _choice_active],
+                    key="sim_convert_complete_choice",
+                    label_visibility="collapsed",
+                )
+                if _complete_choice == _choice_save:
+                    st.caption("Open Draft Room Simulator and press **Save Draft Board Now** (in its draft board section).")
+                elif _complete_choice == _choice_active:
+                    st.caption(
+                        "Open Draft Room Simulator, its **Rosters & grades** tab, and press **Set Active Draft** to add the "
+                        "board to your Saved Draft Library and use it as your league."
+                    )
+                if _complete_choice != _choice_extend:
+                    st.button(
+                        "Open Draft Room Simulator",
+                        key="live_draft_sim_convert_open_simulator",
+                        on_click=lambda: navigate_to_page("Draft Room Simulator", from_callback=True),
+                    )
+            if not _orig_complete or _complete_choice == _choice_extend:
+                _xr1, _xr2 = st.columns([1, 2])
+                with _xr1:
+                    st.number_input(
+                        "Total rounds",
+                        min_value=max(1, _orig_rounds),
+                        max_value=60,
+                        step=1,
+                        key=_PANEL_ROUNDS_KEY,
+                        help=(
+                            f"The Simulator has {_orig_rounds} rounds. Raise this to keep the existing picks and keep "
+                            "drafting: new rounds are added after the last round, in the same snake order."
+                        ),
+                    )
+                with _xr2:
+                    st.caption(
+                        f"Original rounds: {_orig_rounds}. Total rounds is a number you choose; it is never raised for "
+                        "you. Leave it at the original to convert the board as it is."
+                    )
+                st.markdown("**Team names** (renaming keeps each team's picks, order and ownership)")
+                _nm_cols = st.columns(max(1, len(_orig_teams)))
+                for _col, _old in zip(_nm_cols, _orig_teams):
+                    with _col:
+                        st.text_input(
+                            f"Name for {_old}",
+                            key=_PANEL_TEAM_PREFIX + _old,
+                            help="Original picks: "
+                            + (", ".join(str(p["pick"]) for p in (_conv_base.get("picks") or []) if p["team"] == _old) or "none yet"),
+                        )
+                st.selectbox(
+                    "The team you manage",
+                    _orig_teams,
+                    key=_PANEL_MANAGE_TEAM_KEY,
+                    format_func=lambda _o: (
+                        str(st.session_state.get(_PANEL_TEAM_PREFIX + _o) or _o).strip() or _o
+                    ) + (f" (Simulator name: {_o})" if str(st.session_state.get(_PANEL_TEAM_PREFIX + _o) or _o).strip() != _o else ""),
+                )
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Teams", _conv_plan.get("team_count") or 0)
-            c2.metric("Rounds", _conv_rounds)
-            c3.metric("Completed picks", f"{_conv_plan.get('completed_picks') or 0} of {_conv_plan.get('total_picks') or 0}")
-            c4.metric("Next pick", _conv_plan.get("next_pick") or "—")
+            c1.metric("Teams (locked)", _conv_plan.get("team_count") or 0)
+            c2.metric("Original rounds", _conv_plan.get("original_rounds") or 0)
+            c3.metric("Completed rounds", _conv_plan.get("completed_rounds") or 0)
+            c4.metric("New total rounds", _conv_rounds)
+            d1, d2, d3, d4 = st.columns(4)
+            d1.metric("Remaining rounds", _conv_plan.get("remaining_rounds") or 0)
+            d2.metric("Completed picks", f"{_conv_plan.get('completed_picks') or 0} of {_conv_plan.get('total_picks') or 0}")
+            d3.metric("Remaining picks", _conv_plan.get("remaining_picks") or 0)
+            d4.metric("Next pick", _conv_plan.get("next_pick") or "—")
+            if _conv_plan.get("next_pick"):
+                st.caption(
+                    f"The Live Draft continues at Pick {_conv_plan['next_pick']} (round {_conv_plan.get('next_round') or '?'}, "
+                    f"{_conv_plan.get('next_team') or '?'})."
+                )
             st.markdown(
                 f"**Queue:** {_sim_summary.get('queue_count', 0)} · "
                 f"**Watchlist:** {_sim_summary.get('watchlist_count', 0)} · "
@@ -26088,10 +26179,10 @@ elif active_page == "Live Draft Room":
                         st.warning(
                             f"The roster slots ({_panel_total}) do not match the rounds ({_conv_rounds}). "
                             + (
-                                f"{-_diff} pick(s) per team would have no roster spot — adjust the slots."
+                                f"{-_diff} pick(s) per team would have no roster spot — change the position boxes above, or use the Adjust button below."
                                 if _diff < 0
                                 else f"Every team would finish the draft with {_diff} open slot(s) — adjust "
-                                "the slots, or confirm."
+                                "the boxes above, or tick the confirmation below."
                             )
                         )
                         if _bn_after >= 0:
@@ -26107,11 +26198,50 @@ elif active_page == "Live Draft Room":
                                 key=_PANEL_MISMATCH_OK_KEY,
                             )
 
+            _conv_statuses = [t for t in (_conv_plan.get("team_status") or []) if t.get("status") == "impossible"]
+            if _conv_statuses:
+                st.markdown("**Roster conflicts — fix them here, in Step 2 (the position boxes above) or by choosing Flexible**")
+                _conflict_rows = []
+                for _t in _conv_statuses:
+                    for _u in _t.get("unplaced") or []:
+                        _conflict_rows.append({
+                            "Team": _t["team"],
+                            "Player": _u["player"],
+                            "Eligible positions": ", ".join(_u["positions"]) or "none listed",
+                            "Problem": "No roster spot for this player",
+                        })
+                    if not _t.get("unplaced"):
+                        _conflict_rows.append({"Team": _t["team"], "Player": "—", "Eligible positions": "—",
+                                               "Problem": str(_t.get("reason") or "")})
+                st.dataframe(pd.DataFrame(_conflict_rows), hide_index=True, use_container_width=True)
+                _sug = _conv_plan.get("roster_suggestion") or {}
+                if _sug.get("resolves") and isinstance(_sug.get("slots"), dict):
+                    st.markdown(
+                        "**Suggested change (roster size stays "
+                        f"{int(_conv_plan.get('slots_total') or 0)}):** " + "; ".join(_sug.get("changes") or [])
+                    )
+                    st.button(
+                        "Apply the suggested positions to Step 2",
+                        key="live_draft_sim_convert_apply_roster_suggestion",
+                        on_click=_apply_panel_slots,
+                        args=(st.session_state, _sug["slots"]),
+                    )
+                else:
+                    st.caption(
+                        "No single swap fixes this roster. Raise the position box in Step 2 for each player's position "
+                        "(and lower another box so the total stays the same), raise Total rounds in Step 1, or choose "
+                        "Flexible at the top of Step 2."
+                    )
+
             st.markdown("**Step 3 — Live draft settings (required before starting)**")
             st.caption(
-                "Timer, projection window, and rebalancing style are live-draft-only — they are **not** imported "
-                "from the simulator."
+                "Scoring format, timer, projection window and rebalancing style start from your Live Draft setup and "
+                "League Setup values. Review them here and change any of them for this Live Draft; nothing is saved "
+                "back to League Setup or your saved draft settings."
             )
+            _conv_scoring_options = ["Roto (5x5)", "Points League"]
+            validate_state_option("sim_convert_live_draft_scoring", _conv_scoring_options, "Roto (5x5)")
+            st.selectbox("Scoring format", _conv_scoring_options, key="sim_convert_live_draft_scoring")
             ls1, ls2, ls3 = st.columns(3)
             with ls1:
                 validate_state_option(
@@ -26138,7 +26268,7 @@ elif active_page == "Live Draft Room":
             )
             st.selectbox("Auto-pick rule (when timer expires)", LIVE_DRAFT_AUTO_RULES, key="sim_convert_live_draft_auto_rule")
 
-            st.markdown("**Not imported from simulator:** timer, projection window, rebalancing style, auto-pick rule.")
+            st.caption("Auto-pick rule is also taken from your Live Draft setup.")
             if _settings_missing:
                 st.warning(f"Complete required settings before starting: **{', '.join(_settings_missing)}**")
 

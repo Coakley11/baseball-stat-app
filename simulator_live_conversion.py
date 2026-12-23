@@ -291,12 +291,13 @@ def analyze_board(board: Any, *, your_team: str) -> dict[str, Any]:
     out["completed_picks"] = len(filled)
     if first_open is None:
         out["complete"] = True
-        problems.append(
+        out["complete_problem"] = (
             f"The Simulator draft is already complete — all {total} picks are made — so there is nothing "
-            "left to draft live and no Live Draft was created. To keep it, open Draft Room Simulator and use "
-            "Save Draft Board Now, or Set Active Draft on its Rosters & grades tab to add it to your Saved "
-            "Draft Library and use it as your league."
+            "left to draft live unless you extend it. Choose Extend and Continue as Live Draft and set a larger "
+            "total number of rounds, or open Draft Room Simulator and use Save Draft Board Now, or Set Active "
+            "Draft on its Rosters & grades tab to add it to your Saved Draft Library and use it as your league."
         )
+        problems.append(out["complete_problem"])
     else:
         nxt = next(r for r in rows if r["pick"] == first_open)
         out["next_pick"] = first_open
@@ -343,6 +344,10 @@ PANEL_MODE_KEY = "sim_convert_roster_mode"
 PANEL_SLOT_KEYS: dict[str, str] = {pos: f"sim_convert_slot_{pos.lower()}" for pos in SLOT_ORDER}
 PANEL_MISMATCH_OK_KEY = "sim_convert_slots_mismatch_ok"
 PANEL_PREFILL_KEY = "_sim_convert_roster_prefill"
+# The user's explicit extension and renames (panel keys; the Simulator board and saved copies are never touched).
+PANEL_ROUNDS_KEY = "sim_convert_total_rounds"
+PANEL_TEAM_PREFIX = "sim_convert_team_name::"
+PANEL_MANAGE_TEAM_KEY = "sim_convert_manage_team"
 # The roster choice the user confirmed with Start; the Start handler plans from exactly this.
 CONFIRMED_ROSTER_KEY = "_simulator_to_live_roster"
 # Room config marker: these slots belong to this converted draft only (not the user's setup).
@@ -453,19 +458,19 @@ def slot_problems(slots: dict[str, int], rounds: int, *, mismatch_confirmed: boo
     if total < rounds:
         return [
             f"{head} Each team drafts one player per round, so {rounds - total} pick(s) per team would have no "
-            f"roster spot. Adjust the slots to total {rounds}; no bench slots are added for you."
+            f"roster spot. Change the position boxes in Step 2 of this panel so they total {rounds} (use the Adjust button there); no bench slots are added for you."
         ]
     if total > rounds:
         required = required_slot_count(slots)
         if required > rounds:
             return [
                 f"{head} {required} of those slots are required (non-bench) positions — more than the {rounds} "
-                "picks each team makes, so no team could fill them. Adjust the slots."
+                "picks each team makes, so no team could fill them. Lower a position box in Step 2 of this panel, or raise Total rounds in Step 1."
             ]
         if not mismatch_confirmed:
             return [
-                f"{head} Every team would finish the draft with {total - rounds} open slot(s). Adjust the slots "
-                f"to total {rounds}, or confirm that teams finish with open slots."
+                f"{head} Every team would finish the draft with {total - rounds} open slot(s). Change the position boxes in "
+                f"Step 2 of this panel to total {rounds}, or tick the confirmation under them that teams finish with open slots."
             ]
     return []
 
@@ -514,6 +519,7 @@ def team_compatibility(
         if placed < len(players):
             entry["status"] = TEAM_IMPOSSIBLE
             entry["fit_failed"] = True
+            entry["unplaced"] = _unplaced_players(players, slot_list)
             entry["reason"] = (
                 f"only {placed} of its {len(players)} picks fit the roster slots ({describe_slots(slots)})"
             )
@@ -539,6 +545,67 @@ def team_compatibility(
     return out
 
 
+def _unplaced_players(players: list[tuple[str, list[str]]], slot_list: list[str]) -> list[dict[str, Any]]:
+    """Players with no roster spot in the best placement: [{"player", "positions"}] (one optimal choice)."""
+    from fantasy_lineup_fill import unfilled_slots
+
+    keep = list(range(len(players)))
+    best = len(slot_list) - len(unfilled_slots([players[i][1] for i in keep], slot_list))
+    dropped: list[int] = []
+    for i in reversed(range(len(players))):
+        if len(keep) <= best:
+            break
+        trial = [j for j in keep if j != i]
+        if len(slot_list) - len(unfilled_slots([players[j][1] for j in trial], slot_list)) == best:
+            keep, dropped = trial, dropped + [i]
+    return [{"player": players[i][0], "positions": list(players[i][1])} for i in sorted(dropped)]
+
+
+def suggest_roster_adjustment(
+    teams: list[str], picks: list[dict[str, Any]], resolved: list[dict[str, Any]],
+    slots: dict[str, int], rounds: int,
+) -> dict[str, Any]:
+    """Smallest slot change, applied only when the user clicks it, that lets every existing pick fit.
+
+    Each player without a spot gets one more slot at a position it can play. The slot comes from the bench when
+    there is one, else from a position slot that no team needs, so the slots keep totalling the rounds. Nothing is
+    added to the bench and no setting is changed here.
+    """
+    def unplaced_total(sl: dict[str, int]) -> int:
+        return sum(len(t.get("unplaced") or []) for t in team_compatibility(teams, picks, resolved, sl, rounds))
+
+    work = {k: int(v or 0) for k, v in slots.items()}
+    changes: list[str] = []
+    for _ in range(60):
+        status = team_compatibility(teams, picks, resolved, work, rounds)
+        bad = next((t for t in status if t.get("fit_failed")), None)
+        if bad is None:
+            break
+        player = (bad.get("unplaced") or [None])[0]
+        if not player:
+            return {"slots": None, "changes": [], "resolves": False}
+        position = next((p for p in player["positions"] if p in SLOT_ORDER and p != "BN"), "")
+        before = unplaced_total(work)
+        chosen = ""
+        if position:
+            for donor in ["BN"] + [p for p in SLOT_ORDER if p not in ("BN", position)]:
+                if work.get(donor, 0) <= 0:
+                    continue
+                trial = dict(work)
+                trial[position] = trial.get(position, 0) + 1
+                trial[donor] -= 1
+                if unplaced_total(trial) < before:
+                    chosen, work = donor, trial
+                    break
+        if not chosen:
+            return {"slots": None, "changes": changes, "resolves": False}
+        changes.append(f"{SLOT_LABELS.get(position, position)} +1 and {SLOT_LABELS.get(chosen, chosen)} -1 "
+                       f"(for {player['player']}, {bad['team']})")
+    else:
+        return {"slots": None, "changes": changes, "resolves": False}
+    return {"slots": work if changes else None, "changes": changes, "resolves": bool(changes)}
+
+
 def team_compatibility_problems(team_status: list[dict[str, Any]], slots: dict[str, int]) -> list[str]:
     """Blocking problems for impossible teams (slot totals below the rounds are reported once, elsewhere)."""
     problems: list[str] = []
@@ -546,13 +613,18 @@ def team_compatibility_problems(team_status: list[dict[str, Any]], slots: dict[s
         if t.get("status") != TEAM_IMPOSSIBLE:
             continue
         if t.get("fit_failed"):
+            who = "; ".join(
+                f"{u['player']} ({'/'.join(u['positions']) or 'no listed position'}) has no spot"
+                for u in (t.get("unplaced") or [])
+            ) or f"only {t['placed']} of {t['picks_made']} picks can be placed"
             problems.append(
-                f"{t['team']}'s {t['picks_made']} Simulator picks do not all fit the Live Draft roster slots "
-                f"({describe_slots(slots)}): only {t['placed']} can be placed. Picks: {_listed(t['players'])}."
+                f"{t['team']}: {who} in the Live Draft roster ({describe_slots(slots)}). Fix it in Step 2 of this "
+                "panel: raise the position box for that player's position (and lower another box so the total stays the "
+                "same), use the suggested change shown under Step 2, or choose Flexible."
             )
         elif len(t.get("open_required") or []) > int(t.get("picks_left") or 0):
             problems.append(
-                f"{t['team']} cannot be completed: it {t['reason']}. Adjust the roster slots or choose Flexible."
+                f"{t['team']} cannot be completed: it {t['reason']}. Change the position boxes in Step 2 of this panel, raise Total rounds in Step 1, or choose Flexible in Step 2."
             )
     return problems
 
@@ -697,10 +769,26 @@ def prefill_position_slots(session: dict[str, Any]) -> dict[str, Any]:
     return {"source": SOURCE_NONE, "label": NO_SOURCE_LABEL, "slots": None, "notes": []}
 
 
+def seed_panel_conversion_choices(session: dict[str, Any]) -> dict[str, Any]:
+    """Seed the panel's own choices (only those not set yet): total rounds = the board's, names = the board's,
+    managed team = the Simulator's. Returns the board facts the panel shows. Nothing outside the panel is written."""
+    base = analyze_board(simulator_board_for_conversion(session), your_team=simulator_your_team(session))
+    teams = list(base.get("teams") or [])
+    if base.get("rounds"):
+        session.setdefault(PANEL_ROUNDS_KEY, int(base["rounds"]))
+    for t in teams:
+        session.setdefault(PANEL_TEAM_PREFIX + t, t)
+    if teams:
+        mine = str(base.get("your_team") or "")
+        if PANEL_MANAGE_TEAM_KEY not in session or session.get(PANEL_MANAGE_TEAM_KEY) not in teams:
+            session[PANEL_MANAGE_TEAM_KEY] = mine if mine in teams else teams[0]
+    return base
+
+
 def clear_panel_roster(session: dict[str, Any]) -> None:
     """Forget the panel's roster choice (a freshly opened panel prefills again)."""
-    for key in (PANEL_MODE_KEY, PANEL_MISMATCH_OK_KEY, PANEL_PREFILL_KEY, CONFIRMED_ROSTER_KEY,
-                *PANEL_SLOT_KEYS.values()):
+    for key in (PANEL_MODE_KEY, PANEL_MISMATCH_OK_KEY, PANEL_PREFILL_KEY, CONFIRMED_ROSTER_KEY, PANEL_ROUNDS_KEY,
+                PANEL_MANAGE_TEAM_KEY, *PANEL_SLOT_KEYS.values(), *[k for k in list(session) if str(k).startswith(PANEL_TEAM_PREFIX)]):
         session.pop(key, None)
 
 
@@ -768,6 +856,10 @@ def panel_roster_choice(session: dict[str, Any]) -> dict[str, Any]:
         "edited": edited,
         "notes": list(prefill.get("notes") or []),
         "mismatch_confirmed": bool(session.get(PANEL_MISMATCH_OK_KEY)),
+        "total_rounds": _as_int(session.get(PANEL_ROUNDS_KEY)),
+        "manage_team": str(session.get(PANEL_MANAGE_TEAM_KEY) or ""),
+        "team_names": {str(k)[len(PANEL_TEAM_PREFIX):]: str(session.get(k) or "")
+                       for k in list(session) if str(k).startswith(PANEL_TEAM_PREFIX)},
     }
 
 
@@ -779,8 +871,17 @@ def confirm_panel_roster(session: dict[str, Any]) -> dict[str, Any]:
 
 
 def roster_inputs(choice: Any) -> dict[str, Any]:
-    """plan_conversion keyword arguments for a roster choice; problems when the choice is incomplete."""
+    """plan_conversion keyword arguments for a roster choice (and the chosen rounds and names)."""
     choice = choice if isinstance(choice, dict) else {}
+    out = _roster_inputs(choice)
+    out["total_rounds"] = _as_int(choice.get("total_rounds"))
+    out["team_names"] = dict(choice.get("team_names") or {})
+    out["manage_team"] = str(choice.get("manage_team") or "") or None
+    return out
+
+
+def _roster_inputs(choice: dict[str, Any]) -> dict[str, Any]:
+    """Roster part of ``roster_inputs``; problems when the choice is incomplete."""
     mode = str(choice.get("mode") or "")
     if mode == ROSTER_MODE_FLEXIBLE:
         return {"roster_mode": mode, "slots": {}, "slots_source": FLEXIBLE_SLOTS_SOURCE,
@@ -797,6 +898,16 @@ def roster_inputs(choice: Any) -> dict[str, Any]:
                 "mismatch_confirmed": bool(choice.get("mismatch_confirmed")), "roster_problems": []}
     return {"roster_mode": "", "slots": {}, "slots_source": "", "mismatch_confirmed": False,
             "roster_problems": ["Choose the roster for the Live Draft: Flexible or Position-based."]}
+
+
+def apply_panel_slots(session: dict[str, Any], slots: dict[str, int]) -> bool:
+    """Put a suggested slot set into the panel's own position boxes (explicit user click; panel keys only)."""
+    if not isinstance(slots, dict):
+        return False
+    for pos, key in PANEL_SLOT_KEYS.items():
+        session[key] = int(slots.get(pos, 0) or 0)
+    session.pop(PANEL_MISMATCH_OK_KEY, None)
+    return True
 
 
 def adjust_bench_to_rounds(session: dict[str, Any], rounds: int) -> bool:
@@ -835,6 +946,121 @@ def conversion_key(*, teams: list[str], rounds: int, your_team: str, picks: list
     return f"simconv-{digest[:20]}"
 
 
+
+# ── Extension and renaming (explicit user choices; the Simulator board is never changed) ──────────────────
+
+
+def _rounds_summary(plan: dict[str, Any]) -> None:
+    n = int(plan.get("team_count") or 0)
+    done = int(plan.get("completed_picks") or 0)
+    total = int(plan.get("total_picks") or 0)
+    plan["completed_rounds"] = (done // n) if n else 0
+    plan["partial_round_picks"] = (done % n) if n else 0
+    plan["remaining_picks"] = max(0, total - done)
+    plan["remaining_rounds"] = max(0, int(plan.get("rounds") or 0) - plan["completed_rounds"])
+
+
+def apply_extension_and_names(
+    plan: dict[str, Any], *, total_rounds: int | None, team_names: dict[str, str] | None,
+    manage_team: str | None = None,
+) -> None:
+    """Apply the user's chosen total rounds and team names to a plan from ``analyze_board``.
+
+    Nothing is ever chosen automatically: without a ``total_rounds`` above the board's own the plan keeps the board's
+    rounds. The conversion identity is split in two: ``source_key`` names the Simulator draft alone (teams, rounds,
+    picks, your team) and is what two simultaneous Starts of that draft share, whatever extension or names each
+    chose; ``conversion_key`` also covers the chosen total rounds and names.
+    """
+    teams = list(plan.get("teams") or [])
+    orig_rounds = int(plan.get("rounds") or 0)
+    plan["original_rounds"] = orig_rounds
+    plan["original_teams"] = list(teams)
+    plan["original_total_picks"] = int(plan.get("total_picks") or 0)
+    plan["extended"] = False
+    plan["team_renames"] = []
+    plan["source_key"] = ""
+    orig_picks = [dict(p) for p in plan.get("picks") or []]
+    orig_your_team = str(plan.get("your_team") or "")
+    if teams and orig_rounds:
+        plan["source_key"] = conversion_key(teams=teams, rounds=orig_rounds, your_team=orig_your_team, picks=orig_picks)
+    requested = orig_rounds
+    if total_rounds not in (None, ""):
+        try:
+            requested = int(total_rounds)
+        except (TypeError, ValueError):
+            requested = orig_rounds
+            plan["problems"].append("The total number of rounds must be a whole number.")
+    if teams and orig_rounds:
+        if requested < orig_rounds:
+            plan["problems"].append(
+                f"The total number of rounds ({requested}) cannot be lower than the Simulator draft's {orig_rounds}: "
+                "the existing picks would be removed."
+            )
+            requested = orig_rounds
+        if requested > 200:
+            plan["problems"].append("The total number of rounds is too large (200 at most).")
+            requested = orig_rounds
+        if requested > orig_rounds:
+            plan["extended"] = True
+            n = len(teams)
+            plan["rounds"] = requested
+            plan["total_picks"] = n * requested
+            if plan.get("complete"):
+                complete_problem = plan.get("complete_problem")
+                plan["problems"] = [p for p in plan["problems"] if p != complete_problem]
+                plan["complete"] = False
+            done = int(plan.get("completed_picks") or 0)
+            if plan.get("next_pick") is None and done < plan["total_picks"]:
+                nxt = done + 1
+                rnd, team = snake_team_for_pick(teams, nxt)
+                plan.update({"next_pick": nxt, "next_round": rnd, "next_team": team})
+    # Team names: an explicit old -> new mapping; every team keeps its identity, order, picks and ownership.
+    mapping: dict[str, str] = {}
+    for old in teams:
+        new = str((team_names or {}).get(old, old) or "").strip()
+        if not new:
+            plan["problems"].append(f"{old} needs a team name.")
+            new = old
+        mapping[old] = new
+    finals = [mapping[t] for t in teams]
+    folded = [f.casefold() for f in finals]
+    dupes = sorted({finals[i] for i, f in enumerate(folded) if folded.count(f) > 1})
+    if dupes:
+        plan["problems"].append(
+            f"Team names must be different from each other (repeated: {_listed(dupes)}). Rename a team to a unique name."
+        )
+        mapping = {t: t for t in teams}
+    renames = [{"from": t, "to": mapping[t]} for t in teams if mapping[t] != t]
+    if renames:
+        plan["team_renames"] = renames
+        plan["teams"] = [mapping[t] for t in teams]
+        plan["picks"] = [{**p, "team": mapping.get(p["team"], p["team"])} for p in plan.get("picks") or []]
+        plan["your_team"] = mapping.get(orig_your_team, orig_your_team)
+        plan["next_team"] = mapping.get(str(plan.get("next_team") or ""), plan.get("next_team") or "")
+    # The team the user manages, chosen by its ORIGINAL Simulator name (the panel shows its new name); every original
+    # pick of that team belongs to the renamed team.
+    chosen = str(manage_team or "").strip()
+    default_team = str(plan.get("your_team") or "")
+    if chosen and teams:
+        if chosen in mapping:
+            plan["your_team"] = mapping[chosen]
+            plan["problems"] = [p for p in plan["problems"]
+                                if not p.startswith("Choose your team in the Draft Room Simulator")
+                                and not p.startswith("Your Simulator team (")]
+        else:
+            plan["problems"].append(f"{chosen} is not one of the Simulator's teams ({_listed(teams)}). Choose your team in Step 1.")
+    plan["your_team_changed"] = bool(chosen and plan["your_team"] != default_team)
+    _rounds_summary(plan)
+
+    if not plan["extended"] and not renames and not plan["your_team_changed"]:
+        plan["_key"] = plan["source_key"]
+    else:
+        payload = {"src": plan["source_key"], "rounds": int(plan["rounds"]),
+                   "names": [[r["from"], r["to"]] for r in renames], "mine": str(plan.get("your_team") or "")}
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+        plan["_key"] = f"simconv-{digest[:20]}"
+
+
 # ── Plan ──────────────────────────────────────────────────────────────────────
 
 
@@ -849,6 +1075,9 @@ def plan_conversion(
     roster_mode: str = ROSTER_MODE_POSITIONS,
     mismatch_confirmed: bool = False,
     roster_problems: list[str] | None = None,
+    total_rounds: int | None = None,
+    team_names: dict[str, str] | None = None,
+    manage_team: str | None = None,
 ) -> dict[str, Any]:
     """Everything the conversion will carry over, and every problem that blocks it.
 
@@ -857,6 +1086,7 @@ def plan_conversion(
     ``roster_mode`` Flexible ignores ``slots`` and uses one any-player spot per round.
     """
     plan = analyze_board(board, your_team=your_team)
+    apply_extension_and_names(plan, total_rounds=total_rounds, team_names=team_names, manage_team=manage_team)
     mode = roster_mode if roster_mode in ROSTER_MODE_LABELS else ""
     roster_problems = [str(p) for p in (roster_problems or []) if str(p).strip()]
     if mode == ROSTER_MODE_FLEXIBLE:
@@ -882,10 +1112,7 @@ def plan_conversion(
             slot_issues = slot_problems(slots, plan["rounds"], mismatch_confirmed=mismatch_confirmed)
             plan["problems"].extend(slot_issues)
             slots_usable = plan["slots_total"] > 0
-        plan["conversion_key"] = conversion_key(
-            teams=plan["teams"], rounds=plan["rounds"], your_team=plan["your_team"],
-            picks=plan["picks"], board_epoch=board_epoch,
-        )
+        plan["conversion_key"] = plan.pop("_key", "")
     if pool is not None and plan["picks"]:
         index = build_pool_identity_index(pool)
         unresolved: list[str] = []
@@ -921,6 +1148,9 @@ def plan_conversion(
             plan["teams"], plan["picks"], plan["resolved"], slots, plan["rounds"]
         )
         plan["problems"].extend(team_compatibility_problems(plan["team_status"], slots))
+        if mode == ROSTER_MODE_POSITIONS and any(t.get("fit_failed") for t in plan["team_status"]):
+            plan["roster_suggestion"] = suggest_roster_adjustment(
+                plan["teams"], plan["picks"], plan["resolved"], slots, plan["rounds"])
     plan["ok"] = not plan["problems"]
     return plan
 
@@ -1215,6 +1445,9 @@ def write_plan_onto_room(room: dict[str, Any], plan: dict[str, Any]) -> dict[str
         "completed_picks": len(board),
         "total_picks": int(plan["total_picks"]),
         "rounds": int(plan["rounds"]),
+        "original_rounds": int(plan.get("original_rounds") or plan["rounds"]),
+        "extended": bool(plan.get("extended")),
+        "team_renames": [dict(r) for r in plan.get("team_renames") or []],
         "teams": list(plan["teams"]),
         "your_team": plan["your_team"],
         "slots_source": plan.get("slots_source") or "",
@@ -1325,8 +1558,12 @@ def claim_conversion(
     retired_ids: set[str] | frozenset[str] = frozenset(),
     now: float | None = None,
     lock_timeout: float = 60.0,
+    id_key: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """("created", room) — or ("attached", copy of the room another session already created).
+
+    ``id_key`` names the Simulator draft itself (the plan's ``source_key``): the Live Draft id comes from it, so two
+    simultaneous Starts of one Simulator draft name the same Live Draft even when they chose different rounds or names.
 
     Holds a per-(account, key) lock around check-and-create, so two simultaneous confirmations in
     one server process create exactly one Live Draft. ``build_fn`` must not touch Streamlit.
@@ -1345,7 +1582,7 @@ def claim_conversion(
         if entry and entry.get("draft_room_id") not in retired_ids:
             return "attached", _copy_room(entry["room"])
         room = build_fn()
-        _assign_room_id(room, stable_room_id(owner, key, retired_ids))
+        _assign_room_id(room, stable_room_id(owner, id_key or key, retired_ids))
         with _REGISTRY_GUARD:
             _REGISTRY[ident] = {"room": _copy_room(room), "draft_room_id": _room_id(room), "at": stamp}
         return "created", room
@@ -1481,8 +1718,15 @@ def conversion_preview(plan: dict[str, Any], session: dict[str, Any]) -> list[tu
     rows.append(("Teams", f"{len(teams)} — " + ", ".join(f"{i}. {t}" for i, t in enumerate(teams, start=1))
                  if teams else "—"))
     rows.append(("Your team", str(plan.get("your_team") or "—")))
-    rows.append(("Rounds", str(plan.get("rounds") or 0)))
-    rows.append(("Total picks", str(plan.get("total_picks") or 0)))
+    renames = plan.get("team_renames") or []
+    if renames:
+        rows.append(("Team names", "; ".join(f"{r['from']} → {r['to']}" for r in renames) + " (picks and order stay with each team)"))
+    if plan.get("extended"):
+        rows.append(("Rounds", f"{plan.get('rounds') or 0} (extended from {plan.get('original_rounds')}: "
+                               f"{plan.get('completed_rounds')} completed, {plan.get('remaining_rounds')} remaining)"))
+    else:
+        rows.append(("Rounds", str(plan.get("rounds") or 0)))
+    rows.append(("Total picks", f"{plan.get('total_picks') or 0} ({plan.get('remaining_picks') or 0} remaining)"))
     rows.append(("Completed picks", f"{plan.get('completed_picks') or 0} (kept at their pick numbers and teams)"))
     if plan.get("next_pick"):
         rows.append(("Next pick", f"Pick {plan['next_pick']} (round {plan.get('next_round') or '?'}) — "
@@ -1495,7 +1739,8 @@ def conversion_preview(plan: dict[str, Any], session: dict[str, Any]) -> list[tu
         rows.append(("Roster slots", f"{describe_slots(plan.get('slots') or {})} = {plan.get('slots_total') or 0}"))
         rows.append(("Slots source", str(plan.get("slots_source") or "—")))
     rows.append(("Draft type", "Snake"))
-    rows.append(("Scoring", str(session.get("live_draft_scoring") or "Roto (5x5)") + " (Live Draft setup)"))
+    rows.append(("Scoring", str(session.get("sim_convert_live_draft_scoring") or session.get("live_draft_scoring")
+                                or "Roto (5x5)")))
     window = _live_setting_text(session, "sim_convert_live_draft_proj_window", "live_draft_proj_window", "3")
     style = _live_setting_text(session, "sim_convert_live_draft_proj_style", "live_draft_proj_style", "Balanced")
     rows.append(("Stat window", f"{window} years · {style} projections"))
