@@ -159,6 +159,28 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(ids[0], ids[1])
         self.assertEqual(ids[0], slc.stable_room_id(owner, plan_a["source_key"]))
 
+    def test_conflicting_choices_in_one_process_first_start_wins_and_is_communicated(self) -> None:
+        owner = "user:u1|ws:w1"
+        first = _plan(SIX[:4], total_rounds=6, team_names={"Team A": "Joe", "Team B": "Sam"})
+        second = _plan(SIX[:4], total_rounds=5, team_names={"Team A": "Ann", "Team B": "Bo"})
+        slc.reset_registry_for_tests()
+        out = []
+        for plan in (first, second, first):
+            out.append(slc.claim_conversion(
+                owner, plan["conversion_key"],
+                lambda plan=plan: slc.build_converted_room(plan, {}, _pool(), init_room_fn=_init_room),
+                id_key=plan["source_key"]))
+        self.assertEqual([o[0] for o in out], ["created", "attached_other", "attached"])
+        self.assertEqual(len({o[1]["draft_room_id"] for o in out}), 1)
+        self.assertEqual(out[1][1]["teams"], ["Joe", "Sam"])  # the first configuration was kept
+        view = slc.accepted_configuration_view(second, out[1][1])
+        self.assertEqual((view["rounds"], view["teams"], view["your_team"]), (6, ["Joe", "Sam"], "Joe"))
+        note = slc.accepted_configuration_note(view, second)
+        self.assertIn("first", note)
+        self.assertIn("6 total rounds", note)
+        self.assertIn("were not applied", note)
+        self.assertIn(note, slc.success_message(view, attached=True, draft_room_id="X", accepted_note=note))
+
     def test_a_new_draft_after_ending_gets_a_new_id(self) -> None:
         owner = "user:u1|ws:w1"
         plan = _plan(SIX[:4], total_rounds=5)

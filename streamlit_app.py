@@ -24558,6 +24558,8 @@ elif active_page == "Live Draft Room":
             _sim_plan = None
             _sim_blocked = False
             _sim_claim = ""
+            _sim_accepted_view: dict = {}
+            _sim_accepted_note = ""
             _sim_owner = ""
             _sim_source_entry = None
             if _from_simulator and not _skip_pool_build:
@@ -25114,6 +25116,17 @@ elif active_page == "Live Draft Room":
                                 retired_ids=_sim_retired,
                                 id_key=str(_sim_plan_final.get("source_key") or ""),
                             )
+                            if _sim_claim == "attached_other":
+                                # First Start wins: this session adopts the room another session created from the
+                                # same Simulator draft, and is told which configuration was accepted.
+                                from simulator_live_conversion import (
+                                    accepted_configuration_note as _accepted_note,
+                                    accepted_configuration_view as _accepted_view,
+                                )
+
+                                _sim_accepted_view = _accepted_view(_sim_plan, new_room)
+                                _sim_accepted_note = _accepted_note(_sim_accepted_view, _sim_plan)
+                                user_team = str(_sim_accepted_view.get("your_team") or user_team)
                         else:
                             new_room = live_draft_init_room(config, pool_live)
                     except Exception as _room_exc:
@@ -25493,7 +25506,8 @@ elif active_page == "Live Draft Room":
                                 except ImportError:
                                     pass
                                 refresh_registered_room(
-                                    _sim_owner, str(_sim_plan.get("conversion_key") or ""), new_room
+                                    _sim_owner, str(_sim_plan.get("conversion_key") or ""), new_room,
+                                    str(_sim_plan.get("source_key") or ""),
                                 )
                                 # The converted Live Draft, not the Simulator board, feeds Draft Assistant.
                                 switch_draft_assistant_to_converted_draft(st.session_state)
@@ -25510,9 +25524,10 @@ elif active_page == "Live Draft Room":
                                 except Exception:
                                     pass
                                 st.session_state["_live_draft_start_feedback"] = success_message(
-                                    _sim_plan,
-                                    attached=_sim_claim == "attached",
+                                    _sim_accepted_view if _sim_claim == "attached_other" else _sim_plan,
+                                    attached=_sim_claim in ("attached", "attached_other"),
                                     draft_room_id=str(new_room.get("draft_room_id") or ""),
+                                    accepted_note=_sim_accepted_note if _sim_claim == "attached_other" else "",
                                 )
                             elif _arm_clock_now:
                                 st.session_state["_live_draft_start_feedback"] = (
@@ -26201,19 +26216,14 @@ elif active_page == "Live Draft Room":
             _conv_statuses = [t for t in (_conv_plan.get("team_status") or []) if t.get("status") == "impossible"]
             if _conv_statuses:
                 st.markdown("**Roster conflicts — fix them here, in Step 2 (the position boxes above) or by choosing Flexible**")
-                _conflict_rows = []
                 for _t in _conv_statuses:
                     for _u in _t.get("unplaced") or []:
-                        _conflict_rows.append({
-                            "Team": _t["team"],
-                            "Player": _u["player"],
-                            "Eligible positions": ", ".join(_u["positions"]) or "none listed",
-                            "Problem": "No roster spot for this player",
-                        })
+                        st.markdown(
+                            f"- **{_t['team']}** — **{_u['player']}** ({', '.join(_u['positions']) or 'no listed position'}): "
+                            "no roster spot for this player's position."
+                        )
                     if not _t.get("unplaced"):
-                        _conflict_rows.append({"Team": _t["team"], "Player": "—", "Eligible positions": "—",
-                                               "Problem": str(_t.get("reason") or "")})
-                st.dataframe(pd.DataFrame(_conflict_rows), hide_index=True, use_container_width=True)
+                        st.markdown(f"- **{_t['team']}** — {_t.get('reason') or 'cannot be completed'}")
                 _sug = _conv_plan.get("roster_suggestion") or {}
                 if _sug.get("resolves") and isinstance(_sug.get("slots"), dict):
                     st.markdown(

@@ -1560,17 +1560,20 @@ def claim_conversion(
     lock_timeout: float = 60.0,
     id_key: str = "",
 ) -> tuple[str, dict[str, Any]]:
-    """("created", room) — or ("attached", copy of the room another session already created).
+    """("created", room) — ("attached", copy of the room another session created with the same choices) — or
+    ("attached_other", copy of the room another session created from the same Simulator draft with DIFFERENT
+    choices: first Start wins, and the caller tells the user which configuration was accepted).
 
-    ``id_key`` names the Simulator draft itself (the plan's ``source_key``): the Live Draft id comes from it, so two
-    simultaneous Starts of one Simulator draft name the same Live Draft even when they chose different rounds or names.
+    ``id_key`` names the Simulator draft itself (the plan's ``source_key``): the registry, the lock and the Live Draft
+    id all come from it, so simultaneous Starts of one Simulator draft create one Live Draft whatever rounds, names
+    or managed team each chose, in this server process (lock + registry) and across processes (same id).
 
-    Holds a per-(account, key) lock around check-and-create, so two simultaneous confirmations in
-    one server process create exactly one Live Draft. ``build_fn`` must not touch Streamlit.
+    Holds a per-(account, Simulator draft) lock around check-and-create, so two simultaneous confirmations in one
+    server process create exactly one Live Draft. ``build_fn`` must not touch Streamlit.
     """
     if not owner or not key:
         return "created", build_fn()
-    ident = (owner, key)
+    ident = (owner, id_key or key)
     lock = _key_lock(ident)
     if not lock.acquire(timeout=lock_timeout):
         raise ConversionError("Another conversion of this Simulator draft is still running. Try again shortly.")
@@ -1580,22 +1583,22 @@ def claim_conversion(
             _prune(stamp)
             entry = _REGISTRY.get(ident)
         if entry and entry.get("draft_room_id") not in retired_ids:
-            return "attached", _copy_room(entry["room"])
+            return ("attached" if entry.get("key") == key else "attached_other"), _copy_room(entry["room"])
         room = build_fn()
         _assign_room_id(room, stable_room_id(owner, id_key or key, retired_ids))
         with _REGISTRY_GUARD:
-            _REGISTRY[ident] = {"room": _copy_room(room), "draft_room_id": _room_id(room), "at": stamp}
+            _REGISTRY[ident] = {"room": _copy_room(room), "draft_room_id": _room_id(room), "key": key, "at": stamp}
         return "created", room
     finally:
         lock.release()
 
 
-def refresh_registered_room(owner: str, key: str, room: dict[str, Any]) -> None:
+def refresh_registered_room(owner: str, key: str, room: dict[str, Any], id_key: str = "") -> None:
     """Keep the registered copy current after the room is installed (status, clock)."""
     if not owner or not key or not isinstance(room, dict):
         return
     with _REGISTRY_GUARD:
-        entry = _REGISTRY.get((owner, key))
+        entry = _REGISTRY.get((owner, id_key or key))
         if entry and entry.get("draft_room_id") == _room_id(room):
             entry["room"] = _copy_room(room)
 
@@ -1670,7 +1673,35 @@ def switch_draft_assistant_to_converted_draft(session: dict[str, Any]) -> dict[s
     return {"changed": True, "simulator_override_was_on": True}
 
 
-def success_message(plan: dict[str, Any], *, attached: bool, draft_room_id: str) -> str:
+def accepted_configuration_view(plan: dict[str, Any], room: dict[str, Any]) -> dict[str, Any]:
+    """The plan as the already-created Live Draft has it (first Start wins), for messages and the user's team."""
+    cfg = room.get("config") if isinstance(room.get("config"), dict) else {}
+    teams = [str(t) for t in room.get("teams") or []]
+    idx = int(room.get("current_pick_index") or 0)
+    order = room.get("pick_order") or []
+    nxt = order[idx] if 0 <= idx < len(order) and isinstance(order[idx], dict) else {}
+    view = dict(plan)
+    view.update({
+        "teams": teams or plan.get("teams"),
+        "rounds": int(cfg.get("picks_per_team") or plan.get("rounds") or 0),
+        "your_team": str(cfg.get("your_team") or cfg.get("user_team") or plan.get("your_team") or ""),
+        "next_team": str(nxt.get("Team") or plan.get("next_team") or ""),
+        "slots": dict(cfg.get("slots") or plan.get("slots") or {}),
+    })
+    return view
+
+
+def accepted_configuration_note(room_view: dict[str, Any], plan: dict[str, Any]) -> str:
+    return (
+        "Another session started this Live Draft from the same Simulator draft first, so its configuration was "
+        f"used: {room_view.get('rounds')} total rounds, teams {', '.join(room_view.get('teams') or [])}, "
+        f"you manage {room_view.get('your_team')}. The different settings you chose here "
+        f"({plan.get('rounds')} rounds, teams {', '.join(plan.get('teams') or [])}, you manage {plan.get('your_team')}) "
+        "were not applied."
+    )
+
+
+def success_message(plan: dict[str, Any], *, attached: bool, draft_room_id: str, accepted_note: str = "") -> str:
     teams = list(plan.get("teams") or [])
     preview = ", ".join(teams[:6]) + (f" +{len(teams) - 6} more" if len(teams) > 6 else "")
     head = (
@@ -1691,6 +1722,8 @@ def success_message(plan: dict[str, Any], *, attached: bool, draft_room_id: str)
     if plan.get("roster_mode_label") and not attached:
         lines.append(f"Roster: {plan['roster_mode_label']} ({describe_slots(plan.get('slots') or {})}).")
     lines.append("The Simulator board, queue and watchlist are unchanged.")
+    if accepted_note:
+        lines.append(accepted_note)
     if draft_room_id:
         lines.append(f"Room ID **{draft_room_id}**.")
     return " ".join(lines)
