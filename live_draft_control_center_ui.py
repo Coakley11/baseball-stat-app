@@ -84,7 +84,9 @@ def _refresh_controls_only(st: Any, session: dict[str, Any], room: dict[str, Any
         from streamlit.runtime.scriptrunner import get_script_run_ctx
 
         ctx = get_script_run_ctx()
-        if ctx is None or not getattr(ctx, "current_fragment_id", None):
+        # Streamlit allows a section-only rerun only during a section (fragment) rerun, which is when
+        # fragment_ids_this_run is set (st.rerun raises otherwise). A click on this section's button is one.
+        if ctx is None or not list(getattr(ctx, "fragment_ids_this_run", None) or []):
             return False
     except Exception:
         return False

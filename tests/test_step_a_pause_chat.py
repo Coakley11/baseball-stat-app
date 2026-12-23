@@ -70,7 +70,7 @@ class RefreshControlsOnlyTests(unittest.TestCase):
         from live_draft_control_center_ui import _refresh_controls_only
 
         st = mock.MagicMock()
-        ctx = mock.MagicMock(current_fragment_id=fragment_id)
+        ctx = mock.MagicMock(fragment_ids_this_run=[fragment_id] if fragment_id else [])
         with mock.patch("streamlit.runtime.scriptrunner.get_script_run_ctx", return_value=ctx):
             out = _refresh_controls_only(st, session, {}, "pause_draft")
         return out, st
