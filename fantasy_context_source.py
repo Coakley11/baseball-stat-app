@@ -1117,7 +1117,14 @@ def _workflow_team_names(context: dict[str, Any] | None) -> list[str]:
 def _workflow_short_league_name(context: dict[str, Any] | None) -> str:
     if not isinstance(context, dict):
         return ""
+    try:
+        from fantasy_league_context import league_display_name as _ldn
+
+        _given = _ldn(context)
+    except ImportError:
+        _given = ""
     for candidate in (
+        _given,
         str(context.get("league_name") or "").strip(),
         str(context.get("draft_name") or "").strip(),
         str(context.get("display_name") or "").strip(),
@@ -1506,9 +1513,12 @@ def collect_saved_vs_effective_source_diagnostics(session: dict[str, Any]) -> di
                 saved.get("league_context_id") or out["saved_active_context_id"] or ""
             ).strip()
             if not out["saved_active_name"]:
-                out["saved_active_name"] = str(
-                    saved.get("league_name") or saved.get("display_name") or ""
-                ).strip()
+                try:
+                    from fantasy_league_context import league_display_name as _ldn2
+
+                    out["saved_active_name"] = _ldn2(saved)
+                except ImportError:
+                    out["saved_active_name"] = str(saved.get("league_name") or saved.get("display_name") or "").strip()
             if not out["saved_active_team"]:
                 out["saved_active_team"] = str(saved.get("my_team_name") or "").strip()
             if not out["saved_active_draft_id"]:

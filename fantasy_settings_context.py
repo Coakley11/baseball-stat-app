@@ -110,6 +110,15 @@ def _points(scoring: Mapping[str, Any]) -> dict[str, float]:
     return out
 
 
+def _league_display_name(ctx: Mapping[str, Any] | dict[str, Any]) -> str:
+    try:
+        from fantasy_league_context import league_display_name
+
+        return league_display_name(dict(ctx))
+    except ImportError:
+        return str(ctx.get("league_name") or ctx.get("display_name") or "").strip()
+
+
 def _context_values(ctx: Mapping[str, Any]) -> dict[str, Any]:
     """The settings a league context record carries (missing ones are None)."""
     scoring = ctx.get("scoring_settings") if isinstance(ctx.get("scoring_settings"), Mapping) else {}
@@ -131,7 +140,7 @@ def _context_values(ctx: Mapping[str, Any]) -> dict[str, Any]:
         "team_count": teams,
         "rounds": _int(lineup.get("draft_rounds") or lineup.get("roster_size")),
         "roster_slots": {str(k): int(v) for k, v in slots.items() if _int(v)},
-        "league_name": str(ctx.get("league_name") or ctx.get("display_name") or "").strip(),
+        "league_name": _league_display_name(ctx),
         "league_id": str(ctx.get("league_context_id") or "").strip(),
         "team_name": str(ctx.get("my_team_name") or "").strip(),
     }

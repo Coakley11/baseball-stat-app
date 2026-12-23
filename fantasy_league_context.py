@@ -2018,6 +2018,22 @@ def resolve_simulator_library_draft_id(session: dict[str, Any]) -> str | None:
     return None
 
 
+# Simulator saves used to store this placeholder as the league name and the name the user typed only as the display name.
+PLACEHOLDER_LEAGUE_NAMES = frozenset({"simulator", "draft room simulator"})
+
+
+def league_display_name(context: dict[str, Any] | None) -> str:
+    """The name the user gave the league: its league name, unless that is the internal Simulator placeholder (Owner QA
+    2026-12-23, A1), then its display name. Stored records are not rewritten; every reader uses this."""
+    if not isinstance(context, dict):
+        return ""
+    name = str(context.get("league_name") or "").strip()
+    display = str(context.get("display_name") or "").strip()
+    if name and name.lower() not in PLACEHOLDER_LEAGUE_NAMES:
+        return name
+    return display or name
+
+
 def _filled(value: Any) -> bool:
     return value not in (None, "", {}, [])
 
@@ -2041,6 +2057,9 @@ def merge_resaved_league_context(existing: dict[str, Any] | None, fresh: dict[st
     for key in ("fantasy_format", "my_team_name", "league_name", "display_name", "context_type"):
         if not _filled(out.get(key)) and _filled(fresh.get(key)):
             out[key] = fresh[key]
+    if str(out.get("league_name") or "").strip().lower() in PLACEHOLDER_LEAGUE_NAMES and _filled(fresh.get("league_name")) \
+            and str(fresh.get("league_name")).strip().lower() not in PLACEHOLDER_LEAGUE_NAMES:
+        out["league_name"] = fresh["league_name"]  # a league saved under the placeholder gets the name the user typed
     old_meta = dict(existing.get("metadata") or {})
     new_meta = dict(fresh.get("metadata") or {})
     stored_fp = str(old_meta.get("draft_fingerprint") or "").strip()
@@ -2131,6 +2150,7 @@ def save_simulator_league_context(
         session,
         board_df,
         my_team_name=my_team,
+        league_name=str(draft_name or "").strip(),  # the name the user typed is the league's name
         display_name=label,
         config=cfg,
         league_context_id=league_context_id,
