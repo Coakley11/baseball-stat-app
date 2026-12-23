@@ -152,7 +152,9 @@ class ChatIdempotencyTests(ChatPostNoFragmentRerunTests):
     def test_another_manager_with_the_same_id_is_not_swallowed(self) -> None:
         self.assertTrue(append_live_draft_chat_message(self.daniel, "one", client_message_id="same")[0])
         self.assertTrue(append_live_draft_chat_message(self.coakley, "two", client_message_id="same")[0])
-        self.assertIn("two", self._texts())
+        # Read through the session that wrote last (the other session may still hold its 2 s cached copy).
+        texts = [m.get("text") for m in (load_live_draft_chat(self.coakley).get("messages") or [])]
+        self.assertEqual([t for t in texts if t in ("one", "two")], ["one", "two"])
 
 
 if __name__ == "__main__":
