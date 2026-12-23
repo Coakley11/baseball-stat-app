@@ -341,9 +341,11 @@ def differs_from_league(session: Mapping[str, Any]) -> list[str]:
     if s.origin.get("scoring_format") == SOURCE_OFFICIAL and str(cur.get("fantasy_format")) != s.scoring_format:
         out.append(f"format {cur.get('fantasy_format')} (league: {s.scoring_format})")
     if s.origin.get("projection_style") == SOURCE_OFFICIAL:
-        from league_official_settings import normalize_style
+        from league_official_settings import STYLES, normalize_style
 
-        if normalize_style(cur.get("projection_style")) != normalize_style(s.projection_style):
+        league_style = normalize_style(s.projection_style)
+        # Only an approach the app can apply counts; an unknown stored value was never applied, so it is no override.
+        if league_style in STYLES and normalize_style(cur.get("projection_style")) != league_style:
             out.append(f"projection approach {cur.get('projection_style')} (league: {s.projection_style})")
     return out
 
