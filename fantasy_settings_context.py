@@ -340,6 +340,11 @@ def differs_from_league(session: Mapping[str, Any]) -> list[str]:
         out.append(f"projection window {cur.get('lookback_window')} (league: {s.projection_window})")
     if s.origin.get("scoring_format") == SOURCE_OFFICIAL and str(cur.get("fantasy_format")) != s.scoring_format:
         out.append(f"format {cur.get('fantasy_format')} (league: {s.scoring_format})")
+    if s.origin.get("projection_style") == SOURCE_OFFICIAL:
+        from league_official_settings import normalize_style
+
+        if normalize_style(cur.get("projection_style")) != normalize_style(s.projection_style):
+            out.append(f"projection approach {cur.get('projection_style')} (league: {s.projection_style})")
     return out
 
 

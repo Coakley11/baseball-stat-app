@@ -44,6 +44,28 @@ def form_key(prefix: str, ctx_id: str, name: str) -> str:
     return f"{prefix}_{name}_{tag}"
 
 
+def _only_changed(session: dict[str, Any], ctx_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the fields the user actually changed. The form shows a default for a setting the league never saved;
+    sending it back would save that default (Owner QA 2026-12-23, B2: changing the window turned an Aggressive league
+    into Balanced)."""
+    try:
+        from fantasy_league_context import ensure_fantasy_league_context_state
+
+        ctx = (ensure_fantasy_league_context_state(session).get("contexts") or {}).get(ctx_id)
+        current = los.read_official_settings(ctx) if isinstance(ctx, dict) else None
+    except Exception:
+        current = None
+    if not isinstance(current, dict):
+        return changes
+    out = {}
+    for key, value in changes.items():
+        now = current.get(key)
+        same = (los.normalize_style(value) == los.normalize_style(now)) if key == "projection_style" else value == now
+        if not same:
+            out[key] = value
+    return out
+
+
 def _request_review(session: dict[str, Any], ctx_id: str, prefix: str, points_league: bool) -> None:
     """on_click: gather the form's values into a pending change (nothing saved yet)."""
     def get(name: str) -> Any:
@@ -55,6 +77,7 @@ def _request_review(session: dict[str, Any], ctx_id: str, prefix: str, points_le
         changes["points_weights"] = {k: get(f"pts_{k}") for k in los.POINT_STATS}
     else:
         changes["hitter_categories"] = list(get("cats") or [])
+    changes = _only_changed(session, ctx_id, changes)
     session[_PENDING] = {"ctx_id": ctx_id, "changes": changes, "reason": str(get("reason") or ""),
                          "token": uuid.uuid4().hex}
     session.pop(_RESULT, None)

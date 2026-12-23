@@ -42,6 +42,20 @@ WINDOWS = (2, 3, 4, 5)
 STYLES = ("Conservative", "Balanced", "Aggressive")
 DEFAULT_WINDOW, DEFAULT_STYLE = 3, "Balanced"
 
+
+def normalize_style(value: Any) -> str:
+    """The official wording of a projection approach. The rest of the app stores "Aggressive / Upside" for Aggressive
+    (shared_draft_context); both are the same official value (Owner QA 2026-12-23, B2: the league showed "Balanced
+    (default — not saved)" for a league saved as Aggressive / Upside)."""
+    s = str(value or "").strip()
+    if not s or s in STYLES:
+        return s
+    low = s.lower()
+    for style in STYLES:
+        if low.startswith(style.lower()):
+            return style
+    return s
+
 FIELD_LABELS = {
     "fantasy_format": "Scoring format",
     "hitter_categories": "Scoring categories",
@@ -106,7 +120,7 @@ def read_official_settings(context: Mapping[str, Any] | None) -> dict[str, Any]:
     pts = _norm_points(scoring.get("points_weights"))
     window = _int(scoring.get("projection_window") if scoring.get("projection_window") is not None
                   else scoring.get("lookback_window"))
-    style = str(scoring.get("projection_style") or "").strip()
+    style = normalize_style(scoring.get("projection_style"))
     out = {
         "fantasy_format": fmt or "5x5 Roto",
         "hitter_categories": cats or list(STANDARD_5X5),
@@ -224,7 +238,7 @@ def normalize_changes(changes: Mapping[str, Any]) -> dict[str, Any]:
     if "projection_window" in changes:
         out["projection_window"] = _int(changes["projection_window"])
     if "projection_style" in changes:
-        out["projection_style"] = str(changes["projection_style"] or "").strip()
+        out["projection_style"] = normalize_style(changes["projection_style"])
     return out
 
 
@@ -239,7 +253,7 @@ def validate(current: Mapping[str, Any], changes: Mapping[str, Any]) -> list[str
         errs.append("A Points league needs at least one point value.")
     if "projection_window" in changes and changes["projection_window"] not in WINDOWS:
         errs.append("The projection window is 2 to 5 seasons.")
-    if "projection_style" in changes and changes["projection_style"] not in STYLES:
+    if "projection_style" in changes and normalize_style(changes["projection_style"]) not in STYLES:
         errs.append("Choose a projection approach: " + ", ".join(STYLES) + ".")
     return errs
 
