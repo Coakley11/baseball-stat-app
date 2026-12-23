@@ -40,7 +40,9 @@ class SendCallbackTests(unittest.TestCase):
         session["live_draft_chat_form_input"] = "hello everyone"
         with mock.patch.object(ui, "_post_message", return_value=True) as post:
             on_click()
-        post.assert_called_once_with(st, session, "hello everyone")
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args, (st, session, "hello everyone"))
+        self.assertTrue(post.call_args.kwargs.get("client_message_id"), "the send carries its composition id")
         self.assertIn(ui.CHAT_SEND_HANDLED_KEY, session)
 
     def test_form_body_does_not_post_a_second_time(self) -> None:
@@ -59,7 +61,9 @@ class SendCallbackTests(unittest.TestCase):
         st, session = _stub_st(sent=True), {}
         with mock.patch.object(ui, "_post_message", return_value=True) as post:
             self._body(st, session)
-        post.assert_called_once_with(st, session, "typed text")
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args, (st, session, "typed text"))
+        self.assertTrue(post.call_args.kwargs.get("client_message_id"))
 
     def test_stale_handled_mark_is_cleared_by_the_next_draw(self) -> None:
         session = {ui.CHAT_SEND_HANDLED_KEY: 1.0}  # callback ran in a run that never drew the form
@@ -79,7 +83,7 @@ class SendCallbackTests(unittest.TestCase):
         session["live_draft_chat_form_input"] = "still sent"
         calls = []
 
-        def post(_st, _session, text):
+        def post(_st, _session, text, **_kwargs):
             calls.append(text)
             if len(calls) == 1:
                 raise RerunException()
