@@ -99,6 +99,7 @@ class ChatProbeTests(unittest.TestCase):
     def _store(self, head_rev):
         store = mock.Mock()
         store.load_head.return_value = {"revision": 3, "chat_revision": head_rev}
+        store.load_head_recent = store.load_head  # polls read the head through load_head_recent when the store has it
         return store
 
     def test_unchanged_chat_skips_the_download(self) -> None:
