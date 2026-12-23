@@ -1572,6 +1572,7 @@ def create_league_context_from_simulator_board(
         roster_settings={
             "roster_slots": dict(cfg.get("slots") or {}),
             "slot_instances": list(cfg.get("slot_instances") or []),
+            **({"rounds": int(cfg["rounds"])} if str(cfg.get("rounds") or "").isdigit() and int(cfg["rounds"]) > 0 else {}),
         },
         display_name=label,
         source=SOURCE_DRAFT_SIMULATOR,

@@ -227,12 +227,24 @@ def _execute_simulator_league_context_save(
             )
             save_reason = "imported_league_context_saved"
         else:
+            _save_cfg = dict(session.get("draft_shared_settings") or {})
+            try:
+                # A board mirrored from a (converted) Live Draft keeps that draft's league settings: roster positions,
+                # rounds, scoring, projection window and approach (Owner QA 2026-12-23, B1).
+                from simulator_board_history import converted_draft_settings
+
+                _live_settings = converted_draft_settings(session)
+            except Exception:
+                _live_settings = {}
+            if _live_settings:
+                _save_cfg.update({k: v for k, v in _live_settings.items() if k != "league_name"})
+                session["_last_mock_save_used_live_settings"] = sorted(_live_settings)
             entry, context = save_simulator_league_context(
                 session,
                 board_df,
                 my_team_name=team_name,
                 draft_name=draft_name,
-                config=dict(session.get("draft_shared_settings") or {}),
+                config=_save_cfg,
                 defer_activation=True,
                 # Saving the same mock draft again (e.g. after more picks) updates its library
                 # entry; a reset or new board starts a new one (draft_room_state).

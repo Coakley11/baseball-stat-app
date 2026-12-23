@@ -15,6 +15,8 @@ Nothing here touches the Live Draft itself, the Saved Draft Library, or league r
 
 from __future__ import annotations
 
+import copy
+
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -374,6 +376,44 @@ def live_draft_superseded(session: dict[str, Any], room: dict[str, Any]) -> bool
     return activity is None or activity <= moved_on
 
 
+LIVE_LEAGUE_SETTING_KEYS = (
+    "slots", "slot_instances", "fantasy_format", "scoring_type", "projection_window", "projection_style",
+    "use_ml_blend", "ml_blend_weight", "league_name",
+)
+
+
+def live_league_settings(room: dict[str, Any] | None) -> dict[str, Any]:
+    """The league-level settings of a Live Draft room (not its timer or auto-pick rule, which are Live-Draft-only)."""
+    cfg = dict((room or {}).get("config") or {}) if isinstance(room, dict) else {}
+    out = {k: copy.deepcopy(cfg[k]) for k in LIVE_LEAGUE_SETTING_KEYS if cfg.get(k) not in (None, "", {}, [])}
+    try:
+        rounds = int(cfg.get("picks_per_team") or cfg.get("rounds") or 0)
+    except (TypeError, ValueError):
+        rounds = 0
+    if rounds > 0:
+        out["rounds"] = rounds
+    if cfg.get("projection_window") not in (None, ""):
+        out["lookback_window"] = cfg.get("projection_window")
+    return out
+
+
+def converted_draft_settings(session: dict[str, Any]) -> dict[str, Any]:
+    """Settings of the Live Draft this Simulator board came from, when the board is still that draft's board.
+
+    Same account and workspace as the handoff, and the board's team order is the Live Draft's team order (renamed
+    teams included: the mirror writes the Live Draft's names). Edited picks are still the same league. {} otherwise."""
+    rec = session.get(LIVE_HANDOFF_KEY)
+    if not _belongs(session, rec):
+        return {}
+    settings = rec.get("league_settings") if isinstance(rec, dict) else None
+    if not isinstance(settings, dict) or not settings:
+        return {}
+    teams = list(rec.get("teams") or [])
+    if not teams or _team_order(_board_table(session)) != teams:
+        return {}
+    return copy.deepcopy(settings)
+
+
 def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> None:
     user_id, workspace = _identity(session)
     table = _board_table(session)
@@ -387,6 +427,9 @@ def after_live_board_mirror(session: dict[str, Any], room: dict[str, Any]) -> No
         "original_picks": _original_picks(table),
         # Its teams: a board for other teams is a different draft, not a version of this one.
         "teams": _team_order(table),
+        # The league settings chosen for this Live Draft (conversion panel or Live setup), so a mock draft saved from
+        # this board keeps them (Owner QA 2026-12-23, B1: they used to stay in the Live Draft only).
+        "league_settings": live_league_settings(room),
         "at": _utc_now_iso(),
     }
     session.pop(RESTORE_GUARD_KEY, None)
