@@ -716,11 +716,30 @@ def _restore_saved_context_team(session: dict[str, Any], context: dict[str, Any]
     return out
 
 
+def active_league_identity(session: dict[str, Any]) -> dict[str, Any]:
+    """league_identity for the saved Active League ({} when there is none). Owner QA Phase 1.7."""
+    try:
+        from fantasy_league_context import get_active_league_context
+        from league_identity import league_identity
+
+        ctx = get_active_league_context(session)
+        return league_identity(session, ctx) if isinstance(ctx, dict) and ctx else {}
+    except Exception:
+        return {}
+
+
 def fantasy_context_source_badge_text(session: dict[str, Any]) -> str:
     """Full context-source badge including team when known."""
     source = resolve_fantasy_context_source(session)
     team = _context_team_name(session)
     text = source.badge_text
+    if source.kind == SOURCE_ACTIVE_DRAFT:
+        ident = active_league_identity(session)
+        if ident.get("name"):
+            rest = [ident.get("kind_label") or ""]
+            if ident.get("my_team"):
+                rest.append(f"My team: **{ident['my_team']}**")
+            return " · ".join([f"Active league: **{ident['name']}**", *[r for r in rest if r]])
     if source.kind == SOURCE_SIMULATOR_BOARD:
         text = f"{text} · {_simulator_status_phrase(session)}"
     if team and "Team:" not in text:
@@ -742,6 +761,9 @@ def fantasy_context_using_caption(session: dict[str, Any]) -> str:
     """Plain-text summary — prefer ``fantasy_context_using_markdown`` for UI."""
     display = fantasy_context_using_display(session)
     if display["kind"] == "active_draft":
+        ident = active_league_identity(session)
+        if ident.get("line"):
+            return f"Active league: {ident['line']}"
         name = display.get("draft_name") or "Active Draft"
         heading = str(display.get("active_heading") or "Active Draft").strip()
         team = str(display.get("team") or "").strip()
@@ -1584,8 +1606,22 @@ def fantasy_workflow_using_html(session: dict[str, Any]) -> str:
         name = _html_esc(desc.get("display_name") or "League")
         subtitle = _html_esc(desc.get("subtitle") or "")
         sub_row = f'<div class="fantasy-source-sub">{subtitle}</div>' if subtitle else ""
+        ident = active_league_identity(session)
+        accent_style = ""
+        if ident:
+            # One identity line (Owner QA 1.7): name, league type and my team; the league's own color accents it.
+            accent = _html_esc((ident.get("accent") or {}).get("hex") or "")
+            accent_style = f' style="border-left:4px solid {accent}"' if accent else ""
+            name = _html_esc(ident.get("name") or desc.get("display_name") or "League")
+            bits = [ident.get("kind_label") or ""]
+            if ident.get("my_team"):
+                bits.append(f"My team: <strong>{_html_esc(ident['my_team'])}</strong>")
+            if ident.get("managing_team"):
+                bits.append(f"Currently managing: <strong>{_html_esc(ident['managing_team'])}</strong>")
+            team_row = f'<div class="fantasy-source-team">{" · ".join(b for b in bits if b)}</div>'
+            name = f'<span style="color:{accent}">{name}</span>' if accent else name
         return f"""
-<div class="fantasy-source-card fantasy-source-card-active">
+<div class="fantasy-source-card fantasy-source-card-active"{accent_style}>
   <div class="fantasy-source-kicker">{heading}</div>
   <div class="fantasy-source-name">{name}</div>
   {team_row}

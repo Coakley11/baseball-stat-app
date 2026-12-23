@@ -318,9 +318,23 @@ def _execute_simulator_league_context_save(
         _set_draft_save_ui_flash(session, level="error", message=f"Could not save draft: {exc}")
 
 
+def clear_temporary_fantasy_sources(session: dict[str, Any]) -> None:
+    """A league made active by the user is what every page then uses: switch off any temporary Live Draft or Simulator
+    source left on from an earlier draft (Owner QA 2026-12-23, A3)."""
+    try:
+        from fantasy_context_source import USE_LIVE_DRAFT_AS_FANTASY_CONTEXT_KEY, USE_SIMULATOR_BOARD_AS_FANTASY_CONTEXT_KEY
+
+        session[USE_LIVE_DRAFT_AS_FANTASY_CONTEXT_KEY] = False
+        session[USE_SIMULATOR_BOARD_AS_FANTASY_CONTEXT_KEY] = False
+    except ImportError:
+        pass
+
+
 def _on_simulator_save_click(team_name: str = "", key_prefix: str = "", save_only: bool = True) -> None:
     import streamlit as st
 
+    if not save_only:
+        clear_temporary_fantasy_sources(st.session_state)  # "Set Active Draft"
     _execute_simulator_league_context_save(
         st,
         st.session_state,
@@ -4538,6 +4552,7 @@ def _activate_archive_entry(st: Any, session: dict[str, Any], draft_id: str) -> 
         from library_repair_scheduler import mark_library_dirty
 
         mark_library_dirty(session, reason="activate_archive")
+        clear_temporary_fantasy_sources(session)
         activation = activate_library_selection_and_sync_preferences(
             session,
             draft_id=draft_id,

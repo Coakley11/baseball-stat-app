@@ -117,8 +117,18 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
         if eff is not None:
 
             where = {"official": "Active league", "temporary": "Temporary Simulator draft"}.get(eff.source, "App settings")
-            u1.identity_banner(st, "🏟️", eff.league_name or eff.source_label, tag=where,
-                               pills=[f"{eff.team_count} teams" if eff.team_count else "",
+            _ident = {}
+            if eff.source == "official":
+                try:
+                    from fantasy_context_source import active_league_identity
+
+                    _ident = active_league_identity(session)
+                except Exception:
+                    _ident = {}
+            u1.identity_banner(st, "🏟️", (_ident.get("name") if _ident else "") or eff.league_name or eff.source_label,
+                               tag=(f"Active league · {_ident['kind_label']}" if _ident else where),
+                               pills=[f"My team: {_ident['my_team']}" if _ident.get("my_team") else "",
+                                      f"{eff.team_count} teams" if eff.team_count else "",
                                       f"{eff.rounds} rounds" if eff.rounds else ""])
             left, right = st.columns(2)
             with left:
