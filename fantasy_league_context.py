@@ -2017,6 +2017,48 @@ def resolve_simulator_library_draft_id(session: dict[str, Any]) -> str | None:
     return None
 
 
+def _filled(value: Any) -> bool:
+    return value not in (None, "", {}, [])
+
+
+def merge_resaved_league_context(existing: dict[str, Any] | None, fresh: dict[str, Any], *, fingerprint: str = "") -> dict[str, Any]:
+    """A board saved again over a league that already exists: keep everything the league has gained since.
+
+    Kept from the stored league: official settings and their history, lineup format and every other filled roster or
+    scoring setting, team ownership, commissioner and other metadata, lineups / waiver / trade history (workflow),
+    its name and display name. Taken from the new save: only what the stored league is missing, and the rosters when
+    the drafted picks changed (a different draft fingerprint). With the same picks the stored rosters are kept, so
+    trades and adds made after the draft are not undone. Owner QA 2026-12-23 (B3): the record used to be rebuilt and
+    replaced, which erased all of the above."""
+    if not isinstance(existing, dict) or not existing:
+        return fresh
+    out = copy.deepcopy(existing)
+    for block in ("scoring_settings", "roster_settings"):
+        merged = dict(fresh.get(block) or {})
+        merged.update({k: v for k, v in dict(existing.get(block) or {}).items() if _filled(v)})
+        out[block] = merged
+    for key in ("fantasy_format", "my_team_name", "league_name", "display_name", "context_type"):
+        if not _filled(out.get(key)) and _filled(fresh.get(key)):
+            out[key] = fresh[key]
+    old_meta = dict(existing.get("metadata") or {})
+    new_meta = dict(fresh.get("metadata") or {})
+    stored_fp = str(old_meta.get("draft_fingerprint") or "").strip()
+    picks_changed = bool(fingerprint) and bool(stored_fp) and stored_fp != str(fingerprint)
+    if picks_changed or not _filled(existing.get("league_rosters")):
+        out["league_rosters"] = copy.deepcopy(fresh.get("league_rosters") or {})
+    meta = dict(new_meta)
+    meta.update({k: v for k, v in old_meta.items() if _filled(v)})
+    for key in ("source_draft_id", "updated_at"):
+        if _filled(new_meta.get(key)):
+            meta[key] = new_meta[key]
+    if fingerprint:
+        meta["draft_fingerprint"] = str(fingerprint)
+    out["metadata"] = meta
+    if not _filled(out.get("workflow")) and _filled(fresh.get("workflow")):
+        out["workflow"] = copy.deepcopy(fresh["workflow"])
+    return out
+
+
 def save_simulator_league_context(
     session: dict[str, Any],
     board_df: pd.DataFrame,
@@ -2082,6 +2124,8 @@ def save_simulator_league_context(
         league_rosters=league_rosters,
         league_context_id=league_context_id,
     )
+    _stored = (ensure_fantasy_league_context_state(session).get("contexts") or {}) if league_context_id else {}
+    existing_context = copy.deepcopy(_stored.get(league_context_id)) if isinstance(_stored, dict) else None  # stored, not overlaid
     context = create_league_context_from_simulator_board(
         session,
         board_df,
@@ -2090,7 +2134,12 @@ def save_simulator_league_context(
         config=cfg,
         league_context_id=league_context_id,
         source_draft_id=draft_id,
+        persist=False,
     )
+    if isinstance(existing_context, dict) and existing_context:
+        context = merge_resaved_league_context(existing_context, context, fingerprint=_fp)
+    elif _fp:
+        context.setdefault("metadata", {})["draft_fingerprint"] = str(_fp)
     context = upsert_league_context(session, context)
     owned = assign_solo_team_to_verified_account(session, context)
     if owned is not None:
