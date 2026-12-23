@@ -345,8 +345,9 @@ def persist_live_draft_setup_mode_preference(
 
         last_raw = session.get(LAST_PERSISTED_SETUP_MODE_KEY)
         already = last_raw is not None and normalize_setup_mode(last_raw) == normalized
-        # Always mirror page snapshot; skip full prefs rewrite only when unchanged.
-        if already and st is None:
+        # Always mirror page snapshot; skip the full prefs rewrite (a database write and a full state save on the
+        # next debounce) when the mode is unchanged: the radio re-commits its value on every run of the setup page.
+        if already:
             return normalized
         mark_live_draft_setup_dirty(session)
         uid = str(session.get("auth_user_id") or "").strip()

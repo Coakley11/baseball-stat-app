@@ -310,7 +310,9 @@ LOAD_ERROR = "error"
 # _CHECKED_TTL_S (the same age the copy decisions and the stored-commissioner lookups already allow). A write on this server
 # drops it at once (invalidate_shared_league_doc_cache, clear_league_copy_decisions); fresh=True, an explicit store and every
 # authorization of a WRITE read the database. Errors are never kept.
-_CHECKED_TTL_S = 12.0
+# 45 s (was 12 s): QA 2026-12-23 profile - a Live Draft page run starts every few seconds and the account holds ~20 leagues, so a
+# 12 s age still meant ~2.5 league reads a second (374 in 147 s). Writes on this server still drop it at once.
+_CHECKED_TTL_S = 45.0
 _CHECKED_CACHE: dict[str, tuple[float, str, str]] = {}  # league id -> (read at, status, document as JSON text)
 _CHECKED_LOCK = threading.Lock()
 _CHECKED_VERSION = 0
