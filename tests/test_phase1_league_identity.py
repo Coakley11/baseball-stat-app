@@ -97,7 +97,9 @@ class StoredColorTests(unittest.TestCase):
         save_simulator_league_context(session, board, my_team_name="Joe", draft_name="Converted Simulator")
         self.assertEqual(contexts[ctx["league_context_id"]]["accent_color"], first)
         board2 = pd.DataFrame([{"Pick": 1, "Team": "Ann", "Player": "Q1"}, {"Pick": 2, "Team": "Bo", "Player": "Q2"}])
-        _e2, ctx2 = save_simulator_league_context(session, board2, my_team_name="Ann", draft_name="Danny vs Barry")
+        _e2, ctx2 = save_simulator_league_context(session, board2, my_team_name="Ann", draft_name="Danny vs Barry",
+                                                  reuse_session_draft_id=False)  # a new board is a new mock draft
+        self.assertNotEqual(ctx2["league_context_id"], ctx["league_context_id"])
         self.assertNotEqual(contexts[ctx2["league_context_id"]]["accent_color"], first, "two leagues never share")
 
     def test_the_library_card_carries_the_league_color(self) -> None:

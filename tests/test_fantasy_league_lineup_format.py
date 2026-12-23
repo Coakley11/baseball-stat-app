@@ -151,7 +151,11 @@ class LineupFormatTests(unittest.TestCase):
             league_rosters={"Owner": {"players": []}, "Daniel": {"players": []}},
             display_name="Shared League",
         )
+        # A league whose recorded commissioner is another account (Owner QA 1.6: one rule, league_authority).
+        context.setdefault("metadata", {})["commissioner_user_id"] = "someone-else"
+        context["team_ownership"] = {"Owner": {"user_id": "someone-else"}, "Daniel": {"user_id": "me"}}
         upsert_league_context(session, context)
+        session["_suite_auth_user_id"] = "me"
         with patch("fantasy_league_invites.is_league_commissioner", return_value=False):
             self.assertFalse(is_lineup_format_commissioner(session, context))
             result = save_league_lineup_format(
