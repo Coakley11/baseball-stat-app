@@ -20738,6 +20738,12 @@ elif active_page == "Draft Assistant Simulator":
             from draft_assistant_slots import position_options_for
 
             position_options = position_options_for(_slot_cfg)
+            if not (_slot_cfg or {}).get("slots"):
+                # Owner QA 2026-12-23 (F1/C4): say so instead of assuming generic positions.
+                st.caption(
+                    "Roster positions are not set for this league, so no positions are prioritized automatically. "
+                    "The commissioner sets them in Lineup & Trades → Lineup format."
+                )
             r1, r2 = st.columns(2)
             with r1:
                 _pos_options = position_options

@@ -217,9 +217,10 @@ def open_positions_from_roster(
         return []
     counts = {str(k): int(v or 0) for k, v in (target_counts or {}).items() if int(v or 0) > 0}
     if not counts:
-        counts = dict(STANDARD_HITTER_SLOTS)
-        if include_pitching:
-            counts["P"] = 5
+        # The league has no roster positions: nothing is open. A generic C/1B/2B/3B/SS/3 OF/DH template used to be
+        # assumed here, which produced C/2B/OF "needs" for a league that never chose them (Owner QA 2026-12-23, F1).
+        _ = include_pitching
+        return []
     filled = _filled_counts(roster_df)
     open_codes: list[str] = []
     for code, required in counts.items():

@@ -1385,8 +1385,7 @@ def compute_position_need_weights(
     - Fully filled / strong positions receive a small weight so quality still
       matters but they no longer dominate.
 
-    When the context has no slot rules, falls back to relative scarcity by how many
-    of each position the roster already carries.
+    When the context has no slot rules there are no position needs ({}): nothing is invented.
     """
     required = _required_position_counts(context)
     filled = _filled_position_counts(my_roster)
@@ -1417,20 +1416,10 @@ def compute_position_need_weights(
             else:
                 weights[pos] = _POSITION_WEIGHT_FILLED
         return weights
-    # No slot rules: weight inversely to how deep the roster already is at a spot.
-    if not filled:
-        return {}
-    max_have = max(filled.values())
-    for base in _WAIVER_POSITION_ALIASES:
-        have = filled.get(base, 0)
-        if have <= 0:
-            weights[base] = _POSITION_WEIGHT_MISSING
-        else:
-            weights[base] = max(
-                _POSITION_WEIGHT_FILLED,
-                _POSITION_WEIGHT_MISSING * (1.0 - have / (max_have + 1)),
-            )
-    return weights
+    # No roster positions for this league: no position needs. Guessing them from roster depth invented needs such as
+    # "an empty 2B spot" or pitchers in a hitter-only league (Owner QA 2026-12-23, J4/C4); the ranking then rests on
+    # category help and quality only, and the page says the positions are not set.
+    return {}
 
 
 def _player_position_weight(row: pd.Series, position_weights: dict[str, float]) -> float:
