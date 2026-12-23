@@ -417,11 +417,22 @@ def _public_client_id(session: dict[str, Any]) -> str:
     return client_id
 
 
-def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str = CHAT_COMPOSER_KEY) -> tuple[bool, str]:
-    """Persist a chat message and clear composer state. Does not call st.rerun()."""
+def post_chat_message(
+    session: dict[str, Any],
+    text: str,
+    *,
+    composer_key: str = CHAT_COMPOSER_KEY,
+    client_message_id: str = "",
+) -> tuple[bool, str]:
+    """Persist a chat message and clear composer state. Does not call st.rerun().
+
+    ``client_message_id``: the composition this text came from (the Send form's own id, see render). Every retry and
+    every repeated press of the same composition carries it, so the room stores the message once; a new composition
+    of identical text has a new id and is a new message."""
+    composition = str(client_message_id or "").strip()
     reply_to = str(session.get(CHAT_REPLY_TO_KEY) or "").strip()
     if reply_to:
-        client_id = str(session.get(CHAT_REPLY_CLIENT_ID_KEY) or "").strip()
+        client_id = composition or str(session.get(CHAT_REPLY_CLIENT_ID_KEY) or "").strip()
         if not client_id:
             client_id = uuid.uuid4().hex
             session[CHAT_REPLY_CLIENT_ID_KEY] = client_id
@@ -432,14 +443,14 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
             client_message_id=client_id,
         )
     elif session.get(CHAT_ANNOUNCE_KEY):
-        client_id = _public_client_id(session)
+        client_id = composition or _public_client_id(session)
         ok, err = post_announcement(session, text, client_message_id=client_id)
         if ok:
             session.pop(CHAT_PUBLIC_CLIENT_ID_KEY, None)
             # The toggle already exists in this run; switch it off on the next draw.
             session[CHAT_ANNOUNCE_RESET_KEY] = True
     elif str(session.get(CHAT_DM_TARGET_KEY) or "").strip():
-        client_id = str(session.get(CHAT_DM_CLIENT_ID_KEY) or "").strip() or uuid.uuid4().hex
+        client_id = composition or str(session.get(CHAT_DM_CLIENT_ID_KEY) or "").strip() or uuid.uuid4().hex
         session[CHAT_DM_CLIENT_ID_KEY] = client_id
         ok, err = append_direct_message(
             session,
@@ -450,7 +461,7 @@ def post_chat_message(session: dict[str, Any], text: str, *, composer_key: str =
         if ok:
             session.pop(CHAT_DM_CLIENT_ID_KEY, None)
     else:
-        ok, err = append_live_draft_chat_message(session, text, client_message_id=_public_client_id(session))
+        ok, err = append_live_draft_chat_message(session, text, client_message_id=composition or _public_client_id(session))
         if ok:
             session.pop(CHAT_PUBLIC_CLIENT_ID_KEY, None)
     if ok:
@@ -475,15 +486,13 @@ CHAT_UNSENT_KEY = "_live_draft_chat_unsent_text"
 # Set by the Send callback; the form body then skips its own post (it would send twice).
 CHAT_SEND_HANDLED_KEY = "_live_draft_chat_send_handled_at"
 CHAT_SEND_HANDLED_TTL_SEC = 30.0
-CHAT_LAST_SENT_KEY = "_live_draft_chat_last_sent"
-CHAT_RESUBMIT_WINDOW_SEC = 5.0
 
 
 # Back-compat alias used by older call sites / tests.
-def _post_message(st: Any, session: dict[str, Any], text: str) -> bool:
+def _post_message(st: Any, session: dict[str, Any], text: str, *, client_message_id: str = "") -> bool:
     """State-mutation only — never requests fragment or app reruns."""
     _ = st
-    ok, err = post_chat_message(session, text)
+    ok, err = post_chat_message(session, text, client_message_id=client_message_id)
     if not ok and str(text or "").strip():
         session[CHAT_UNSENT_KEY] = str(text)  # the form clears on submit: put it back on the next draw
     else:
@@ -711,6 +720,10 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
     if unsent:
         # Before the widget exists in this run, so Streamlit accepts the restored value.
         session[f"{form_key}_input"] = str(unsent)[:400]
+    composition_key = f"{form_key}_composition"
+    if not str(session.get(composition_key) or "").strip():
+        session[composition_key] = uuid.uuid4().hex  # before the widget exists in this run
+
     def _on_send_click() -> None:
         # Streamlit runs widget callbacks at the start of the first run that carries the
         # click, fragment or full, before any page code. A plain `if sent:` only ran when
@@ -722,18 +735,12 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
             try:
                 if text is None:
                     text = str(session.get(f"{form_key}_input") or "")
-                last = session.get(CHAT_LAST_SENT_KEY)
-                if (
-                    isinstance(last, (list, tuple)) and len(last) == 2 and str(text).strip()
-                    and str(last[0]) == str(text).strip() and time.time() - float(last[1]) <= CHAT_RESUBMIT_WINDOW_SEC
-                ):
-                    # A second press of Send before the cleared box was drawn: the message is already stored.
-                    session[f"{form_key}_input"] = ""
-                    session[CHAT_SEND_HANDLED_KEY] = time.time()
-                    return
-                if _post_message(st, session, text):
-                    session[CHAT_LAST_SENT_KEY] = (str(text).strip(), time.time())
+                # The composition id arrives with the form (the browser sends the id it was last given): a second
+                # press before the cleared box reached the browser repeats the old id, so the room stores it once.
+                composition = str(session.get(composition_key) or "")
+                if _post_message(st, session, text, client_message_id=composition):
                     session[f"{form_key}_input"] = ""  # cleared only once the message is confirmed stored
+                    session[composition_key] = uuid.uuid4().hex  # the next message is a new composition
                 session[CHAT_SEND_HANDLED_KEY] = time.time()
                 return
             except BaseException as exc:
@@ -759,6 +766,11 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
             height=68,
             key=f"{form_key}_input",
         )
+        # The composition id travels with the form (hidden): the browser submits the id it was last given.
+        st.markdown(
+            f"<style>.st-key-{composition_key} {{display:none !important;}}</style>", unsafe_allow_html=True
+        )
+        st.text_input("Message id", key=composition_key, label_visibility="collapsed")
         sent = st.form_submit_button("Send", icon=_icons.CHAT, on_click=_on_send_click)
         handled_at = session.pop(CHAT_SEND_HANDLED_KEY, None)
         if sent:
@@ -769,4 +781,4 @@ def _chat_body(st: Any, session: dict[str, Any], *, form_key: str = "live_draft_
                 fresh = False
             if not fresh:
                 # Only without callbacks (widget stubs); Streamlit already posted above.
-                _post_message(st, session, message)
+                _post_message(st, session, message, client_message_id=str(session.get(composition_key) or ""))

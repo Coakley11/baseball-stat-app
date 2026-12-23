@@ -149,6 +149,18 @@ class ChatIdempotencyTests(ChatPostNoFragmentRerunTests):
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0].get("client_message_id"), kept)
 
+    def test_a_repeated_press_of_one_composition_is_stored_once(self) -> None:
+        self.assertTrue(post_chat_message(self.daniel, "ok", client_message_id="comp-1")[0])
+        self.assertTrue(post_chat_message(self.daniel, "ok", client_message_id="comp-1")[0])  # second press, same id
+        self.assertEqual(self._texts().count("ok"), 1)
+
+    def test_the_same_text_sent_again_on_purpose_is_a_new_message(self) -> None:
+        self.assertTrue(post_chat_message(self.daniel, "ok", client_message_id="comp-1")[0])
+        self.assertTrue(post_chat_message(self.daniel, "ok", client_message_id="comp-2")[0])  # typed again
+        texts = [m.get("text") for m in (load_live_draft_chat(self.daniel).get("messages") or [])
+                 if m.get("message_type") == "user"]
+        self.assertEqual(texts.count("ok"), 2)
+
     def test_another_manager_with_the_same_id_is_not_swallowed(self) -> None:
         self.assertTrue(append_live_draft_chat_message(self.daniel, "one", client_message_id="same")[0])
         self.assertTrue(append_live_draft_chat_message(self.coakley, "two", client_message_id="same")[0])

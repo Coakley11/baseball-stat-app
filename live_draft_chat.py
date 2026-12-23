@@ -799,7 +799,9 @@ def append_live_draft_chat_message(
             for m in messages
         ):
             return True, "", chat  # the same composed message: a retry or a second press of Send
-        if msg_type == MSG_TYPE_USER and messages:
+        if msg_type == MSG_TYPE_USER and messages and not client_key:
+            # Only for callers without a message identity (older paths): identity decides everywhere else, so the
+            # same text sent again on purpose is a new message.
             last = messages[-1]
             if (
                 str(last.get("participant_id") or "") == participant_id
