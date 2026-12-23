@@ -46,11 +46,25 @@ _waiting: dict[str, tuple[float, str]] = {}
 _waiting_version = 0
 
 
+# Many tabs of one draft poll the same room head every second. Reads within HEAD_REUSE_SEC share one copy for this whole
+# server process (display and change detection only: every write, and every compare-and-swap read, still goes to the
+# database, and every write on this server drops the copy at once).
+HEAD_REUSE_SEC = 0.5
+_heads: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
 def forget_waiting_rooms() -> None:
     global _waiting_version
     with _waiting_lock:
         _waiting_version += 1
         _waiting.clear()
+        _heads.clear()
+    try:
+        from draft_room_shared_state import forget_process_room_documents
+
+        forget_process_room_documents()
+    except ImportError:
+        pass
 
 
 def _reusable(row: dict[str, Any]) -> bool:
@@ -192,6 +206,25 @@ class SupabaseSharedRoomStore:
         result = self.load_with_diagnostics(room_code)
         doc = result.get("document")
         return doc if isinstance(doc, dict) else None
+
+    def load_head_recent(self, room_code: str, max_age_sec: float = HEAD_REUSE_SEC) -> dict[str, Any] | None:
+        """The head as load_head returns it, shared for up to max_age_sec by every session of this server.
+
+        For polls and change detection only; a decision that must be exact (a write's revision compare, the expiry
+        check) calls load_head."""
+        code = str(room_code or "").strip().upper()
+        if not code:
+            return None
+        with _waiting_lock:
+            version, hit = _waiting_version, _heads.get(code)
+        if hit is not None and time.monotonic() - hit[0] <= max_age_sec:
+            return dict(hit[1])
+        head = self.load_head(code)
+        if isinstance(head, dict):
+            with _waiting_lock:
+                if version == _waiting_version:  # nothing was written while this read was under way
+                    _heads[code] = (time.monotonic(), dict(head))
+        return head
 
     def load_head(self, room_code: str) -> dict[str, Any] | None:
         """Lightweight revision probe — no shared_room_json download."""

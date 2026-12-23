@@ -592,7 +592,8 @@ def _chat_unchanged_per_head(session: dict[str, Any], code: str) -> bool:
     try:
         from draft_room_shared_state import get_shared_room_store
 
-        head = get_shared_room_store().load_head(code)
+        _store = get_shared_room_store()
+        head = (getattr(_store, "load_head_recent", None) or _store.load_head)(code)
     except Exception:
         return False
     if not isinstance(head, dict) or "chat_revision" not in head:

@@ -77,6 +77,31 @@ _LOCAL_IMMEDIATE_RERUN_SOURCES = frozenset(
 # Remote revision apply must always repaint — not subject to passive-receiver rerun budget
 _POLL_APPLY_RERUN_SOURCES = frozenset({"poll_apply", "poll_remote_revision"})
 
+# A button click reaches the script as a value for ONE run. A background refresh (a poll applying another tab's change) that
+# restarts the page before the button is reached throws the click away: QA 2026-12-22 lost Pause clicks that way, the draft
+# kept running, and the manager had to click again. While one of these is pending, background refreshes wait; the click's
+# own run repaints everything they would have.
+_BACKGROUND_POLL_RERUN_SOURCES = frozenset({"poll_apply", "poll_remote_revision", "poll_fragment", "poll_shared_draft"})
+USER_ACTION_TRIGGER_KEYS = (
+    "live_draft_pause",
+    "live_draft_resume",
+    "live_draft_auto_now",
+    "live_draft_reset_timer",
+    "live_draft_save_continue_btn",
+    "live_draft_discard_btn",
+    "live_draft_discard_confirm_btn",
+    "live_draft_leave_this_room_btn",
+    "live_draft_leave_confirm_btn",
+)
+
+
+def user_action_pending(session: Any) -> bool:
+    """True while a Live Draft control the user just clicked has not yet been handled in this run."""
+    try:
+        return any(session.get(key) is True for key in USER_ACTION_TRIGGER_KEYS)
+    except Exception:
+        return False
+
 
 @dataclass
 class ReconcileResult:
@@ -440,6 +465,8 @@ def reset_poll_rerun_budget(session: dict[str, Any]) -> None:
 
 def is_rerun_allowed(session: dict[str, Any], source: str, *, room: dict[str, Any] | None = None) -> tuple[bool, str]:
     """Central gate for all Live Draft Room st.rerun() calls."""
+    if source in _BACKGROUND_POLL_RERUN_SOURCES and user_action_pending(session):
+        return False, "user_action_pending"
     if source in _POLL_APPLY_RERUN_SOURCES and session.get("_live_draft_poll_apply_pending"):
         return True, ""
     try:
