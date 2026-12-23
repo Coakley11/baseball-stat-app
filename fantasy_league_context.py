@@ -2161,6 +2161,11 @@ def save_simulator_league_context(
         context = merge_resaved_league_context(existing_context, context, fingerprint=_fp)
     elif _fp:
         context.setdefault("metadata", {})["draft_fingerprint"] = str(_fp)
+    _owner = str(session.get("_suite_auth_user_id") or session.get("_suite_cloud_user_id") or "").strip()
+    _meta = dict(context.get("metadata") or {})
+    if _owner and not str(_meta.get("commissioner_user_id") or "").strip():
+        _meta["commissioner_user_id"] = _owner  # a private league's owner is its commissioner (league_authority)
+        context["metadata"] = _meta
     context = upsert_league_context(session, context)
     owned = assign_solo_team_to_verified_account(session, context)
     if owned is not None:

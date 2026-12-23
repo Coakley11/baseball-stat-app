@@ -208,21 +208,13 @@ def resolve_lineup_page_context(session: dict[str, Any]) -> dict[str, Any] | Non
 
 
 def is_lineup_format_commissioner(session: dict[str, Any], context: dict[str, Any] | None) -> bool:
+    """The league's commissioner (league_authority: a private league's owner, a shared league's stored commissioner).
+    Mock and Live Draft leagues used to say True for anyone holding them (Owner QA C3)."""
     if not isinstance(context, dict):
         return False
-    ctx_type = str(context.get("context_type") or "").strip()
-    if ctx_type == CONTEXT_TYPE_MOCK_DRAFT_SIMULATION:
-        return True
-    if ctx_type == CONTEXT_TYPE_REAL_LEAGUE:
-        try:
-            from fantasy_league_invites import is_league_commissioner
+    from league_authority import league_authority
 
-            return bool(is_league_commissioner(context))
-        except ImportError:
-            return True
-    if ctx_type == CONTEXT_TYPE_LIVE_DRAFT_RESULT:
-        return True
-    return True
+    return bool(league_authority(session, context).get("is_commissioner"))
 
 
 def detect_roster_size_hint(

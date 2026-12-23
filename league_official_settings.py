@@ -194,36 +194,20 @@ def _user_id(session: Mapping[str, Any]) -> str:
 
 
 def can_edit(session: Mapping[str, Any], context: Mapping[str, Any] | None) -> tuple[bool, str]:
-    """(allowed, reason). A shared league: its stored commissioner only (decided from the stored league, never this
-    account's local copy). A private league: its owner. Unverifiable → refused."""
+    """(allowed, reason). One rule for every page (league_authority): a shared league's stored commissioner, a
+    private league's owner. Unverifiable → refused."""
     refuse = "Only the league's commissioner can change official league settings."
     if not isinstance(context, Mapping):
         return False, "No league selected."
-    try:
-        from fantasy_league_identity import resolve_canonical_league_id
-        from fantasy_shared_league_authz import is_league_commissioner as stored_is_commissioner
-        from fantasy_shared_league_store import get_shared_league_store
+    from league_authority import league_authority
 
-        lid = resolve_canonical_league_id(dict(context))
-        doc = get_shared_league_store().load(lid) if lid else None
-    except Exception:
+    auth = league_authority(session, context)
+    if auth.get("can_change_rules"):
+        return True, ""
+    reason = str(auth.get("reason") or "")
+    if "couldn't be checked" in reason:
         return False, "The league couldn't be checked just now, so its settings can't be changed. Try again."
-    if isinstance(doc, dict) and doc:
-        return (True, "") if stored_is_commissioner(session, doc) else (False, refuse)  # type: ignore[arg-type]
-    meta = context.get("metadata") or {}
-    owner = str(meta.get("commissioner_user_id") or "").strip()
-    uid = _user_id(session)
-    if owner and uid and owner != uid:
-        try:
-            from fantasy_league_team_ownership import account_user_ids_match
-
-            if not account_user_ids_match(owner, uid):
-                return False, refuse
-        except ImportError:
-            return False, refuse
-    if meta.get("joined_via_invite") and not owner:
-        return False, refuse
-    return True, ""
+    return False, refuse
 
 
 # -------------------------------------------------------------------------------------------------- changing

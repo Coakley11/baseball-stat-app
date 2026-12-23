@@ -67,16 +67,15 @@ def current_user_id(session: dict[str, Any] | None) -> str:
 
 
 def _is_commissioner(session: dict[str, Any] | None, context: dict[str, Any], uid: str) -> bool:
-    ctx_type = str(context.get("context_type") or "").strip()
-    if ctx_type and ctx_type != "real_league":
-        return True  # mock / simulator leagues are single-manager
-    if not uid:
-        return False
+    """league_authority's single rule (private: the owner; shared: the stored commissioner)."""
     try:
-        from fantasy_league_invites import is_league_commissioner
+        from league_authority import league_authority
 
-        return bool(is_league_commissioner(context, uid))
-    except ImportError:
+        probe = dict(session or {})
+        if uid and not probe.get("_suite_auth_user_id"):
+            probe["_suite_auth_user_id"] = uid
+        return bool(league_authority(probe, context).get("is_commissioner"))
+    except Exception:
         return False
 
 
