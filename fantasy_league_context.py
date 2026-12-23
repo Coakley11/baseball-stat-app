@@ -1459,6 +1459,14 @@ def upsert_league_context(
     if not isinstance(contexts, dict):
         contexts = {}
         store["contexts"] = contexts
+    try:
+        # Each league keeps its own color, stored with it (Owner QA 1.8): the first one the account's other leagues
+        # don't use, given once when the league is saved and never changed by later saves.
+        from league_identity import assign_accent
+
+        context = assign_accent(contexts, context)
+    except ImportError:
+        pass
     contexts[league_context_id] = copy.deepcopy(context)
     if mark_persist_authoritative:
         try:

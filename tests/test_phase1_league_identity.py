@@ -82,5 +82,31 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(li.accent_for(ctx), li.accent_for(dict(ctx)))
 
 
+class StoredColorTests(unittest.TestCase):
+    def test_a_saved_league_stores_its_color_and_keeps_it_on_later_saves(self) -> None:
+        import pandas as pd
+
+        from fantasy_league_context import ensure_fantasy_league_context_state, save_simulator_league_context
+
+        session = {"room_your_team": "Joe", "draft_shared_settings": {}}
+        board = pd.DataFrame([{"Pick": 1, "Team": "Joe", "Player": "P1"}, {"Pick": 2, "Team": "Sam", "Player": "P2"}])
+        _e, ctx = save_simulator_league_context(session, board, my_team_name="Joe", draft_name="Converted Simulator")
+        contexts = ensure_fantasy_league_context_state(session)["contexts"]
+        first = contexts[ctx["league_context_id"]]["accent_color"]
+        self.assertIn(first, li.PALETTE)
+        save_simulator_league_context(session, board, my_team_name="Joe", draft_name="Converted Simulator")
+        self.assertEqual(contexts[ctx["league_context_id"]]["accent_color"], first)
+        board2 = pd.DataFrame([{"Pick": 1, "Team": "Ann", "Player": "Q1"}, {"Pick": 2, "Team": "Bo", "Player": "Q2"}])
+        _e2, ctx2 = save_simulator_league_context(session, board2, my_team_name="Ann", draft_name="Danny vs Barry")
+        self.assertNotEqual(contexts[ctx2["league_context_id"]]["accent_color"], first, "two leagues never share")
+
+    def test_the_library_card_carries_the_league_color(self) -> None:
+        from draft_archive_ui import _saved_draft_card_html
+
+        html_out = _saved_draft_card_html({"draft_name": "Converted Simulator"}, is_active=True, player_n=12, team_n=2,
+                                          context={"league_context_id": "x", "accent_color": "red"})
+        self.assertIn(li.PALETTE["red"]["hex"], html_out)
+
+
 if __name__ == "__main__":
     unittest.main()

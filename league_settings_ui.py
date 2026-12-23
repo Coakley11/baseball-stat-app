@@ -113,6 +113,40 @@ def _cancel(session: dict[str, Any]) -> None:
     session[_RESULT] = {"ok": True, "message": "Cancelled — nothing was changed."}
 
 
+def _on_league_color_changed(session: dict[str, Any], ctx_id: str, widget_key: str) -> None:
+    """Store the chosen color with the league (commissioner only; checked again here, not only by the widget)."""
+    from fantasy_league_context import ensure_fantasy_league_context_state, upsert_league_context
+    from league_identity import ACCENT_KEY, PALETTE
+
+    ctx = (ensure_fantasy_league_context_state(session).get("contexts") or {}).get(ctx_id)
+    choice = str(session.get(widget_key) or "")
+    if not isinstance(ctx, dict) or choice not in PALETTE or not los.can_edit(session, ctx)[0]:
+        return
+    ctx = dict(ctx)
+    ctx[ACCENT_KEY] = choice
+    upsert_league_context(session, ctx)
+
+
+def _render_league_color(st: Any, session: dict[str, Any], context: dict[str, Any], ctx_id: str, key_prefix: str,
+                         allowed: bool) -> None:
+    """The league's color (Owner QA 1.8): shown beside its name on every page; the commissioner can change it."""
+    try:
+        from league_identity import PALETTE, PALETTE_ORDER, accent_for
+    except ImportError:
+        return
+    accent = accent_for(context)
+    swatch = (f"<span style='display:inline-block;width:12px;height:12px;border-radius:3px;background:{accent['hex']};"
+              f"vertical-align:middle'></span>")
+    st.markdown(f"League color: {swatch} <b>{html.escape(accent['name'])}</b>", unsafe_allow_html=True)
+    if not allowed:
+        return
+    key = form_key(key_prefix, ctx_id, "accent")
+    if key not in session:
+        session[key] = accent["key"]
+    st.selectbox("Change league color", list(PALETTE_ORDER), format_func=lambda k: PALETTE[k]["name"], key=key,
+                 on_change=_on_league_color_changed, args=(session, ctx_id, key))
+
+
 def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[str, Any] | None = None,
                            key_prefix: str = "lgs") -> None:
     if context is None:
@@ -145,6 +179,8 @@ def render_league_settings(st: Any, session: dict[str, Any], *, context: dict[st
     result = session.get(_RESULT)
     if isinstance(result, dict) and result.get("message"):
         (st.success if result.get("ok") else st.error)(result["message"])
+
+    _render_league_color(st, session, context, ctx_id, key_prefix, allowed)
 
     if not allowed:
         st.caption(f"🔒 {why}")

@@ -4534,9 +4534,21 @@ def _saved_draft_card_html(
         else ""
     )
     type_badge = _draft_type_badge_html(entry, session=session, context=context)
+    accent_style = ""
+    title_html = f"<strong>{title}</strong>"
+    if isinstance(context, dict) and context:
+        try:
+            # The league's own color (Owner QA 1.8), the same one its pages show beside its name.
+            from league_identity import accent_for
+
+            _hex = accent_for(context)["hex"]
+            accent_style = f' style="border-left:5px solid {_hex}"'
+            title_html = f'<strong style="color:{_hex}">{title}</strong>'
+        except Exception:
+            pass
     return (
-        f'<div class="{card_class}">{active_badge}{type_badge} '
-        f"<strong>{title}</strong><br>"
+        f'<div class="{card_class}"{accent_style}>{active_badge}{type_badge} '
+        f"{title_html}<br>"
         f"<span style='opacity:0.9'>{team}</span><br>"
         f"<span style='opacity:0.85'>{team_n} team{'s' if team_n != 1 else ''} · "
         f"{player_n} player{'s' if player_n != 1 else ''} · Updated {modified}</span></div>"
