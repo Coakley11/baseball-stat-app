@@ -136,16 +136,7 @@ def league_authority(session: Mapping[str, Any] | None, context: Mapping[str, An
             is_comm = _ids_match(str(meta.get("commissioner_user_id") or ""), uid)
     else:
         owner = private_owner(context)
-        if not owner and str(context.get("context_type") or "") == "real_league":
-            # An uploaded league that recorded no owner: its own commissioner record decides, as it always did.
-            try:
-                from fantasy_league_invites import is_league_commissioner
-
-                is_comm = bool(is_league_commissioner(dict(context)))
-            except Exception:
-                is_comm = False
-        else:
-            is_comm = (not owner) or _ids_match(owner, uid) or (not uid and not _sign_in_enabled())
+        is_comm = (not owner) or _ids_match(owner, uid) or (not uid and not _sign_in_enabled())
     out["is_commissioner"] = is_comm
     out["can_change_rules"] = is_comm
     out["can_configure_missing"] = is_comm
