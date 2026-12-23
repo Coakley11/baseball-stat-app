@@ -24374,6 +24374,18 @@ elif active_page == "Live Draft Room":
     _live_start_feedback = st.session_state.pop("_live_draft_start_feedback", None)
     if _live_start_feedback:
         st.success(_live_start_feedback)
+    _accepted_cfg = st.session_state.get("_simulator_conversion_accepted_note")
+    if isinstance(_accepted_cfg, dict) and _accepted_cfg.get("text"):
+        _live_room_now = st.session_state.get("live_draft_room")
+        if isinstance(_live_room_now, dict) and str(_live_room_now.get("draft_room_id") or "") == _accepted_cfg.get("room_id"):
+            st.info(str(_accepted_cfg["text"]))
+            st.button(
+                "Got it",
+                key="sim_conversion_accepted_note_dismiss",
+                on_click=lambda: st.session_state.pop("_simulator_conversion_accepted_note", None),
+            )
+        else:
+            st.session_state.pop("_simulator_conversion_accepted_note", None)
     try:  # a Cancel/Leave Shared Room refused in its click (the draft had started): shown on whichever page is next
         from shared_lobby_exit import take_exit_error
 
@@ -24656,6 +24668,21 @@ elif active_page == "Live Draft Room":
                     live_num_teams = _num("live_draft_team_count", 2)
                     live_picks_per_team = _num("live_draft_picks_per_team", 14)
                 live_league_name = str(st.session_state.get("live_draft_league_name") or "My Fantasy League")
+                _sim_ls = st.session_state.get("_simulator_to_live_settings") if _sim_plan is not None else None
+                if isinstance(_sim_ls, dict):
+                    # The scoring format, timer, projection window and style chosen in the conversion panel.
+                    if str(_sim_ls.get("scoring") or "") in ("Roto (5x5)", "Points League"):
+                        live_scoring = str(_sim_ls["scoring"])
+                    if str(_sim_ls.get("timer") or "") in LIVE_DRAFT_TIMER_CHOICES:
+                        live_timer_label = str(_sim_ls["timer"])
+                    if str(_sim_ls.get("auto_rule") or "") in LIVE_DRAFT_AUTO_RULES:
+                        live_auto_rule = str(_sim_ls["auto_rule"])
+                    if str(_sim_ls.get("proj_style") or "") in PROJECTION_STYLE_OPTIONS:
+                        live_proj_style = str(_sim_ls["proj_style"])
+                    try:
+                        live_proj_window = int(_sim_ls.get("proj_window") or live_proj_window)
+                    except (TypeError, ValueError):
+                        pass
                 if _sim_plan is not None:
                     # Conversion: teams, order and rounds are the Simulator's, never the Live setup's.
                     live_num_teams = int(_sim_plan["team_count"])
@@ -25126,6 +25153,10 @@ elif active_page == "Live Draft Room":
 
                                 _sim_accepted_view = _accepted_view(_sim_plan, new_room)
                                 _sim_accepted_note = _accepted_note(_sim_accepted_view, _sim_plan)
+                                st.session_state["_simulator_conversion_accepted_note"] = {
+                                    "room_id": str(new_room.get("draft_room_id") or ""),
+                                    "text": _sim_accepted_note,
+                                }
                                 user_team = str(_sim_accepted_view.get("your_team") or user_team)
                         else:
                             new_room = live_draft_init_room(config, pool_live)

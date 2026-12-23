@@ -1982,6 +1982,15 @@ def on_confirm_convert_simulator_to_live() -> None:
     except ImportError:
         pass
     copy_sim_convert_settings_to_live(session)
+    # The Live Draft setup widgets are not on this page, so Streamlit can drop their keys before the Start run reads
+    # them: keep the panel's choices in a plain key the Start handler reads for a conversion.
+    session["_simulator_to_live_settings"] = {
+        "scoring": session.get("sim_convert_live_draft_scoring") or session.get("live_draft_scoring"),
+        "timer": session.get("sim_convert_live_draft_timer") or session.get("live_draft_timer"),
+        "proj_window": session.get("sim_convert_live_draft_proj_window") or session.get("live_draft_proj_window"),
+        "proj_style": session.get("sim_convert_live_draft_proj_style") or session.get("live_draft_proj_style"),
+        "auto_rule": session.get("sim_convert_live_draft_auto_rule") or session.get("live_draft_auto_rule"),
+    }
     mark_start_live_draft_clicked(session)
     record_start_live_draft_diagnostics(
         session,
