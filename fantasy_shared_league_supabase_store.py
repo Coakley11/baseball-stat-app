@@ -129,6 +129,38 @@ class SupabaseSharedLeagueStore:
             return "missing", None
         return "found", row_to_document(rows[0])
 
+    def load_checked_many(self, league_ids: list[str]) -> dict[str, dict[str, Any] | None] | None:
+        """One request for several leagues: {league id: document, or None when the league does not exist}. Returns
+        None when the request failed (nothing is then known about any league)."""
+        ids = [str(i or "").strip() for i in league_ids if str(i or "").strip()]
+        if not ids:
+            return {}
+        try:
+            from suite_storage_supabase import get_cloud_config
+
+            if get_cloud_config() is None:
+                return None
+        except Exception:
+            return None
+        quoted = ",".join('"' + i.replace('"', "") + '"' for i in ids)
+        try:
+            rows = _request(
+                "GET",
+                _TABLE,
+                params={"select": "*", "league_id": f"in.({quoted})", "limit": str(len(ids) + 5)},
+                prefer="return=representation",
+            )
+        except Exception:
+            return None
+        if not isinstance(rows, list):
+            return None
+        out: dict[str, dict[str, Any] | None] = {i: None for i in ids}
+        for row in rows:
+            doc = row_to_document(row if isinstance(row, dict) else None)
+            if isinstance(doc, dict) and doc.get("league_id") in out:
+                out[str(doc["league_id"])] = doc
+        return out
+
     def insert_if_absent(self, document: dict[str, Any]) -> tuple[bool, dict[str, Any] | None]:
         """Create only: a plain insert. league_id is the table's primary key, so when another request created the
         league first the database refuses this one (409) and nothing is written."""

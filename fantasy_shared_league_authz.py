@@ -310,9 +310,9 @@ LOAD_ERROR = "error"
 # _CHECKED_TTL_S (the same age the copy decisions and the stored-commissioner lookups already allow). A write on this server
 # drops it at once (invalidate_shared_league_doc_cache, clear_league_copy_decisions); fresh=True, an explicit store and every
 # authorization of a WRITE read the database. Errors are never kept.
-# 45 s (was 12 s): QA 2026-12-23 profile - a Live Draft page run starts every few seconds and the account holds ~20 leagues, so a
-# 12 s age still meant ~2.5 league reads a second (374 in 147 s). Writes on this server still drop it at once.
-_CHECKED_TTL_S = 45.0
+# The age stays 12 s so a removed member or revoked invite is still noticed as fast as before. The ~20 leagues an account holds
+# are now refreshed together by ONE request (prefetch_checked_loads) instead of one request each.
+_CHECKED_TTL_S = 12.0
 _CHECKED_CACHE: dict[str, tuple[float, str, str]] = {}  # league id -> (read at, status, document as JSON text)
 _CHECKED_LOCK = threading.Lock()
 _CHECKED_VERSION = 0
@@ -326,6 +326,66 @@ def clear_checked_load_cache(league_id: str = "") -> None:
             _CHECKED_CACHE.pop(str(league_id).strip(), None)
         else:
             _CHECKED_CACHE.clear()
+
+
+def checked_cache_stamp(league_id: str) -> tuple[str, int] | None:
+    """(status, hash of the stored document text) while the shared cache holds a fresh entry for the league, else None.
+    Used to notice that a league changed without parsing it."""
+    lid = str(league_id or "").strip()
+    with _CHECKED_LOCK:
+        hit = _CHECKED_CACHE.get(lid)
+    if hit is None or time.monotonic() - hit[0] >= _CHECKED_TTL_S:
+        return None
+    return hit[1], hash(hit[2])
+
+
+def prefetch_checked_loads(league_ids: Iterable[str]) -> int:
+    """Refresh every expired/missing cache entry among ``league_ids`` with ONE database request. Same freshness as the
+    per-league reads (the entries get the normal age); any failure leaves the per-league path to do its own reads.
+    Returns how many leagues were refreshed."""
+    ids: list[str] = []
+    now = time.monotonic()
+    with _CHECKED_LOCK:
+        version = _CHECKED_VERSION
+        for raw in league_ids:
+            lid = str(raw or "").strip()
+            if not lid or lid in ids:
+                continue
+            hit = _CHECKED_CACHE.get(lid)
+            if hit is None or now - hit[0] >= _CHECKED_TTL_S:
+                ids.append(lid)
+    if len(ids) < 2:
+        return 0  # one league: the ordinary single read is already one request
+    try:
+        from fantasy_shared_league_store import get_shared_league_store
+
+        store = get_shared_league_store()
+        if not _checked_load_shared_ok(store):
+            return 0
+        loader = getattr(store, "load_checked_many", None)
+        if not callable(loader):
+            return 0
+        result = loader(ids)
+    except Exception:
+        return 0
+    if not isinstance(result, dict):
+        return 0
+    stamp = time.monotonic()
+    refreshed = 0
+    with _CHECKED_LOCK:
+        if version != _CHECKED_VERSION:  # something was written while this read was under way
+            return 0
+        for lid in ids:
+            doc = result.get(lid, "absent")
+            if doc == "absent":
+                continue
+            try:
+                text = json.dumps(doc, default=str) if isinstance(doc, dict) else ""
+            except (TypeError, ValueError):
+                continue
+            _CHECKED_CACHE[lid] = (stamp, LOAD_FOUND if isinstance(doc, dict) else LOAD_MISSING, text)
+            refreshed += 1
+    return refreshed
 
 
 def _checked_load_shared_ok(store: Any) -> bool:

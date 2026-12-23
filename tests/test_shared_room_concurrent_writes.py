@@ -51,6 +51,8 @@ class FakeTable:
 
     def request(self, method, path, *, params=None, json_body=None, prefer="return=minimal", **_k):
         params = params or {}
+        if method != "GET":
+            cloud.forget_waiting_rooms()  # what the real _request does for every write (the fake replaces it)
         if method == "POST":
             self.row = copy.deepcopy(json_body)
             return [copy.deepcopy(self.row)]
@@ -80,6 +82,7 @@ def _doc(pick: int = 0) -> dict:
 
 class _RoomCase(unittest.TestCase):
     def setUp(self) -> None:
+        cloud.forget_waiting_rooms()
         self.table = FakeTable()
         p = mock.patch.object(cloud, "_request", side_effect=self.table.request)
         p.start()

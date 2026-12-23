@@ -454,6 +454,76 @@ def force_persist_sanitized_workflow_disk(
     return False
 
 
+LIBRARY_SANITIZE_GATE_KEY = "_library_sanitize_gate"
+
+
+def _visibility_fingerprint(session: dict[str, Any]) -> int | None:
+    """A cheap summary of everything the visibility/identity pass reads, or None when it cannot be computed.
+
+    Covers the account and sign-in scope, every Saved Draft entry and league context (ids, owner/commissioner/membership
+    marks, team ownership), the active selections, and - for each real league - the current access decision and the stored
+    league document's cache stamp. A removed member, a revoked invite or a changed league therefore changes it on the next
+    refresh of the (12 s) decision/cache, exactly when the full pass would first have noticed."""
+    try:
+        from draft_archive_state import ACTIVE_DRAFT_ARCHIVE_KEY, list_draft_archives
+        from fantasy_league_context import CONTEXT_TYPE_REAL_LEAGUE, ensure_fantasy_league_context_state
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_league_team_ownership import get_team_ownership
+        from fantasy_shared_league_authz import (
+            checked_cache_stamp,
+            league_copy_access,
+            prefetch_checked_loads,
+        )
+    except ImportError:
+        return None
+    try:
+        store = ensure_fantasy_league_context_state(session)
+        contexts = store.get("contexts") or {}
+        if not isinstance(contexts, dict):
+            return None
+        league_ids: dict[str, str] = {}
+        for cid, ctx in contexts.items():
+            if isinstance(ctx, dict) and str(ctx.get("context_type") or "") == CONTEXT_TYPE_REAL_LEAGUE:
+                lid = str(resolve_canonical_league_id(ctx) or "").strip()
+                if lid:
+                    league_ids[str(cid)] = lid
+        prefetch_checked_loads(league_ids.values())  # one request for every expired league
+        parts: list[Any] = [
+            _resolve_session_user_id(session),
+            _auth_session_scope_active(session),
+            str(session.get(ACTIVE_DRAFT_ARCHIVE_KEY) or ""),
+            str(store.get("active_league_context_id") or ""),
+            tuple(sorted(str(x) for x in (store.get("deleted_context_ids") or []))),
+        ]
+        for entry in list_draft_archives(session):
+            if isinstance(entry, dict):
+                parts.append(("a", str(entry.get("draft_id") or ""), str(entry.get("league_context_id") or ""),
+                              str(entry.get("draft_type") or ""), len(entry.get("league_rosters") or {})))
+        for cid in sorted(str(k) for k in contexts):
+            ctx = contexts.get(cid)
+            if not isinstance(ctx, dict):
+                continue
+            meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
+            lid = league_ids.get(cid, "")
+            ownership = tuple(sorted(
+                (str(team), str((rec or {}).get("user_id") or ""))
+                for team, rec in (get_team_ownership(ctx) or {}).items()
+            )) if lid else ()
+            parts.append((
+                "c", cid, str(ctx.get("context_type") or ""), str(ctx.get("source") or ""),
+                str(ctx.get("source_draft_id") or meta.get("source_draft_id") or ""),
+                str(ctx.get("my_team_name") or ""), lid,
+                str(meta.get("created_from") or ""), str(meta.get("commissioner_user_id") or ""),
+                bool(meta.get("joined_via_invite")), bool(meta.get("joined_via_live_draft")),
+                bool(meta.get("preassigned_live_draft_owner")), ownership,
+                league_copy_access(session, ctx) if lid else "",
+                checked_cache_stamp(lid) if lid else None,
+            ))
+        return hash(tuple(parts))
+    except Exception:
+        return None
+
+
 def sanitize_workflow_library_for_account(
     session: dict[str, Any],
     *,
@@ -466,6 +536,14 @@ def sanitize_workflow_library_for_account(
 
     Tombstones removed draft ids so disk union-merge cannot reintroduce leaked leagues.
     """
+    # The pass reads only the state summarized by _visibility_fingerprint. When that is unchanged since a pass that changed
+    # nothing, the result would be identical, so the page run skips it (it ran on every run and took ~24% of a Live Draft run).
+    gate_before = _visibility_fingerprint(session)
+    last_gate = session.get(LIBRARY_SANITIZE_GATE_KEY)
+    if gate_before is not None and last_gate == gate_before:
+        return {"archives_removed": 0, "contexts_removed": 0, "archives_hidden": 0, "contexts_hidden": 0,
+                "total_removed": 0, "disk_persisted": False, "persisted": False, "skipped": "unchanged"}
+
     before_archives = 0
     try:
         from draft_archive_state import list_draft_archives
@@ -493,6 +571,9 @@ def sanitize_workflow_library_for_account(
     )
     if needs_disk_rewrite:
         out["disk_persisted"] = force_persist_sanitized_workflow_disk(session, app_id=app_id)
+
+    # Remember the state this pass left behind (after its repairs) only when it changed nothing it would have to redo.
+    session[LIBRARY_SANITIZE_GATE_KEY] = _visibility_fingerprint(session) if total == 0 else None
 
     if total > 0 or out.get("disk_persisted"):
         session["_suite_workflow_library_sanitized"] = dict(out)

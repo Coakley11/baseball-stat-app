@@ -76,13 +76,23 @@ def _reusable(row: dict[str, Any]) -> bool:
     return str(room.get("status") or "not_started") == "not_started" and not doc.get("termination") and not starting
 
 
+def _running_or_done(row: dict[str, Any]) -> bool:
+    """A room that has left the lobby. A Live Draft page run asks for the same room document from a dozen places (presence,
+    ownership, chat host check, membership restore ...) a fraction of a second apart (QA 2026-12-23: ~40 s of a 147 s run);
+    those reads share one copy for WAITING_REUSE_SEC. Every write on this server drops it at once, and every write is a
+    compare-and-swap on the revision, so a copy up to a second old can at worst cost one retry; head probes and the expiry check
+    are unaffected (load_head)."""
+    doc = row.get("shared_room_json")
+    return isinstance(doc, dict) and str(row.get("status") or "") not in ("", "not_started") and not doc.get("termination")
+
+
 def _room_rows(code: str, params: dict[str, str]) -> Any:
     with _waiting_lock:
         version, hit = _waiting_version, _waiting.get(code)
     if hit is not None and time.monotonic() - hit[0] <= WAITING_REUSE_SEC:
         return [json.loads(hit[1])]
     rows = _request("GET", _TABLE, params=params, prefer="return=representation")
-    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and _reusable(rows[0]):
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and (_reusable(rows[0]) or _running_or_done(rows[0])):
         text = json.dumps(rows[0])
         with _waiting_lock:
             if version == _waiting_version:  # nothing was written while this read was under way
@@ -206,6 +216,13 @@ class SupabaseSharedRoomStore:
         result = self.load_with_diagnostics(room_code)
         doc = result.get("document")
         return doc if isinstance(doc, dict) else None
+
+    def load_fresh(self, room_code: str) -> dict[str, Any] | None:
+        """load() that never uses the shared copy: for compare-and-swap conflict handling, where the current row must be exact."""
+        code = str(room_code or "").strip().upper()
+        with _waiting_lock:
+            _waiting.pop(code, None)
+        return self.load(code)
 
     def load_head_recent(self, room_code: str, max_age_sec: float = HEAD_REUSE_SEC) -> dict[str, Any] | None:
         """The head as load_head returns it, shared for up to max_age_sec by every session of this server.
@@ -494,11 +511,11 @@ class SupabaseSharedRoomStore:
         for _attempt in range(6):
             current_rev = int(head.get("revision") or 0)
             if expected_revision is not None and current_rev != int(expected_revision):
-                return False, self.load(code)
+                return False, self.load_fresh(code)
             base_id = str(outgoing.get(WRITE_ID_KEY) or "")
             if str(head.get("write_id") or "") != base_id:
                 # Our copy is older than the row (the full room is only downloaded in this case).
-                current = self.load(code)
+                current = self.load_fresh(code)
                 if not isinstance(current, dict) or exact:
                     return False, current
                 if int(current.get("revision") or 0) != current_rev:
@@ -524,13 +541,13 @@ class SupabaseSharedRoomStore:
                     prefer="return=representation",
                 )
             except RuntimeError:
-                return False, self.load(code)
+                return False, self.load_fresh(code)
             if isinstance(rows, list) and rows:
                 return True, payload
             head = self.load_head(code)
             if head is None:
                 return False, None
-        return False, self.load(code)
+        return False, self.load_fresh(code)
 
     def load_by_draft_room_id(self, draft_room_id: str) -> dict[str, Any] | None:
         """Load shared room document when only internal draft_room_id is known."""
