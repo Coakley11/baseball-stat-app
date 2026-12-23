@@ -1270,6 +1270,7 @@ def _draft_live(
             expected_revision = sync_expected_revision(session)
             room = session.get(LIVE_DRAFT_ROOM_KEY)
             if not isinstance(room, dict):
+                session.pop("_live_draft_manual_pick_in_flight", None)
                 result["error"] = "no_live_room"
                 result["message"] = "No active live draft."
                 return result
@@ -1283,6 +1284,7 @@ def _draft_live(
             pass
 
     if live_draft_current_slot is None:
+        session.pop("_live_draft_manual_pick_in_flight", None)
         result["error"] = "live_helpers"
         result["message"] = "Live draft helpers unavailable."
         return result
@@ -1327,6 +1329,9 @@ def _draft_live(
                     validate_participant_may_draft_message=pick_msg or None,
                 )
             if not ok_pick:
+                # A refused pick must not leave the poll guard set: this session would stop applying the shared
+                # room (practice draft QA 2026-12-23: a manager's board froze after an off-turn Draft click).
+                session.pop("_live_draft_manual_pick_in_flight", None)
                 result["error"] = "membership_guard"
                 result["message"] = pick_msg
                 if set_live_draft_pick_notice is not None:
@@ -1341,6 +1346,7 @@ def _draft_live(
                     validation_result=ok_val,
                 )
             if not ok_val:
+                session.pop("_live_draft_manual_pick_in_flight", None)
                 result["error"] = "validation_failed"
                 result["message"] = val_msg
                 if set_live_draft_pick_notice is not None:
@@ -1350,6 +1356,7 @@ def _draft_live(
             pass
 
     if commit_manual_live_pick is None:
+        session.pop("_live_draft_manual_pick_in_flight", None)
         result["error"] = "live_helpers"
         result["message"] = "Live draft commit path unavailable."
         return result
