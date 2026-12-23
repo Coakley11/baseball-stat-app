@@ -61,7 +61,11 @@ def build_live_draft_slot_config(
     slots: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Build normalized slot config for a completed Live Draft league."""
-    slot_map = dict(slots or STANDARD_10_HITTER_SLOTS)
+    slot_map = dict(slots or {})
+    if not slot_map:
+        # No positions were chosen for this draft: none are assumed (Owner QA 2026-12-23, C4). The league then asks
+        # its commissioner to set them (fantasy_league_lineup_format.needs_lineup_format_setup).
+        return {"slots": {}, "slot_instances": []}
     if roster_size > 0:
         starters = sum(int(v or 0) for k, v in slot_map.items() if k != "BN")
         bench = max(0, roster_size - starters)

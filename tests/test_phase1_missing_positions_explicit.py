@@ -37,5 +37,22 @@ class NoInventedNeedsTests(unittest.TestCase):
         self.assertEqual(str(out.iloc[0]["fullName"]), "Good", "quality and category help decide, not a guessed need")
 
 
+class LiveDraftLeagueTests(unittest.TestCase):
+    def test_a_live_draft_with_no_positions_gets_none_assumed(self) -> None:
+        from live_draft_lineup_config import build_live_draft_slot_config
+
+        self.assertEqual(build_live_draft_slot_config(roster_size=10, slots={})["slots"], {})
+        self.assertTrue(build_live_draft_slot_config(roster_size=6, slots={"OF": 3})["slots"].get("OF"))
+
+    def test_such_a_league_asks_for_its_positions(self) -> None:
+        from fantasy_league_context import CONTEXT_TYPE_LIVE_DRAFT_RESULT
+        from fantasy_league_lineup_format import needs_lineup_format_setup
+
+        ctx = {"context_type": CONTEXT_TYPE_LIVE_DRAFT_RESULT, "roster_settings": {"roster_slots": {}}}
+        self.assertTrue(needs_lineup_format_setup(ctx))
+        ctx["roster_settings"]["roster_slots"] = {"OF": 3}
+        self.assertFalse(needs_lineup_format_setup(ctx))
+
+
 if __name__ == "__main__":
     unittest.main()

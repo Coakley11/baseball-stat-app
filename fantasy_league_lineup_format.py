@@ -80,7 +80,8 @@ def needs_lineup_format_setup(context: dict[str, Any] | None) -> bool:
     ctx_type = str(context.get("context_type") or "").strip()
     if ctx_type == CONTEXT_TYPE_LIVE_DRAFT_RESULT and context_has_roster_slots(context):
         return False
-    if ctx_type in (CONTEXT_TYPE_MOCK_DRAFT_SIMULATION, CONTEXT_TYPE_REAL_LEAGUE):
+    if ctx_type in (CONTEXT_TYPE_MOCK_DRAFT_SIMULATION, CONTEXT_TYPE_REAL_LEAGUE, CONTEXT_TYPE_LIVE_DRAFT_RESULT):
+        # A league with no roster positions asks for them instead of assuming a default set (Owner QA C4).
         return not context_has_roster_slots(context)
     return False
 
