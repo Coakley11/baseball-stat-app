@@ -256,6 +256,34 @@ class UnfinishedConvertedDraftReturnsTheSimulator(_Base):
         self.assertEqual(stale.reason, "stale_or_unhydrated_cloud_revision")
         self.assertTrue(plan("2026-12-13T10:05:00").allowed)  # after a refresh the tab has the latest copy
 
+    def test_end_after_extension_and_renames_returns_the_original_unrenamed_board(self) -> None:
+        """Extended to 5 rounds with every team renamed: the Live Draft is renamed, the Simulator's original is not."""
+        session = _simulator_session()
+        session[slc.CONFIRMED_ROSTER_KEY] = {
+            "mode": slc.ROSTER_MODE_FLEXIBLE, "total_rounds": 5, "manage_team": "Team 3",
+            "team_names": {"Daniel": "Joe", "Team 2": "Sam", "Team 3": "Ann", "Team 4": "Bo"},
+        }
+        before = {k: session.get(k) for k in SIM_SETUP_KEYS}
+        room = _convert(session)
+        self.assertEqual(room["teams"], ["Joe", "Sam", "Ann", "Bo"])
+        self.assertEqual(len(room["pick_order"]), 20)
+        self.assertEqual(room["config"]["your_team"], "Ann")
+        self.assertEqual(len(room["draft_board"]), 6)
+        self.assertEqual(room["draft_board"][0]["Team"], "Joe")  # original Daniel pick 1
+        self.assertEqual(room["draft_board"][2]["Team"], "Ann")  # original Team 3 pick 3
+        kept = h.list_previous_boards(session)
+        pinned = next(e for e in kept if e.get("pinned"))
+        self.assertEqual({r["Team"] for r in pinned["records"] if r.get("Player")}, {"Daniel", "Team 2", "Team 3", "Team 4"})
+        _live_picks(session, room, LIVE_PICKS)
+        result, _saves, _writes = self._terminate(permanently_end_live_draft, session)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue((result.get("simulator_restored") or {}).get("ok"), result)
+        self.assertEqual(_players_by_pick(session), {i + 1: n for i, n in enumerate(SIM_PICKS)})
+        table = coerce_board_table(session.get(DRAFT_ROOM_TABLE_KEY))
+        self.assertEqual((len(table), list(table["Team"])[:4]), (12, TEAMS))
+        self.assertEqual({k: session.get(k) for k in SIM_SETUP_KEYS}, before)
+        self.assertEqual(session["room_rounds"], 3)
+
     def test_end_returns_the_original_simulator_board(self) -> None:
         self._check(permanently_end_live_draft, "discard")
 
