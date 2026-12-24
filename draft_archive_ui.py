@@ -1637,6 +1637,16 @@ def render_active_saved_draft_chip(
     render_active_draft_summary(st, session)
 
 
+def _on_click_post_save_set_active(draft_id: str = "") -> None:
+    import streamlit as st
+
+    did = str(draft_id or "").strip()
+    if not did:
+        return
+    clear_temporary_fantasy_sources(st.session_state)
+    _activate_archive_entry(st, st.session_state, did)
+
+
 def _render_post_save_actions(
     st: Any,
     session: dict[str, Any],
@@ -1666,13 +1676,15 @@ def _render_post_save_actions(
         st.info("Would you like to make this your Active Draft?")
         yes_col, no_col = st.columns(2)
         with yes_col:
-            if st.button(
+            # A callback: this prompt is a one-time message, so on the run that carries the click it is no longer drawn
+            # and an `if st.button(...)` never saw the press (Owner QA 2026-12-23: Set Active did nothing).
+            st.button(
                 "⭐ Yes — Set Active",
                 key=f"post_save_set_active_{draft_id}",
                 type="primary",
-            ):
-                _activate_archive_entry(st, session, draft_id)
-                return
+                on_click=_on_click_post_save_set_active,
+                args=(draft_id,),
+            )
         with no_col:
             st.button(
                 "No — Keep current Active Draft",
