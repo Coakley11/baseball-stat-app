@@ -1892,7 +1892,7 @@ def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
     # a new league instead of updating the previous one (Owner QA 2026-12-23). The previous board, kept in Previous
     # Boards, keeps its identity and gets it back when restored.
     for _key in ("_simulator_session_library_draft_id", "saved_mock_board_draft_id", "saved_mock_edit_draft_id"):
-        session.pop(_key, None)
+        session[_key] = ""  # recorded as cleared, so an older saved copy cannot restore it
     teams = _simulator_team_names(session)
     rounds = int(session.get("room_rounds") or 20)
     table = build_snake_board(teams, rounds=rounds)

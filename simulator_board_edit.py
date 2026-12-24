@@ -276,7 +276,7 @@ def fork_live_board_as_mock(session: dict[str, Any], *, reason: str = "continue_
     except ImportError:
         pass
     for key in ("saved_mock_board_draft_id", "saved_mock_edit_draft_id", "_simulator_session_library_draft_id"):
-        session.pop(key, None)
+        session[key] = ""  # recorded as cleared, so an older saved copy cannot restore it
     set_canonical_draft_meta(
         session, mode=ACTIVE_DRAFT_MODE_MANUAL, source=FORK_SOURCE, pick_count=table_pick_count(_session_table(session))
     )

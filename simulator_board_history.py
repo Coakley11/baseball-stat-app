@@ -577,7 +577,7 @@ def restore_previous_board(session: dict[str, Any], entry_id: str, *, live_draft
     if entry.get("library_draft_id"):
         session["_simulator_session_library_draft_id"] = entry["library_draft_id"]
     else:
-        session.pop("_simulator_session_library_draft_id", None)  # restored board without one: a new draft when saved
+        session["_simulator_session_library_draft_id"] = ""  # restored board without one: a new draft when saved
     if entry.get("pinned") and isinstance(entry.get("lists"), dict):  # the original Simulator's queue and watchlist
         for key, value in entry["lists"].items():
             if key in _CONVERSION_LIST_KEYS and isinstance(value, list):

@@ -138,7 +138,7 @@ class ResetStartsANewDraftTests(unittest.TestCase):
         _e1, c1 = save_simulator_league_context(session, board, my_team_name="Joe", draft_name="First League")
         first_id = session.get(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY)
         reset_simulator_board_only(session)
-        self.assertNotIn(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY, session, "Reset starts a new draft")
+        self.assertFalse(session.get(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY), "Reset starts a new draft")
         _e2, c2 = save_simulator_league_context(session, board, my_team_name="Joe", draft_name="Second League")
         self.assertNotEqual(c1["league_context_id"], c2["league_context_id"])
         self.assertEqual(_stored(session, c1["league_context_id"])["league_name"], "First League")

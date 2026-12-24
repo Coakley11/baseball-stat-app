@@ -23,9 +23,12 @@ def remember_mock_workflow(session: dict[str, Any]) -> None:
 
 def release_mock_edit(session: dict[str, Any]) -> None:
     remember_mock_workflow(session)
-    session.pop(OWNER_KEY, None)
-    session.pop(BOARD_OWNER_KEY, None)
-    session.pop("_simulator_session_library_draft_id", None)
+    session[OWNER_KEY] = ""  # cleared as "", not removed: an older saved copy must not restore the edit owner
+    session[BOARD_OWNER_KEY] = ""
+    # Cleared as "" (not removed): the saved state must record that this board has no saved draft any more, or an
+    # older saved copy that still names one would bring it back (Owner QA 2026-12-23: a reset board updated the
+    # previous league).
+    session["_simulator_session_library_draft_id"] = ""
 
 
 def resumed_mock_save_owner(session: dict[str, Any]) -> str | None:
