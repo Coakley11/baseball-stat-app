@@ -240,6 +240,40 @@ def _player_identity_keys(name: Any) -> set[str]:
     return {k for k in keys if k}
 
 
+def _mlbam_text(value: Any) -> str:
+    try:
+        if value is None or pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    try:
+        return str(int(float(str(value).strip())))
+    except (TypeError, ValueError):
+        return ""
+
+
+def _rostered_mlbam_split(context: dict[str, Any] | None) -> tuple[set[str], set[str]]:
+    """(MLB ids of rostered players, name keys of rostered players saved without an MLB id)."""
+    ids: set[str] = set()
+    names: set[str] = set()
+    league_rosters = (context or {}).get("league_rosters") or {}
+    if not isinstance(league_rosters, dict):
+        return ids, names
+    for team_entry in league_rosters.values():
+        if not isinstance(team_entry, dict):
+            continue
+        for player in team_entry.get("players") or []:
+            if not isinstance(player, dict):
+                continue
+            mid = _mlbam_text(player.get("mlbam_id") or player.get("MLBAM ID"))
+            if mid:
+                ids.add(mid)
+                continue
+            for field in ("player_name", "Player", "fullName", "name", "player_key"):
+                names |= _player_identity_keys(player.get(field))
+    return ids, names
+
+
 def rostered_identity_keys(context: dict[str, Any] | None) -> set[str]:
     """All identity keys for every rostered player across every league team."""
     if not context:
@@ -424,6 +458,18 @@ def build_waiver_pool(
     rostered = rostered_identity_keys(context)
     if rostered:
         mask = pool[name_col].astype(str).map(lambda n: bool(_player_identity_keys(n) & rostered))
+        # Phase 2: identity by MLB id where both sides carry one. A free agent whose MLB id no roster holds stays
+        # available even when a rostered player shares his name (the two Max Muncys); a name match decides only
+        # for rostered entries saved without an id.
+        if "MLBAM ID" in pool.columns:
+            ids_held, names_without_id = _rostered_mlbam_split(context)
+            if ids_held:
+                pool_ids = pool["MLBAM ID"].map(_mlbam_text)
+                by_id = pool_ids.isin(ids_held) & pool_ids.ne("")
+                by_name_only = pool[name_col].astype(str).map(
+                    lambda n: bool(_player_identity_keys(n) & names_without_id)
+                )
+                mask = by_id | (pool_ids.eq("") & mask) | (pool_ids.ne("") & ~by_id & by_name_only)
         pool = pool.loc[~mask].copy()
     pool = _exclude_pitchers_for_context(pool, context)
     pool = _filter_pool_to_league_positions(pool, context)
@@ -1315,9 +1361,9 @@ _CATEGORY_WEIGHTS = {
 def _row_positions(row: pd.Series) -> set[str]:
     """Eligible positions (shared rule: games played this or last season, plus primary)."""
     try:
-        from fantasy_position_eligibility import eligible_positions_from_row
+        from fantasy_position_eligibility import player_positions
 
-        found = eligible_positions_from_row(row)
+        found = set(player_positions(row))
         if found:
             return found
     except ImportError:
@@ -1338,6 +1384,13 @@ def _row_positions(row: pd.Series) -> set[str]:
             if s:
                 tokens.add(s)
     return tokens
+
+
+def _eligible_at_mask(df: pd.DataFrame, position: str) -> pd.Series:
+    """Rows eligible at ``position`` (games-played rule; every eligible position counts, not only the primary)."""
+    from fantasy_position_eligibility import eligible_mask
+
+    return eligible_mask(df, position)
 
 
 def _player_eligible_at(row: pd.Series, position: str) -> bool:
@@ -1656,7 +1709,7 @@ def _is_bench_or_replacement(player_row: pd.Series, roster: pd.DataFrame) -> boo
         return True
     pos = str(player_row.get("Primary Position") or player_row.get("position") or "").strip()
     if pos and "Primary Position" in roster.columns:
-        same = roster[roster["Primary Position"].astype(str) == pos]
+        same = roster[_eligible_at_mask(roster, pos)]
         if len(same) > 1:
             pos_scores = _drop_value_score(same)
             if player_score <= float(pos_scores.min()) * 1.05:
@@ -1704,7 +1757,7 @@ def _build_drop_explanation(player_row: pd.Series, my_roster: pd.DataFrame) -> s
 
     if _is_bench_or_replacement(player_row, my_roster):
         if pos and "Primary Position" in my_roster.columns:
-            same = my_roster[my_roster["Primary Position"].astype(str) == pos]
+            same = my_roster[_eligible_at_mask(my_roster, pos)]
             if len(same) > 1:
                 return f"Bench-level {pos} with stronger starters available."
         return "Replacement-level bench option."
@@ -1714,7 +1767,7 @@ def _build_drop_explanation(player_row: pd.Series, my_roster: pd.DataFrame) -> s
 
     if grade is not None and med_grade is not None and grade < med_grade * 0.85:
         if pos:
-            same_pos = my_roster[my_roster["Primary Position"].astype(str) == pos] if "Primary Position" in my_roster.columns else my_roster
+            same_pos = my_roster[_eligible_at_mask(my_roster, pos)] if "Primary Position" in my_roster.columns else my_roster
             if len(same_pos) > 1:
                 pos_grades = [_player_grade_display(r) for _, r in same_pos.iterrows()]
                 pos_grades = [g for g in pos_grades if g is not None]
@@ -1731,7 +1784,7 @@ def _build_drop_explanation(player_row: pd.Series, my_roster: pd.DataFrame) -> s
             return "Lowest projected rest-of-season value on roster."
 
     if pos and "Primary Position" in my_roster.columns:
-        same = my_roster[my_roster["Primary Position"].astype(str) == pos]
+        same = my_roster[_eligible_at_mask(my_roster, pos)]
         if len(same) > 2:
             return f"Blocked by stronger players at {pos}."
 
@@ -2539,7 +2592,7 @@ def _drop_explanation(player_row: pd.Series, my_roster: pd.DataFrame) -> str:
             parts.append(f"below-roster {col.replace('proj_', '')}")
     pos = str(player_row.get("Primary Position") or player_row.get("position") or "").strip()
     if pos and "Primary Position" in my_roster.columns:
-        same = my_roster[my_roster["Primary Position"].astype(str) == pos]
+        same = my_roster[_eligible_at_mask(my_roster, pos)]
         if len(same) > 2:
             parts.append(f"redundant {pos}")
     if not parts:

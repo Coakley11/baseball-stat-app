@@ -146,20 +146,22 @@ def open_slots_for(room: dict[str, Any] | None, team: str) -> dict[str, int] | N
     else:
         board = (room or {}).get("draft_board") if isinstance((room or {}).get("draft_board"), list) else []
         roster = [e for e in board if isinstance(e, dict) and str(e.get("Team") or e.get("Fantasy Team") or "") == team]
-    used: dict[str, int] = {}
-    utility_used = 0
-    for r in roster:
-        pos = str(r.get("Primary Position") or r.get("Position") or "").upper().strip()
-        if not pos:
+    # Phase 2: the lineup's rule. Each drafted player fills one starting slot at any position he is eligible at
+    # (games-played rule), by the best assignment; UTIL takes any hitter.
+    from fantasy_lineup_fill import unfilled_slots
+    from fantasy_position_eligibility import player_positions
+
+    slot_list: list[str] = []
+    for p, n in slots.items():
+        if n <= 0 or p in _NOT_STARTING:
             continue
-        if slots.get(pos, 0) - used.get(pos, 0) > 0:
-            used[pos] = used.get(pos, 0) + 1
-        elif pos not in _PITCHING:
-            utility_used += 1
-    out = {p: n - used.get(p, 0) for p, n in slots.items() if n > 0 and p not in _NOT_STARTING and p not in _UTILITY}
-    util_total = sum(n for p, n in slots.items() if p in _UTILITY)
-    if util_total:
-        out["UTIL"] = max(util_total - utility_used, 0)
+        slot_list.extend(["UTIL" if p in _UTILITY else p] * int(n))
+    players = [player_positions(r) or ["DH"] for r in roster]
+    open_list = unfilled_slots(players, slot_list)
+    out = {p: sum(1 for s in open_list if s == p)
+           for p, n in slots.items() if n > 0 and p not in _NOT_STARTING and p not in _UTILITY}
+    if any(p in _UTILITY and n > 0 for p, n in slots.items()):
+        out["UTIL"] = sum(1 for s in open_list if s == "UTIL")
     return out
 
 
@@ -224,14 +226,26 @@ def rank_pool(
         # Filling a need earns up to 0.6 of the best player's value: a needed player beats a somewhat
         # better one, never a far better one.
         fit_scaled = _scaled(fit)
+        # Phase 2: the open slot a player can fill at any eligible position (his primary first).
+        from fantasy_position_eligibility import positions_column
+
+        def _fit_pos(toks: list[str], primary: str) -> str:
+            if open_slots is None:
+                return primary
+            for cand in ([primary] if primary else []) + [t for t in toks if t != primary]:
+                if open_slots.get(cand, 0) > 0:
+                    return cand
+            return primary
+
+        fit_pos = pd.Series([_fit_pos(t, p) for t, p in zip(positions_column(df), pos)], index=df.index, dtype=object)
         if open_slots is not None:
             # The league's real roster: fit counts only where this team still has a starting slot.
-            has_open = pos.map(lambda p: open_slots.get(p, 0) > 0 or (p not in _PITCHING and open_slots.get("UTIL", 0) > 0))
+            has_open = fit_pos.map(lambda p: open_slots.get(p, 0) > 0 or (p not in _PITCHING and open_slots.get("UTIL", 0) > 0))
             fit_scaled = fit_scaled.where(has_open, 0.0)
         score = _value_share(value) + 0.6 * fit_scaled
         strong = fit_scaled >= 0.75
         slots = league_slots(room)
-        reasons = pd.Series([_roster_reason(p, bool(s), open_slots, slots) for p, s in zip(pos, strong)], index=df.index)
+        reasons = pd.Series([_roster_reason(p, bool(s), open_slots, slots) for p, s in zip(fit_pos, strong)], index=df.index)
     else:
         return pool
     df["_strategy_score"] = score

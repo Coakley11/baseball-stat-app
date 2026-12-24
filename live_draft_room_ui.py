@@ -15,6 +15,16 @@ LIVE_DRAFT_REC_DIAG_KEY = "_live_draft_rec_diag"
 VISIBLE_REC_RENDER_INPUT_KEY = "_live_draft_visible_rec_render_input"
 
 
+def _need_pos_for(row: Any, gaps: list[str] | None) -> str:
+    """The open position this player fills at any position he is eligible at (games-played rule), primary first."""
+    try:
+        from live_draft_rec_badges import _need_position
+
+        return _need_position(row, gaps)
+    except Exception:
+        return ""
+
+
 def build_ld_rec_card_meta_open_tag(*, player_id: str = "", player_name: str = "") -> str:
     """Always-on structured identity boundary for recommendation cards.
 
@@ -1537,8 +1547,8 @@ def build_rec_card_detail_body(
     reasons = reasons[:4]
     if not reasons:
         dfs = pd.to_numeric(row.get("Draft Fit Score", np.nan), errors="coerce")
-        if gaps and pos in gaps:
-            reasons.append(f"Fills an open {pos} starter slot")
+        if _need_pos_for(row, gaps):
+            reasons.append(f"Fills an open {_need_pos_for(row, gaps)} starter slot")
         elif pd.notna(dfs):
             reasons.append(f"Strong blend of production and roster fit")
         else:
@@ -1588,6 +1598,7 @@ def build_draft_insight_text(
         elif float(surv) < 0.5 and "Scarcity" not in badge_labels:
             parts.append(f"{pct}% chance still available next round.")
 
+    need_pos = _need_pos_for(row, gaps)
     scarcity = pd.to_numeric(row.get("Scarcity Score", np.nan), errors="coerce")
     if pd.notna(scarcity) and float(scarcity) >= 0.6 and "Scarcity" not in badge_labels:
         if gaps and pos in gaps:
@@ -1597,12 +1608,11 @@ def build_draft_insight_text(
 
     if (
         "Position Need" not in badge_labels
-        and gaps
-        and pos in gaps
+        and need_pos
         and not any("Scarcity" in p for p in parts)
     ):
         open_of = sum(1 for g in gaps if g == "OF")
-        if pos == "OF" and open_of >= 2:
+        if need_pos == "OF" and open_of >= 2:
             parts.append(f"{open_of} OF slots still open on your roster.")
 
     if (
@@ -1643,9 +1653,9 @@ def build_draft_insight_expander_text(
     )
     if lead:
         return lead
-    pos = str(row.get("Primary Position") or "")
-    if gaps and pos in gaps:
-        return f"Targets your remaining {pos} roster slot."
+    need_pos = _need_pos_for(row, gaps)
+    if need_pos:
+        return f"Targets your remaining {need_pos} roster slot."
     return "Balanced upside and availability at this pick."
 
 
@@ -1704,12 +1714,13 @@ def build_why_this_pick_summary(
 
     if include_position_need:
         fit = pd.to_numeric(row.get("Positional Fit", np.nan), errors="coerce")
-        if gaps and str(pos) in gaps and pd.notna(fit) and float(fit) >= 0.5:
+        need_pos = _need_pos_for(row, gaps)
+        if need_pos and pd.notna(fit) and float(fit) >= 0.5:
             open_of = sum(1 for g in gaps if g == "OF")
-            if str(pos) == "OF" and open_of >= 2:
+            if need_pos == "OF" and open_of >= 2:
                 parts.append(f"fills {open_of} OF slots")
             else:
-                parts.append(f"fills open {pos}")
+                parts.append(f"fills open {need_pos}")
 
     if not parts:
         return "Balanced upside, roster fit, and availability."
@@ -1776,12 +1787,13 @@ def build_rec_card_why_bullets(
     if pd.notna(runs) and float(runs) >= 85:
         _add(f"Projects {int(round(float(runs)))} runs", key="runs")
 
-    if gaps and pos in gaps and len(bullets) < 3:
+    need_pos = _need_pos_for(row, gaps)
+    if need_pos and len(bullets) < 3:
         open_of = sum(1 for g in gaps if g == "OF")
-        if pos == "OF" and open_of >= 2:
+        if need_pos == "OF" and open_of >= 2:
             _add(f"Fills one of {open_of} remaining OF starter slots", key="fills_position")
         else:
-            _add(f"Fills your open {pos} starter need", key="fills_position")
+            _add(f"Fills your open {need_pos} starter need", key="fills_position")
 
     mkt = pd.to_numeric(row.get("Market Rank", np.nan), errors="coerce")
     mdl = pd.to_numeric(row.get("Model Rank", np.nan), errors="coerce")
@@ -1885,7 +1897,7 @@ def build_draft_assistant_why_this_pick(
         clauses.append(f"few quality {pos} options remain")
 
     decision = pd.to_numeric(row.get("Decision Score", np.nan), errors="coerce")
-    weak_fit = bool(pos and pos not in gaps and pd.notna(pos_fit) and float(pos_fit) < 0.45)
+    weak_fit = bool(pos and not _need_pos_for(row, gaps) and pd.notna(pos_fit) and float(pos_fit) < 0.45)
     if weak_fit and pd.notna(decision) and float(decision) >= 0.65:
         lead = f"Good but not urgent: strong player grade, but weaker roster fit because {pos} is already filled"
         if clauses:
@@ -2385,6 +2397,13 @@ def render_live_draft_rec_cards(
             with (slot if slot is not None else nullcontext()):
                 name = str(r.get("fullName", "Player") or "Player")
                 pos = str(r.get("Primary Position", "") or "—")
+                # Phase 2: the card lists every eligible position (games-played rule), or "Unavailable".
+                try:
+                    from fantasy_position_eligibility import positions_label
+
+                    pos_display = positions_label(r)
+                except Exception:
+                    pos_display = pos
                 edge = pd.to_numeric(r.get("Fantasy Edge", np.nan), errors="coerce")
                 surv = pd.to_numeric(r.get("Survival Probability", np.nan), errors="coerce")
                 pool_df = room.get("pool")
@@ -2532,7 +2551,7 @@ def render_live_draft_rec_cards(
                             pos_color = position_color(pos)
                         except ImportError:
                             pass
-                        meta_line = f'<span style="color:{pos_color};font-weight:700;">{pos}</span>{team_line}' if not badges else f'<span style="color:{pos_color};font-weight:700;">{pos}</span>{team_line}'
+                        meta_line = f'<span style="color:{pos_color};font-weight:700;">{pos_display}</span>{team_line}'
                         meta_open = build_ld_rec_card_meta_open_tag(
                             player_id=player_id, player_name=name
                         )
@@ -2546,7 +2565,7 @@ def render_live_draft_rec_cards(
                         )
                     except ImportError:
                         st.markdown(f"**{name}**")
-                        st.caption(f"{pos}")
+                        st.caption(f"{pos_display}")
                     if badge_html:
                         st.markdown(f'<div class="ld-rec-badge-row">{badge_html}</div>', unsafe_allow_html=True)
                 if horizontal:

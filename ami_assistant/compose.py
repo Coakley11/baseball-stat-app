@@ -44,6 +44,13 @@ class ComposedAnswer:
     basis: list[str] = field(default_factory=list)
 
 
+def _row_fills(row: Any, needed: Any) -> bool:
+    """True when a recommendation row is eligible at one of the needed positions (games-played rule, Phase 2)."""
+    from fantasy_position_eligibility import can_fill_any, player_positions
+
+    return can_fill_any(player_positions(dict(row)), [str(n).strip().upper() for n in (needed or [])])
+
+
 def fmt(stat: str, value: Any) -> str:
     if value is None:
         return "—"
@@ -591,11 +598,11 @@ class Composer:
         if rows:
             top = rows[0]
             pos = str(top.get("Primary Position") or "")
-            fills = any(p.strip().upper() in needed for p in pos.replace("/", ",").split(",")) if pos else False
+            fills = _row_fills(top, needed)
             ds = f", Decision Score {top['Decision Score']:.1f}" if isinstance(top.get("Decision Score"), (int, float)) else ""
             lines.append(f"Right now the top pick is **{top['player']}** ({pos or 'position n/a'}{ds})"
                          + (", which also fills a need." if fills else (f"; your open positions are {', '.join(needed)}." if needed else ".")))
-            need_pick = next((x for x in rows[1:] if any(p.strip().upper() in needed for p in str(x.get("Primary Position") or "").replace("/", ",").split(","))), None)
+            need_pick = next((x for x in rows[1:] if _row_fills(x, needed)), None)
             if need_pick is not None and not fills:
                 ds2 = f" (Decision Score {need_pick['Decision Score']:.1f})" if isinstance(need_pick.get("Decision Score"), (int, float)) else ""
                 lines.append(f"Highest-ranked player at a need position: **{need_pick['player']}**{ds2}. "

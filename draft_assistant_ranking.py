@@ -221,17 +221,26 @@ def open_positions_from_roster(
         # assumed here, which produced C/2B/OF "needs" for a league that never chose them (Owner QA 2026-12-23, F1).
         _ = include_pitching
         return []
-    filled = _filled_counts(roster_df)
-    open_codes: list[str] = []
+    # Phase 2: the lineup's rule. Each drafted player fills one slot at any position he is eligible at (games-played
+    # rule), by the best assignment, so a 2B/OF player covers 2B when that is what the roster needs.
+    from fantasy_lineup_fill import unfilled_slots
+    from fantasy_position_eligibility import positions_column
+
+    slots: list[str] = []
     for code, required in counts.items():
         token = _canon_pos(code)
+        if token in BENCH_CODES:
+            continue
+        slots.extend(["UTIL" if token in FLEX_CODES else token] * int(required))
+    players: list[list[str]] = []
+    if roster_df is not None and not roster_df.empty:
+        players = [toks or ["DH"] for toks in positions_column(roster_df)]
+    open_codes: list[str] = []
+    for slot in unfilled_slots(players, slots):
+        token = _canon_pos(slot)
         if token in BENCH_CODES or token in FLEX_CODES:
             continue
-        have = int(filled.get(token, 0))
-        if token == "OF":
-            have = sum(int(filled.get(p, 0)) for p in ("OF", "LF", "CF", "RF"))
-        missing = max(0, int(required) - have)
-        open_codes.extend([token] * missing)
+        open_codes.append(token)
     return open_codes
 
 
@@ -254,16 +263,10 @@ def _canon_pos(raw: Any) -> str:
 
 
 def player_position_tokens(row: Mapping[str, Any] | pd.Series) -> set[str]:
-    tokens: set[str] = set()
-    getter = row.get if hasattr(row, "get") else (lambda k, d=None: d)
-    primary = _canon_pos(getter("Primary Position") or getter("Position") or "")
-    if primary:
-        tokens.add(primary)
-    elig = str(getter("Eligible Positions") or getter("Eligibility") or getter("Positions") or "")
-    for part in re.split(r"[,/|+]", elig.upper()):
-        token = _canon_pos(part)
-        if token:
-            tokens.add(token)
+    # Phase 2: the one games-played eligibility reader every page uses.
+    from fantasy_position_eligibility import player_positions
+
+    tokens: set[str] = {_canon_pos(t) for t in player_positions(row) if _canon_pos(t)}
     if tokens & OF_ALIASES:
         tokens.add("OF")
     if "DH" in tokens or "UTIL" in tokens:

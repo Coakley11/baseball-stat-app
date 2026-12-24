@@ -114,6 +114,12 @@ def team_fit_summary_line(
     sentences: list[str] = []
 
     pos = str(row.get("Primary Position", "") or "").strip()
+    if pos not in needed:
+        # Phase 2: name the needed position he is eligible at (games-played rule), not only his primary.
+        from fantasy_position_eligibility import can_play, player_positions, specific_positions
+
+        _toks = player_positions(row)
+        pos = next((n for n in specific_positions(sorted(needed)) if can_play(_toks, n)), pos)
     tgt = int(target_position_counts.get(pos, 0) or 0) if pos else 0
     cur = int(current_position_counts.get(pos, 0) or 0) if pos else 0
 

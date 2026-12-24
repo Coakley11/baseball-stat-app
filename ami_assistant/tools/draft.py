@@ -28,6 +28,7 @@ DRAFT_PAGES = ("Draft Assistant Simulator", "Live Draft Room")
 REC_FIELDS = (
     "player",
     "Primary Position",
+    "Eligible Positions",
     "Team",
     "Decision Score",
     "Player Grade",
@@ -62,7 +63,7 @@ def _texts(values: Any, limit: int) -> list[str]:
 
 
 LIVE_PAGE = "Live Draft Room"
-_LIVE_KEEP = ("Primary Position", "Team", "Model Rank", "Market Rank", "Player Grade", "Decision Score",
+_LIVE_KEEP = ("Primary Position", "Eligible Positions", "Team", "Model Rank", "Market Rank", "Player Grade", "Decision Score",
               "Roster Fit Score", "Fantasy Edge", "Survival Probability", "Survival Label")
 
 
@@ -178,8 +179,10 @@ def _rows(snap: dict[str, Any], proj: dict[str, Any], key: str, alt: str = "") -
 
 
 def _position_matches(row: Mapping[str, Any], position: str) -> bool:
-    pos = str(row.get("Primary Position") or "").upper()
-    return position.upper() in {p.strip() for p in pos.replace("/", ",").split(",")}
+    # Phase 2: every eligible position (games-played rule), not only the primary.
+    from fantasy_position_eligibility import can_play, player_positions
+
+    return can_play(player_positions(dict(row)), position)
 
 
 @tool(

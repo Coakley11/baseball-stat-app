@@ -2618,25 +2618,18 @@ def render_live_manual_draft_panel(
             "Player" if "Player" in available.columns else ""
         )
         if pos_col and name_col:
-            pos_series = available[pos_col].astype(str).str.upper()
+            # Phase 2: every position a player is eligible at (games-played rule), not only the primary. UTIL lists
+            # the hitters with no fielding position (DH only) or unavailable eligibility.
+            from fantasy_position_eligibility import can_play, positions_column
+
+            _toks = positions_column(available)
+            if pos_filter == "UTIL":
+                _keep = _toks.map(lambda t: not t or set(t) <= {"DH"})
+            else:
+                _keep = _toks.map(lambda t: can_play(t, pos_filter))
             allowed_names = {
-                str(n).strip()
-                for n in available.loc[
-                    pos_series.str.contains(str(pos_filter).upper(), na=False)
-                    | ((pos_filter == "UTIL") & pos_series.isin(["UTIL", "DH", "PH"])),
-                    name_col,
-                ].tolist()
-                if str(n).strip()
+                str(n).strip() for n in available.loc[_keep.astype(bool), name_col].tolist() if str(n).strip()
             }
-            if pos_filter == "OF":
-                allowed_names |= {
-                    str(n).strip()
-                    for n in available.loc[
-                        pos_series.isin(["OF", "LF", "CF", "RF", "OF/DH"]),
-                        name_col,
-                    ].tolist()
-                    if str(n).strip()
-                }
             player_options = [n for n in player_options if n in allowed_names]
             filtered_count = len(player_options)
             diag_base["filtered_player_count"] = filtered_count

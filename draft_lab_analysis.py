@@ -150,6 +150,19 @@ def _position_bucket(primary: str) -> str:
     return pos if pos in dict(roster_position_targets({})) else "Bench"
 
 
+def _filled_need_bucket(row: Any, gaps_before: list[str]) -> str:
+    """The open need this pick filled at any position he is eligible at (games-played rule), primary first; ""."""
+    if not gaps_before:
+        return ""
+    from fantasy_position_eligibility import player_positions
+
+    for tok in player_positions(row):
+        bucket = _position_bucket(tok)
+        if bucket in gaps_before or tok in gaps_before:
+            return bucket
+    return ""
+
+
 def count_team_position_haves(
     roster_df: pd.DataFrame,
     targets: dict[str, int] | None = None,
@@ -366,11 +379,9 @@ def _explain_best_pick(row: pd.Series, gaps_before: list[str]) -> str:
     delta = _rank_value_delta(row)
     if pd.notna(delta) and delta >= 15:
         parts.append(f"selected {_fmt_int(delta)} spots after model rank")
-    pos = str(row.get("Primary Position") or "")
-    if gaps_before and pos:
-        bucket = _position_bucket(pos)
-        if bucket in gaps_before or pos in gaps_before:
-            parts.append(f"filled a {bucket} need")
+    filled = _filled_need_bucket(row, gaps_before)
+    if filled:
+        parts.append(f"filled a {filled} need")
     edge = _num_or_nan(row.get("Fantasy Edge"))
     if pd.notna(edge) and edge >= 5:
         parts.append(f"Fantasy Edge +{_fmt_int(edge)}")
@@ -407,8 +418,7 @@ def _questionable_reasons(
             f"{_fmt_pick_score_display(team_median_decision)}"
         )
     pos = str(row.get("Primary Position") or "")
-    bucket = _position_bucket(pos)
-    if gaps_before and bucket not in gaps_before and pos not in gaps_before and len(gaps_before) >= 2:
+    if gaps_before and not _filled_need_bucket(row, gaps_before) and len(gaps_before) >= 2:
         reasons.append(
             f"Drafted {pos} while needs remained at {', '.join(gaps_before[:3])}"
         )
@@ -427,10 +437,9 @@ def _explain_good_pick(row: pd.Series, gaps_before: list[str]) -> str:
         parts.append("drafted near market value")
     elif pd.notna(reach) and reach < 0:
         parts.append(f"value vs market rank ({_fmt_int(abs(reach))} spots later than ADP)")
-    pos = str(row.get("Primary Position") or "")
-    bucket = _position_bucket(pos)
-    if gaps_before and (bucket in gaps_before or pos in gaps_before):
-        parts.append(f"helped fill {bucket} need")
+    filled = _filled_need_bucket(row, gaps_before)
+    if filled:
+        parts.append(f"helped fill {filled} need")
     edge = _num_or_nan(row.get("Fantasy Edge"))
     if pd.notna(edge) and edge >= 2:
         parts.append(f"positive Fantasy Edge (+{_fmt_int(edge)})")

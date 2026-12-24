@@ -233,10 +233,14 @@ def _live_draft_roster_needs(roster_df, target_counts, config=None):
 
 def _live_draft_pick_verdict(row, rule, gaps):
     player = row.get("fullName", "Player")
-    pos = row.get("Primary Position", "")
     parts = [f"Drafted via {rule}"]
-    if gaps and str(pos) in gaps:
-        parts.append(f"fills {pos} need")
+    if gaps:
+        from fantasy_position_eligibility import can_play, player_positions
+
+        _toks = player_positions(row)
+        _filled = next((g for g in gaps if g not in ("UTIL", "DH", "BN") and can_play(_toks, g)), "")  # specific only
+        if _filled:
+            parts.append(f"fills {_filled} need")
     surv = pd.to_numeric(row.get("Survival Probability", np.nan), errors="coerce")
     if pd.notna(surv) and surv < 0.35:
         parts.append(f"~{surv * 100:.0f}% chance to survive to your next pick")
@@ -407,8 +411,21 @@ def apply_draft_pick_scoring(
 
     # --- Positional / roster slot fit (display + Decision roster-need term) ---
     t0 = _time.perf_counter()
-    slot_fit = scored["Primary Position"].isin(gaps).astype(float)
-    slot_fit = slot_fit.mask(scored["Primary Position"].astype(str).eq("C"), slot_fit * 0.85)
+    # Phase 2: a player fits an open slot at any position he is eligible at (games-played rule), not only at his
+    # primary position. Replacement level below stays per primary position, so each player is counted once.
+    # UTIL / DH gaps take any hitter, so they do not single anyone out.
+    from fantasy_position_eligibility import can_fill_any, positions_column, specific_positions
+
+    _elig = positions_column(scored)
+    _gap_pos = specific_positions(gaps)
+    _need_pos = specific_positions(needed_positions)
+    _fits_gap = _elig.map(lambda toks: can_fill_any(toks, _gap_pos)).astype(bool)
+    _fits_need = _elig.map(lambda toks: can_fill_any(toks, _need_pos)).astype(bool)
+    _c_only = _elig.map(
+        lambda toks: can_fill_any(toks, _gap_pos) and not can_fill_any(toks, [g for g in _gap_pos if g != "C"])
+    ).astype(bool)
+    slot_fit = _fits_gap.astype(float)
+    slot_fit = slot_fit.mask(_c_only, slot_fit * 0.85)
     if category_needs:
         cat_need_raw = _draft_category_need_bonus_list(scored, category_needs, fantasy_format)
     else:
@@ -416,9 +433,7 @@ def apply_draft_pick_scoring(
     category_need_norm = normalize_series(cat_need_raw)
     scored["Positional Fit"] = (slot_fit * 0.70 + category_need_norm * 0.30).clip(0, 1)
     scored["Roster Need Score"] = scored["Positional Fit"]
-    scored["Position Need Bonus"] = scored["Primary Position"].apply(
-        lambda p: 0.08 if str(p) in needed_positions else 0.0
-    )
+    scored["Position Need Bonus"] = _fits_need.map(lambda hit: 0.08 if hit else 0.0)
     scored["Category Need Bonus"] = cat_need_raw
     stages["category_fit_ms"] = round((_time.perf_counter() - t0) * 1000.0, 2)
 
@@ -438,7 +453,7 @@ def apply_draft_pick_scoring(
         pd.to_numeric(scored["Position Replacement Value"], errors="coerce")
     ).clip(lower=0)
     scored["Position Scarcity Bonus"] = normalize_series(scored["Position Scarcity Score"]) * 0.12
-    scored.loc[scored["Primary Position"].isin(needed_positions), "Position Scarcity Bonus"] *= 1.25
+    scored.loc[_fits_need, "Position Scarcity Bonus"] *= 1.25
     stages["scarcity_ms"] = round((_time.perf_counter() - t0) * 1000.0, 2)
 
     # --- Risk & projection confidence ---

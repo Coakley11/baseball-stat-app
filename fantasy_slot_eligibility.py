@@ -99,6 +99,13 @@ def player_matches_fantasy_position_filter(row, filter_choice: str | list | None
     if tokens is None or (isinstance(tokens, float) and pd.isna(tokens)):
         tokens = getter("_pos_tokens")
     if tokens is None or (isinstance(tokens, float) and pd.isna(tokens)):
+        # Phase 2: every eligible position (games-played rule), not only the first primary token.
+        from fantasy_position_eligibility import player_positions
+
+        found = player_positions(row) if hasattr(row, "get") else []
+        if found:
+            tokens = found
+    if tokens is None or (isinstance(tokens, float) and pd.isna(tokens)):
         for col in ("Primary Position", "Position", "Eligibility", "Positions"):
             raw = getter(col)
             if raw not in (None, "", np.nan):
@@ -179,7 +186,14 @@ def enrich_lineup_roster_positions(roster_df: pd.DataFrame) -> pd.DataFrame:
         return roster_df
     out = roster_df.copy()
     tokens_list = []
+    from fantasy_position_eligibility import ELIGIBLE_COL, player_positions
+
+    has_rule = ELIGIBLE_COL in out.columns
     for _, row in out.iterrows():
+        if has_rule:
+            # Phase 2: the one games-played reader (eligible positions plus primary); UTIL only when unavailable.
+            tokens_list.append(player_positions(row) or ["DH"])
+            continue
         toks: list[str] = []
         # "Eligible Positions" = Phase D3 games-played eligibility from the MLB feed.
         for col in ("Primary Position", "Eligible Positions", "Position", "Eligibility", "Positions"):

@@ -45,8 +45,19 @@ CATEGORY_ALIASES = {
 }
 POSITIONS = ("C", "1B", "2B", "3B", "SS", "OF", "DH")
 _POOL_NAME_COLS = ("fullName", "Player", "player", "name")
-_POOL_KEEP = ("Primary Position", "Team", "Model Rank", "Market Rank", "Player Grade", "Decision Score",
+_POOL_KEEP = ("Primary Position", "Eligible Positions", "Team", "Model Rank", "Market Rank", "Player Grade", "Decision Score",
               "Roster Fit Score", "Fantasy Edge", "Survival Probability", "Survival Label", "why_this_pick")
+
+
+def _plays(rec: dict) -> set[str]:
+    """Positions a candidate is eligible at: the page pool's games-played rule (Phase 2), else his history's primary."""
+    from fantasy_position_eligibility import player_positions, split_positions
+
+    if rec.get("Eligible Positions") is not None or rec.get("Primary Position"):
+        found = set(player_positions(rec))
+        if found:
+            return found
+    return set(split_positions((rec.get("profile") or {}).get("position")))
 
 
 def category_from_text(text: str) -> str:
@@ -371,7 +382,7 @@ def get_available_category_leaders(*, session: Mapping[str, Any], dataset: Baseb
     cands, source = _candidates(board, dataset, min_ab=250 if cat in RATE_CATS else 150)
     if position:
         pos = position.upper()
-        cands = [c for c in cands if pos in str(c.get("Primary Position") or c["profile"]["position"]).upper()]
+        cands = [c for c in cands if pos in _plays(c)]
     cands = [c for c in cands if c["profile"].get(cat) is not None]
     cands.sort(key=lambda c: c["profile"][cat], reverse=True)
     limit = max(1, min(int(limit or 5), 10))
@@ -507,7 +518,7 @@ def get_position_outlook(*, session: Mapping[str, Any], dataset: BaseballDataset
     wanted = [position.upper()] if position else list(POSITIONS[:-1])
     out = []
     for pos in wanted:
-        at = [r for r in order if pos in str(r.get("Primary Position") or "").upper().replace("/", ",").split(",")]
+        at = [r for r in order if pos in _plays(r)]
         now = at[0] if at else None
         later = next((r for r in at if normalized_player_key(r["player"]) not in gone), None)
         taken_before = [r["player"] for r in at if normalized_player_key(r["player"]) in gone]
@@ -547,7 +558,7 @@ def get_draft_alternatives(*, session: Mapping[str, Any], dataset: BaseballDatas
     cands = [c for c in _candidates(board, dataset)[0] if normalized_player_key(c["player"]) != key]
     n = max(1, min(int(limit or 4), 6))
     if not target:
-        picked = [c for c in cands if position and position in str(c.get("Primary Position") or "").upper()][:n]
+        picked = [c for c in cands if position and position in _plays(c)][:n]
         basis = "page order at the same position (no recent MLB history for this player)"
     else:
         strong = [c for c in COUNT_CATS if (target.get(c) or 0) >= 10] or ["HR", "R", "RBI"]
@@ -557,7 +568,7 @@ def get_draft_alternatives(*, session: Mapping[str, Any], dataset: BaseballDatas
             p = c["profile"]
             d = sum(abs((p.get(k) or 0) - (target.get(k) or 0)) / scale[k] for k in strong)
             d += abs((p.get("OPS") or 0) - (target.get("OPS") or 0)) * 4
-            same_pos = bool(position) and position in str(c.get("Primary Position") or p["position"]).upper()
+            same_pos = bool(position) and position in _plays(c)
             return d - (0.5 if same_pos else 0)
 
         picked = sorted(cands, key=distance)[:n]

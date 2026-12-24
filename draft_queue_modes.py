@@ -340,20 +340,25 @@ def team_needs(room: dict[str, Any] | None, team: str, pool: pd.DataFrame, fmt: 
                          "team": round(value, 3), "expected": round(expected, 3)})
     cfg = (room or {}).get("config") if isinstance((room or {}).get("config"), dict) else {}
     slots = cfg.get("slots") if isinstance(cfg.get("slots"), dict) else {}
-    counts: dict[str, int] = {}
-    for r in roster:
-        pos = str(r.get("Primary Position") or r.get("Position") or "").upper()
-        if pos:
-            counts[pos] = counts.get(pos, 0) + 1
+    # Phase 2: open slots by the lineup's rule — each drafted player fills one slot at any position he is eligible
+    # at (games-played rule), by the best assignment.
+    from fantasy_lineup_fill import unfilled_slots
+    from fantasy_position_eligibility import player_positions
+
+    slot_list: list[str] = []
     open_slots = {}
     for pos, n in slots.items():
         try:
             n = int(n)
         except (TypeError, ValueError):
             continue
-        if str(pos).upper() in {"BN", "BENCH", "IL"} or n <= 0:
+        code = str(pos).upper()
+        if code in {"BN", "BENCH", "IL"} or n <= 0:
             continue
-        open_slots[str(pos).upper()] = n - counts.get(str(pos).upper(), 0)
+        open_slots[code] = 0
+        slot_list.extend([code] * n)
+    for code in unfilled_slots([player_positions(r) or ["DH"] for r in roster], slot_list):
+        open_slots[code] = open_slots.get(code, 0) + 1
     # Positional reasons use the league's real roster only: none when its settings are missing or
     # are the disclosed generic fallback (draft_strategy_in_draft then says so instead).
     strategy_open = None
@@ -433,7 +438,16 @@ def score_queue(
         rank = ranks.get(key)
         strat_s = 1.0 - (rank - 1) / total if rank else 0.5
         pos = str(row.get("Primary Position") or "").upper() if row is not None else ""
-        open_n = (needs.get("open_slots") or {}).get(pos)
+        _open = needs.get("open_slots") or {}
+        open_n = _open.get(pos)
+        if row is not None:
+            # Phase 2: any position he is eligible at that is still open counts, not only his primary.
+            from fantasy_position_eligibility import player_positions
+
+            for _tok in player_positions(row):
+                if int(_open.get(_tok, 0) or 0) > 0:
+                    open_n = int(_open[_tok])
+                    break
         pos_s = 0.5 if open_n is None else (1.0 if open_n > 0 else 0.0)
         cat_hits = []
         cat_s = None

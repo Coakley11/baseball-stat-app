@@ -548,9 +548,16 @@ def _ensure_draft_scoring_pool_columns(
         out["Primary Position"] = ""
     _pos = out["Primary Position"].fillna("").astype(str).str.strip()
     _pos_bad = _pos.eq("") | _pos.str.upper().isin({"UTIL", "NA", "NAN", "NONE", "NULL", "-"})
+    # Phase 2: a pool that carries the games-played rule (``Eligible Positions``) takes a missing primary only from
+    # that rule; the market lists (ADP / FantasyPros) are another rule and would invent a position.
+    _pos_sources = (
+        ("Eligible Positions",)
+        if "Eligible Positions" in out.columns
+        else ("ADP Position", "FantasyPros Position", "Position", "Eligible Positions")
+    )
     if _pos_bad.any():
         derived = pd.Series("", index=out.index, dtype=object)
-        for src_col in ("ADP Position", "FantasyPros Position", "Position", "Eligible Positions"):
+        for src_col in _pos_sources:
             if src_col not in out.columns:
                 continue
             still = derived.eq("") & _pos_bad

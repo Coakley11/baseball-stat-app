@@ -29,15 +29,25 @@ def _num(row: Any, col: str, default: float = np.nan) -> float:
 
 
 def _eligible_tokens(row: Any) -> set[str]:
-    toks: set[str] = set()
-    for col in ("Primary Position", "Positions", "Eligible Positions", "Position"):
-        raw = row.get(col) if hasattr(row, "get") else None
-        if raw is None or (isinstance(raw, float) and pd.isna(raw)):
-            continue
-        toks.update(str(p).strip().upper() for p in str(raw).replace("/", ",").split(",") if str(p).strip())
-    if toks & {"LF", "CF", "RF"}:
-        toks.add("OF")
-    return toks
+    # Phase 2: the one games-played eligibility reader every page uses.
+    from fantasy_position_eligibility import player_positions
+
+    return set(player_positions(row))
+
+
+def _need_position(row: Any, gaps: list[str] | None) -> str:
+    """The open position this player fills: his primary when that is open, else another position he is eligible at.
+    UTIL / DH / bench gaps take any hitter and are not named."""
+    from fantasy_position_eligibility import can_play, player_positions, specific_positions
+
+    open_pos = specific_positions(gaps)
+    if not open_pos:
+        return ""
+    toks = player_positions(row)
+    primary = toks[0] if toks else ""
+    if primary in open_pos:
+        return primary
+    return next((g for g in open_pos if can_play(toks, g)), "")
 
 
 def _best_name_at_position(pool_df: Any, pos: str) -> str:
@@ -213,26 +223,19 @@ def _eligible_trait_badges(
     ):
         traits.append((74.0, "Market Value", _BADGE_CSS["value"], "value"))
 
-    toks: list[str] = []
-    for col in ("Positions", "Eligible Positions", "Position"):
-        raw = row.get(col) if hasattr(row, "get") else None
-        if raw is None:
-            continue
-        toks.extend(str(p).strip().upper() for p in str(raw).replace("/", ",").split(",") if str(p).strip())
-    if pos:
-        toks.append(pos.upper())
-    uniq = {t for t in toks if t and t not in ("UTIL", "DH", "NA")}
+    uniq = {t for t in _eligible_tokens(row) if t and t not in ("UTIL", "DH", "NA")}
     if len(uniq) >= 2:
         traits.append((55.0 + len(uniq), "Multi-Position", _BADGE_CSS["position"], "multi_pos"))
 
-    if pos and gaps and pos in gaps:
-        best_at_pos = _best_name_at_position(ref, pos)
+    need_pos = _need_position(row, gaps)
+    if need_pos:
+        best_at_pos = _best_name_at_position(ref, need_pos)
         if best_at_pos and name and best_at_pos == name:
-            traits.append((82.0, f"Best Available {pos}", _BADGE_CSS["position"], f"best_{pos}"))
-        elif pos == "C":
+            traits.append((82.0, f"Best Available {need_pos}", _BADGE_CSS["position"], f"best_{need_pos}"))
+        elif need_pos == "C":
             traits.append((86.0, "Fills C Need", _BADGE_CSS["scarcity"], "catcher"))
         else:
-            traits.append((70.0, f"Fills {pos} Need", _BADGE_CSS["position"], "fill_position"))
+            traits.append((70.0, f"Fills {need_pos} Need", _BADGE_CSS["position"], "fill_position"))
 
     scarcity = _num(row, "Scarcity Score")
     if pd.notna(scarcity) and float(scarcity) >= 0.65 and pos:
@@ -295,9 +298,9 @@ def build_smart_recommendation_badges(
             break
 
     if len(badges) < 2:
-        pos = str(row.get("Primary Position") or "").strip()
-        if gaps and pos and pos in gaps:
-            _add(f"Fills {pos} Need", _BADGE_CSS["position"], concept="fill_position")
+        need_pos = _need_position(row, gaps)
+        if need_pos:
+            _add(f"Fills {need_pos} Need", _BADGE_CSS["position"], concept="fill_position")
         if len(badges) < 1:
             rank_labels = {1: "Best Overall", 2: "Second Best", 3: "Third Best"}
             if rank in rank_labels:
@@ -338,13 +341,14 @@ def primary_recommendation_reason(
             return f"Projects for {int(round(float(sb)))} SB and directly improves your weakest category"
         return f"Projects {int(round(float(sb)))} SB — real speed contribution"
 
-    if gaps and pos in gaps:
-        if pos == "C":
+    need_pos = _need_position(row, gaps)
+    if need_pos:
+        if need_pos == "C":
             return "Fills your final catcher slot at a position with limited remaining depth"
         open_of = sum(1 for g in gaps if g == "OF")
-        if pos == "OF" and open_of >= 2:
+        if need_pos == "OF" and open_of >= 2:
             return f"Best option to cover {open_of} open outfield slots"
-        return f"Top fit for your open {pos} slot"
+        return f"Top fit for your open {need_pos} slot"
 
     if strengths:
         return f"Strengthens {' & '.join(strengths[:2])}"

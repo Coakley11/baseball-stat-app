@@ -195,7 +195,7 @@ def missing_positions_for_roster(roster_df: pd.DataFrame | None, required_counts
     """
     try:
         from fantasy_lineup_fill import unfilled_slots
-        from fantasy_position_eligibility import eligible_positions_from_row
+        from fantasy_position_eligibility import player_positions
     except ImportError:
         return None
     slots = [
@@ -206,7 +206,7 @@ def missing_positions_for_roster(roster_df: pd.DataFrame | None, required_counts
     ]
     players: list[list[str]] = []
     if roster_df is not None and not getattr(roster_df, "empty", True):
-        players = [sorted(eligible_positions_from_row(row)) for _, row in roster_df.iterrows()]
+        players = [player_positions(row) or ["DH"] for _, row in roster_df.iterrows()]
     return [normalize_position_code(s) for s in unfilled_slots(players, slots)]
 
 

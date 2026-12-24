@@ -107,10 +107,24 @@ def build_fast_market_pool(market_df: Any, *, min_rows: int = 400) -> Any:
         df["fullName"] = df[name_col].astype(str).str.strip()
     if "playerID" not in df.columns:
         df["playerID"] = df.index.astype(str)
+    # Phase 2: the same games-played eligibility (and MLB id) the projection pool gives each player, so a player's
+    # positions do not change when the projection pool replaces this one. FantasyPros' own position list is a
+    # different rule and is no longer used; a player the rule cannot place is marked unavailable, never guessed.
+    try:
+        from fantasy_position_eligibility import ELIGIBLE_COL, SOURCE_COL, attach_market_eligibility
+
+        try:
+            df = attach_market_eligibility(df, name_col="fullName")
+        except Exception:
+            df[ELIGIBLE_COL] = ""
+            df["Primary Position"] = ""
+            df[SOURCE_COL] = "unavailable"
+    except ImportError:
+        pass
     if "Primary Position" not in df.columns and "Position" in df.columns:
         df["Primary Position"] = df["Position"]
     if "Primary Position" not in df.columns:
-        df["Primary Position"] = "UTIL"
+        df["Primary Position"] = "" if "Eligible Positions" in df.columns else "UTIL"
     # Market feeds often ship Primary Position as UTIL (or omit it) while ADP /
     # FantasyPros still have real eligibility. Scoring hard-filters illegal slots,
     # so UTIL-only pools yield empty recommendation cards.

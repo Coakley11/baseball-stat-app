@@ -25,22 +25,14 @@ def format_position_label(roster_stats: pd.DataFrame | None, player_name: str) -
     row = player_row(roster_stats, player_name)
     if row is None:
         return "Position unavailable"
-    try:
-        from fantasy_weekly_lineup import hitter_position_tokens
+    # Phase 2: every eligible position (games-played rule), primary first. The old import named a helper that does
+    # not exist, so Trade Center showed only the first position column.
+    from fantasy_position_eligibility import player_positions
 
-        tokens = hitter_position_tokens(row)
-    except ImportError:
-        tokens = []
-        for col in ("Primary Position", "Position", "Eligibility", "Positions"):
-            raw = str(row.get(col) or "").strip()
-            if raw:
-                tokens = [part.strip().upper() for part in raw.replace("/", ",").split(",") if part.strip()]
-                break
+    tokens = player_positions(row)
     if not tokens:
         return "Position unavailable"
-    if len(tokens) == 1:
-        return tokens[0]
-    return "/".join(tokens[:3])
+    return "/".join(tokens)
 
 
 def format_player_option_label(

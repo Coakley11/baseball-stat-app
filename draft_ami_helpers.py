@@ -96,6 +96,7 @@ def _finalize_cache_build_trace(trace: dict[str, Any]) -> dict[str, Any]:
 
 AMI_REC_COLUMNS = (
     "Primary Position",
+    "Eligible Positions",
     "Team",
     "team",
     "teamAbbrev",

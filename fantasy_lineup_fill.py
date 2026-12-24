@@ -37,6 +37,27 @@ def _slot_order(slot: str) -> int:
     return 2 if s in BENCH_SLOTS else 1 if s in FLEX_HITTER_SLOTS else 0
 
 
+def assign_slots(players: list[Iterable[str]], slots: list[str]) -> dict[int, int]:
+    """Best assignment: slot index -> player index (specific positions first, then UTIL/DH, then bench)."""
+    player_tokens = [_tokens(p) for p in players]
+    order = sorted(range(len(slots)), key=lambda i: (_slot_order(slots[i]), i))
+    slot_of_player: dict[int, int] = {}
+
+    def assign(slot_idx: int, seen: set[int]) -> bool:
+        for p_idx, toks in enumerate(player_tokens):
+            if p_idx in seen or not can_fill(toks, slots[slot_idx]):
+                continue
+            seen.add(p_idx)
+            if p_idx not in slot_of_player or assign(slot_of_player[p_idx], seen):
+                slot_of_player[p_idx] = slot_idx
+                return True
+        return False
+
+    for slot_idx in order:
+        assign(slot_idx, set())
+    return {s: p for p, s in slot_of_player.items()}
+
+
 def unfilled_slots(players: list[Iterable[str]], slots: list[str]) -> list[str]:
     """Slots left open after the best assignment of ``players`` (position tokens each)."""
     player_tokens = [_tokens(p) for p in players]

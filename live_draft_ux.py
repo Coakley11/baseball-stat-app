@@ -223,7 +223,9 @@ def estimate_tier1_remaining(rec_df: Any, pos: str, *, tier_pct: float = 0.25) -
         return 0
     if "Primary Position" not in rec_df.columns:
         return 0
-    subset = rec_df[rec_df["Primary Position"].astype(str) == str(pos)]
+    from fantasy_position_eligibility import eligible_mask
+
+    subset = rec_df[eligible_mask(rec_df, pos)]  # Phase 2: every player eligible there, not only primaries
     if subset.empty:
         return 0
     n = max(1, int(len(subset) * tier_pct))

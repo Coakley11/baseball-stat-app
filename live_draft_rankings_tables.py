@@ -40,9 +40,14 @@ def split_recommendation_tables(scored: pd.DataFrame, gaps: list[str] | None, to
     best_available = safe_sort_recommendations(
         scored, ["Decision Score", "Expected Fantasy Value"], ascending=[False, False]
     ).head(top_n)
-    if gaps and "Primary Position" in scored.columns:
+    if gaps:
+        # Phase 2: every player eligible at an open position (games-played rule), not only primaries.
+        from fantasy_position_eligibility import can_fill_any, positions_column, specific_positions
+
+        _open = specific_positions(gaps) or list(gaps)
+        fits = positions_column(scored).map(lambda toks: can_fill_any(toks, _open)).astype(bool)
         positional = safe_sort_recommendations(
-            scored[scored["Primary Position"].isin(gaps)], ["Positional Fit", "Draft Fit Score"], ascending=[False, False]
+            scored[fits], ["Positional Fit", "Draft Fit Score"], ascending=[False, False]
         ).head(top_n)
     else:
         positional = pd.DataFrame()

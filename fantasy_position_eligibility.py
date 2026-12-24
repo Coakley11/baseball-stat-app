@@ -405,4 +405,295 @@ def attach_pool_eligibility(pool: Any, season: int, **kwargs: Any) -> Any:
     out[ELIGIBLE_COL] = elig
     out["Primary Position"] = prim
     out["MLBAM ID"] = mlbam
+    out[SOURCE_COL] = [(info.get(pid) or {}).get("source") or "" for pid in out["playerID"].astype(str)]
     return out
+
+
+# --- one reader for every page ------------------------------------------------------------
+#
+# Every page asks "where can this player play?" through ``player_positions``. It reads the rule above (``Eligible
+# Positions``) plus the player's primary position. Market position lists (``FantasyPros Position``, ``ADP Position``)
+# are a different rule and are never read. Rows saved before the rule existed (no ``Eligible Positions`` key at all)
+# keep their saved primary position. An empty list means eligibility is unavailable: the player can fill only UTIL
+# and pages show "Unavailable" rather than a guessed position.
+
+UNAVAILABLE_LABEL = "Unavailable"
+SOURCE_COL = "Eligibility Source"
+_LEGACY_POSITION_COLS = ("Primary Position", "Position", "Pos", "Positions", "Eligibility", "positions", "eligible_positions")
+
+
+def _row_get(row: Any, col: str) -> Any:
+    try:
+        if hasattr(row, "get"):
+            return row.get(col)
+    except Exception:
+        return None
+    return None
+
+
+def _has_key(row: Any, col: str) -> bool:
+    try:
+        if hasattr(row, "index") and not isinstance(row, dict):
+            return col in row.index
+        return col in row
+    except Exception:
+        return False
+
+
+def player_primary_position(row: Any) -> str:
+    """The player's primary position ("" when unavailable)."""
+    for col in ("Primary Position", "Position", "Pos"):
+        tokens = split_positions(_row_get(row, col))
+        tokens = [t for t in tokens if t in HITTER_POSITIONS + ("P",)]
+        if tokens:
+            return tokens[0]
+    return ""
+
+
+def player_positions(row: Any) -> list[str]:
+    """Every eligible position of a player row, primary first ([] when unavailable)."""
+    primary = player_primary_position(row)
+    found: list[str] = []
+    if _has_key(row, ELIGIBLE_COL):
+        found = split_positions(_row_get(row, ELIGIBLE_COL))
+        if not found and not primary:
+            found = split_positions(_row_get(row, "eligible_positions")) or split_positions(_row_get(row, "positions"))
+    else:
+        for col in _LEGACY_POSITION_COLS:
+            found.extend(split_positions(_row_get(row, col)))
+    tokens = [t for t in found if t in HITTER_POSITIONS + ("P",)]
+    if primary:
+        tokens = [primary] + tokens
+    out: list[str] = []
+    for token in tokens:
+        if token not in out:
+            out.append(token)
+    return out
+
+
+def positions_label(row: Any) -> str:
+    """Display text: "2B, OF", or "Unavailable"."""
+    tokens = player_positions(row)
+    return format_positions(tokens) if tokens else UNAVAILABLE_LABEL
+
+
+def positions_column(df: Any) -> Any:
+    """``player_positions`` for every row of a frame (a Series of lists)."""
+    import pandas as pd
+
+    if df is None or getattr(df, "empty", True):
+        return pd.Series([], dtype=object)
+    cols = [c for c in (ELIGIBLE_COL,) + _LEGACY_POSITION_COLS if c in df.columns]
+    records = df[cols].to_dict("records") if cols else [{} for _ in range(len(df))]
+    return pd.Series([player_positions(rec) for rec in records], index=df.index, dtype=object)
+
+
+def can_play(tokens: Any, position: Any) -> bool:
+    """True when a player with ``tokens`` (from ``player_positions``) can fill ``position``.
+
+    UTIL / DH take any hitter, including a player whose eligibility is unavailable; P takes pitchers; OF takes OF;
+    every other position needs that exact position.
+    """
+    slot = str(position or "").strip().upper()
+    slot = {"LF": "OF", "CF": "OF", "RF": "OF", "SP": "P", "RP": "P"}.get(slot, slot)
+    toks = [normalize_position(t) for t in (tokens or [])]
+    if slot in ("UTIL", "DH"):
+        return not toks or any(t != "P" for t in toks)
+    if slot in ("BN", "BENCH", "IL"):
+        return True
+    if slot == "MI":
+        return bool({"2B", "SS"} & set(toks))
+    if slot == "CI":
+        return bool({"1B", "3B"} & set(toks))
+    return slot in toks
+
+
+FLEX_SLOTS = frozenset({"UTIL", "DH", "BN", "BENCH", "IL"})
+
+
+def specific_positions(positions: Any) -> list[str]:
+    """Positions that only some players can fill (drops UTIL / DH / bench slots any hitter takes)."""
+    return [str(p).strip().upper() for p in (positions or []) if str(p or "").strip().upper() not in FLEX_SLOTS]
+
+
+def can_fill_any(tokens: Any, positions: Any) -> bool:
+    return any(can_play(tokens, p) for p in (positions or []))
+
+
+# --- the fast market pool ------------------------------------------------------------------
+#
+# A Solo draft starts on the FantasyPros market list before the projection pool is ready. Those rows used to get the
+# first FantasyPros position, so a player's eligibility changed when the projection pool arrived. Now each market name
+# is linked to the same Lahman player the projection pool uses (its normalized-name key, among recent hitters, exactly
+# as the projection pool merges the market list) and gets the same rule with the same inputs. A name with no unique
+# link uses the current-season MLB record alone; a name with neither is marked unavailable.
+
+_RECENT_WINDOW = 3
+
+
+@functools.lru_cache(maxsize=2)
+def _lahman_latest_season(base_dir: str) -> int:
+    import os
+
+    import pandas as pd
+
+    path = os.path.join(base_dir, "Batting.csv")
+    if not os.path.exists(path):
+        return 0
+    years = pd.read_csv(path, usecols=["yearID"], low_memory=False)["yearID"]
+    return int(pd.to_numeric(years, errors="coerce").max() or 0)
+
+
+@functools.lru_cache(maxsize=2)
+def _lahman_recent_hitter_keys(last_season: int, base_dir: str) -> dict[str, tuple[str, ...]]:
+    """Normalized name -> Lahman playerIDs of hitters in the projection pool's window (30+ G and 75+ AB)."""
+    import os
+
+    import pandas as pd
+
+    from player_name_normalization import normalize_player_name_for_merge
+
+    bat_path = os.path.join(base_dir, "Batting.csv")
+    people_path = os.path.join(base_dir, "People.csv")
+    if not (os.path.exists(bat_path) and os.path.exists(people_path)):
+        return {}
+    bat = pd.read_csv(bat_path, usecols=["playerID", "yearID", "G", "AB"], low_memory=False)
+    bat = bat[pd.to_numeric(bat["yearID"], errors="coerce").between(last_season - _RECENT_WINDOW + 1, last_season)]
+    totals = bat.groupby("playerID")[["G", "AB"]].sum()
+    ids = set(totals[(totals["G"] >= 30) & (totals["AB"] >= 75)].index.astype(str))
+    people = pd.read_csv(people_path, usecols=["playerID", "nameFirst", "nameLast"], low_memory=False)
+    people = people[people["playerID"].astype(str).isin(ids)]
+    out: dict[str, list[str]] = {}
+    for p in people.itertuples(index=False):
+        name = f"{str(p.nameFirst or '').strip()} {str(p.nameLast or '').strip()}".strip()
+        key = normalize_player_name_for_merge(name)
+        if key:
+            out.setdefault(key, []).append(str(p.playerID))
+    return {k: tuple(v) for k, v in out.items()}
+
+
+@functools.lru_cache(maxsize=2)
+def _lahman_career_primary(base_dir: str) -> dict[str, str]:
+    """Lahman playerID -> career primary position (most career games; LF/CF/RF as OF), like ``careerPrimaryPos``."""
+    import os
+
+    import pandas as pd
+
+    path = os.path.join(base_dir, "Fielding.csv")
+    if not os.path.exists(path):
+        return {}
+    fielding = pd.read_csv(path, usecols=["playerID", "POS", "G"], low_memory=False)
+    fielding["POS"] = fielding["POS"].replace({"LF": "OF", "CF": "OF", "RF": "OF"})
+    fielding = fielding[fielding["POS"].isin(["C", "1B", "2B", "3B", "SS", "OF", "P", "DH"])]
+    games = fielding.groupby(["playerID", "POS"], as_index=False)["G"].sum()
+    games = games.sort_values(["playerID", "G", "POS"], ascending=[True, False, True]).drop_duplicates("playerID")
+    return {str(p): str(pos) for p, pos in zip(games["playerID"], games["POS"])}
+
+
+def market_player_eligibility(
+    names: Any,
+    *,
+    season: int | None = None,
+    current: dict[int, dict[str, Any]] | None = None,
+    name_keys: dict[str, tuple[str, ...]] | None = None,
+    career_primary: dict[str, str] | None = None,
+    base_dir: str = "",
+    **kwargs: Any,
+) -> dict[str, dict[str, Any]]:
+    """Market name -> {"positions", "primary", "mlbam", "lahman_id", "source"} (positions empty = unavailable)."""
+    import os
+
+    from player_name_normalization import normalize_player_name_for_merge
+
+    base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
+    if season is None:
+        latest = _lahman_latest_season(base_dir)
+        season = latest + 1 if latest else 0
+    season = int(season or 0)
+    if current is None:
+        current = current_season_fielding(season) if season else {}
+    if name_keys is None:
+        try:
+            name_keys = _lahman_recent_hitter_keys(season - 1, base_dir)
+        except Exception:
+            name_keys = {}
+    if career_primary is None:
+        try:
+            career_primary = _lahman_career_primary(base_dir)
+        except Exception:
+            career_primary = {}
+    names = [str(n or "").strip() for n in (names or [])]
+    linked: dict[str, str] = {}
+    for name in names:
+        ids = (name_keys or {}).get(normalize_player_name_for_merge(name)) or ()
+        if len(ids) == 1:
+            linked[name] = ids[0]
+    lahman_ids = sorted(set(linked.values()))
+    fallback = {pid: (career_primary or {}).get(pid) or "DH" for pid in lahman_ids}
+    lahman = lahman_player_eligibility(season, lahman_ids, current=current or {}, fallback_primary=fallback,
+                                       base_dir=base_dir, **kwargs) if lahman_ids else {}
+    mlb_by_key: dict[str, list[int]] = {}
+    for mid, info in (current or {}).items():
+        key = normalize_player_name_for_merge(info.get("name", ""))
+        if key:
+            mlb_by_key.setdefault(key, []).append(int(mid))
+    min_games = int(kwargs.get("min_games", MIN_GAMES))
+    out: dict[str, dict[str, Any]] = {}
+    for name in names:
+        pid = linked.get(name)
+        if pid and pid in lahman:
+            rec = dict(lahman[pid])
+            rec["lahman_id"] = pid
+            out[name] = rec
+            continue
+        hits = mlb_by_key.get(normalize_player_name_for_merge(name)) or []
+        if len(hits) == 1:
+            info = (current or {}).get(hits[0]) or {}
+            positions = positions_from_games(info.get("games") or {}, min_games=min_games)
+            primary = _hitting_primary(info.get("primary"))
+            if primary:
+                positions.add(primary)
+            out[name] = {"positions": positions, "primary": primary, "mlbam": hits[0], "lahman_id": "",
+                         "source": f"season {season}" if positions else ""}
+            continue
+        out[name] = {"positions": set(), "primary": "", "mlbam": None, "lahman_id": "", "source": "unavailable"}
+    return out
+
+
+def attach_market_eligibility(df: Any, *, name_col: str = "fullName", **kwargs: Any) -> Any:
+    """Give a market-only pool the canonical ``Eligible Positions``, ``Primary Position``, ``MLBAM ID`` and
+    ``Eligibility Source``. Unresolved players get empty positions and source "unavailable"."""
+    if df is None or getattr(df, "empty", True) or name_col not in df.columns:
+        return df
+    out = df.copy()
+    info = market_player_eligibility(list(out[name_col].astype(str)), **kwargs)
+    elig: list[str] = []
+    prim: list[str] = []
+    mlbam: list[Any] = []
+    source: list[str] = []
+    for name in out[name_col].astype(str):
+        rec = info.get(name.strip()) or {}
+        positions = rec.get("positions") or set()
+        if "shohei ohtani" in name.lower():
+            # Same two-way rule as the projection pool.
+            elig.append("DH/UTIL/P")
+            prim.append("DH")
+        else:
+            elig.append(format_positions(positions) if positions else "")
+            prim.append(rec.get("primary") or "")
+        mlbam.append(rec.get("mlbam"))
+        source.append(rec.get("source") or ("unavailable" if not positions else ""))
+    out[ELIGIBLE_COL] = elig
+    out["Primary Position"] = prim
+    out["MLBAM ID"] = mlbam
+    out[SOURCE_COL] = source
+    return out
+
+
+def eligible_mask(df: Any, position: Any) -> Any:
+    """Boolean Series: rows eligible at ``position`` (games-played rule; every eligible position counts)."""
+    import pandas as pd
+
+    if df is None or getattr(df, "empty", True):
+        return pd.Series([], dtype=bool)
+    return positions_column(df).map(lambda toks: can_play(toks, position)).astype(bool)

@@ -261,6 +261,15 @@ def _split_position_tokens(primary_val: Any) -> list[str]:
 
 
 def _player_position_tokens(row: pd.Series) -> list[str]:
+    # Phase 2: a row that carries the games-played rule (``Eligible Positions``) is eligible exactly there (plus its
+    # primary position); the market lists are a different rule and are not added on top. No positions at all means
+    # eligibility is unavailable: UTIL only (["DH"]), never a guessed position.
+    if "Eligible Positions" in getattr(row, "index", ()):
+        from fantasy_position_eligibility import player_positions
+
+        canonical = [_normalize_pos_token(t) for t in player_positions(row)]
+        canonical = [t for t in dict.fromkeys(canonical) if t and t != "UTIL"]
+        return canonical or ["DH"]
     tokens: list[str] = []
     # Fast market / compact pools often leave Primary Position as UTIL while ADP /
     # FantasyPros still carry real eligibility — consult those before defaulting.
@@ -404,6 +413,23 @@ def assign_roster_to_slot_instances(
     # Pass 1: exact positions (SS fills SS). Pass 2: MI/CI/UTIL flexibility.
     _pass(exact_only=True)
     _pass(exact_only=False)
+
+    # Phase 2: the greedy passes can let a multi-position player (Tatis: 2B, OF) take the one slot another player
+    # needed (a 2B-only player), reporting a false gap. The lineup's maximum matching is the truth for which slots the
+    # roster can cover; use it whenever it covers more slots, so draft needs and lineup checks agree.
+    if not df.empty:
+        try:
+            from fantasy_lineup_fill import assign_slots
+
+            slot_codes = ["UTIL" if str(sl.get("position") or "") == "DH" else str(sl.get("position") or "")
+                          for sl in slots]
+            players = [list(t) if isinstance(t, list) else [] for t in df["_pos_tokens"]]
+            matched = assign_slots(players, slot_codes)
+            if len(matched) > sum(1 for ln in lines if ln["filled"]):
+                for i, ln in enumerate(lines):
+                    ln["filled"] = i in matched
+        except Exception:
+            pass
 
     gaps = [ln["position"] for ln in lines if not ln["filled"]]
     open_labels = sorted({ln["label"] for ln in lines if not ln["filled"]})

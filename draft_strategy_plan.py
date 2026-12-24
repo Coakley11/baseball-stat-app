@@ -111,10 +111,13 @@ def positional_depth(available: pd.DataFrame) -> list[dict[str, Any]]:
     """Per position: how many of the top remaining players play it, and the best one left."""
     if available is None or available.empty or "Primary Position" not in available.columns:
         return []
+    from fantasy_position_eligibility import eligible_mask
+
     top = available.head(DEPTH_TOP_N)
     rows = []
     for pos in DEPTH_POSITIONS:
-        at_pos = top[top["Primary Position"].astype(str).str.upper() == pos]
+        # Phase 2: every top player eligible there (games-played rule), not only those whose primary it is.
+        at_pos = top[eligible_mask(top, pos)]
         best = at_pos.iloc[0] if not at_pos.empty else None
         rows.append({
             "position": pos,
@@ -155,10 +158,15 @@ def _reason_candidates(rank: int, row: pd.Series, profile: dict[str, Any], avail
             out.append(summary)
     except Exception:
         pass
-    if pos and pos in needs:
-        out.append(f"Fills your open {pos} spot")
+    from fantasy_position_eligibility import can_play, eligible_mask, player_positions, specific_positions
+
+    _toks = player_positions(row)
+    _need = pos if pos in specific_positions(needs) else next(
+        (n for n in specific_positions(needs) if can_play(_toks, n)), "")
+    if _need:
+        out.append(f"Fills your open {_need} spot")
     if pos and not available.empty and "Primary Position" in available.columns:
-        same = available[available["Primary Position"].astype(str) == pos]
+        same = available[eligible_mask(available, pos)]
         if not same.empty and str(same.iloc[0]["fullName"]) == str(row.get("fullName")):
             out.append(f"Best {pos} left on the board")
     adp = pd.to_numeric(row.get("ADP"), errors="coerce")
@@ -204,8 +212,12 @@ def recommended_targets(
         return []
     queued = {q.lower() for q in queue}
     pool = available[~available["fullName"].astype(str).str.lower().isin(queued)]
+    from fantasy_position_eligibility import can_fill_any, eligible_mask, player_positions, positions_label, \
+        specific_positions
+
     if position:
-        pool = pool[pool["Primary Position"].astype(str).str.upper() == position.upper()]
+        pool = pool[eligible_mask(pool, position)]
+    _needs = specific_positions(profile.get("position_needs") or [])
     out = []
     used: set[str] = set()  # each card says something different (no repeated "Projects N HR")
     for rank, (_idx, row) in enumerate(pool.head(limit).iterrows(), start=1):
@@ -213,10 +225,11 @@ def recommended_targets(
             "rank": rank,
             "name": str(row["fullName"]),
             "position": str(row.get("Primary Position") or ""),
+            "eligible_positions": positions_label(row),
             "team": str(row.get("Team") or row.get("teamID") or ""),
             "score": float(row[SCORE_COL]) if SCORE_COL in pool.columns else None,
             "adp": float(row["ADP"]) if "ADP" in pool.columns and pd.notna(row.get("ADP")) else None,
-            "fills_need": str(row.get("Primary Position") or "") in (profile.get("position_needs") or []),
+            "fills_need": can_fill_any(player_positions(row), _needs),
             "reason": _reason(rank, row, profile, available, used),
         })
     return out
@@ -233,8 +246,10 @@ def backups_for_queue(available: pd.DataFrame, queue: list[str], *, per_player: 
         pos = str(by_name.get(name.lower()) or "").upper()
         if not pos:
             continue
+        from fantasy_position_eligibility import eligible_mask
+
         alts = available[
-            (available["Primary Position"].astype(str).str.upper() == pos)
+            eligible_mask(available, pos)
             & ~available["fullName"].astype(str).str.lower().isin(queued)
         ]["fullName"].astype(str).head(per_player).tolist()
         if alts:

@@ -100,6 +100,15 @@ def position_tokens_from_row(row: pd.Series | dict[str, Any]) -> list[str]:
         raw_tokens = row.get("_pos_tokens")
         if isinstance(raw_tokens, list):
             tokens.extend(str(t).strip().upper() for t in raw_tokens if str(t).strip())
+    try:
+        has_rule = "Eligible Positions" in (row.index if isinstance(row, pd.Series) else row)
+    except TypeError:
+        has_rule = False
+    if has_rule:
+        # Phase 2: the one games-played reader (eligible positions plus primary); UTIL only when unavailable.
+        from fantasy_position_eligibility import player_positions
+
+        return player_positions(row) or ["DH"]
     for col in ("Eligible Positions", "Primary Position", "Position", "Eligibility", "Positions"):
         tokens.extend(_split_positions(getter(col)))
     tokens = list(dict.fromkeys(t for t in tokens if t))

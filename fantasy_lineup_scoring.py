@@ -277,6 +277,11 @@ def build_position_aware_lineup(scored_df, *, slots=None, pos_col="Primary Posit
         df["_pos_tokens"] = df["_pos_tokens"].apply(
             lambda x: x if isinstance(x, list) and x else _split_primary_positions("")
         )
+    elif "Eligible Positions" in df.columns:
+        # Phase 2: every eligible position (games-played rule), not only the primary.
+        from fantasy_position_eligibility import positions_column
+
+        df["_pos_tokens"] = positions_column(df).map(lambda t: t or ["DH"])
     elif pos_col in df.columns:
         df["_pos_tokens"] = df[pos_col].apply(_split_primary_positions)
     else:
@@ -288,31 +293,53 @@ def build_position_aware_lineup(scored_df, *, slots=None, pos_col="Primary Posit
     missing_slots = []
     of_count = 0
 
-    for slot in slots:
+    # Phase 2: best player per slot, but never at the cost of another slot. Specific positions are filled before
+    # UTIL, and a player goes to a slot only if the remaining players can still fill as many of the remaining slots
+    # as possible (maximum matching, the Save Lineup / roster-check rule). Greedy filling let Tatis (2B, OF) take 2B
+    # and reported OF missing while a 2B-only player sat unused.
+    from fantasy_lineup_fill import _slot_order, assign_slots
+
+    def _toks(ix):
+        toks = df.at[ix, "_pos_tokens"]
+        return toks if isinstance(toks, list) else []
+
+    def _conf(ix):
+        val = df.loc[ix, "Lineup Confidence"]
+        return float(val) if pd.notna(val) else -1.0
+
+    def _max_fill(ixs, slot_list):
+        return len(assign_slots([_toks(i) for i in ixs], slot_list)) if slot_list else 0
+
+    order = sorted(range(len(slots)), key=lambda i: (_slot_order(slots[i]), i))
+    chosen: dict[int, object] = {}
+    remaining = list(df.index)
+    for pos_in_order, slot_idx in enumerate(order):
+        slot = slots[slot_idx]
+        later = [slots[j] for j in order[pos_in_order + 1:]]
+        elig_idx = [ix for ix in remaining if player_eligible_for_slot_strict(_toks(ix), slot)]  # Save Lineup rule
+        if not elig_idx:
+            continue
+        best_total = _max_fill(remaining, [slot] + later)
+        for ix in sorted(elig_idx, key=_conf, reverse=True):
+            rest = [r for r in remaining if r != ix]
+            if 1 + _max_fill(rest, later) == best_total:
+                chosen[slot_idx] = ix
+                remaining = rest
+                break
+
+    for slot_idx, slot in enumerate(slots):
         display_slot = slot
         if slot == "OF":
             of_count += 1
             display_slot = f"OF{of_count}"
-        elig_idx = []
-        for ix in df.index:
-            if ix in assigned_idx:
-                continue
-            toks = df.at[ix, "_pos_tokens"]
-            if not isinstance(toks, list):
-                toks = []
-            if player_eligible_for_slot_strict(toks, slot):  # same rule as Save Lineup
-                elig_idx.append(ix)
-        if not elig_idx:
+        if slot_idx not in chosen:
             if slot == "OF":
                 slot_warnings.append("No eligible OF available for this lineup slot.")
             else:
                 slot_warnings.append(f"No eligible {slot} available for this lineup slot.")
             missing_slots.append(slot)
             continue
-        best_ix = max(
-            elig_idx,
-            key=lambda i: float(df.loc[i, "Lineup Confidence"]) if pd.notna(df.loc[i, "Lineup Confidence"]) else -1.0,
-        )
+        best_ix = chosen[slot_idx]
         assigned_idx.add(best_ix)
         row = df.loc[best_ix].copy()
         row["Fantasy slot"] = display_slot
