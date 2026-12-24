@@ -126,5 +126,27 @@ class LeagueIdentityDecidesTests(unittest.TestCase):
         self.assertEqual(_stored(session, c1["league_context_id"])["league_name"], "Active One")
 
 
+class ResetStartsANewDraftTests(unittest.TestCase):
+    def test_a_reset_board_saves_as_a_new_league_and_a_restored_board_updates_its_own(self) -> None:
+        from draft_room_state import DRAFT_ROOM_TABLE_KEY, reset_simulator_board_only
+        from fantasy_league_context import SIMULATOR_SESSION_LIBRARY_DRAFT_KEY
+        from simulator_board_history import list_previous_boards, restore_previous_board
+
+        session = _session()
+        board = _board().assign(Round=lambda d: (d["Pick"] - 1) // 2 + 1)
+        session[DRAFT_ROOM_TABLE_KEY] = board
+        _e1, c1 = save_simulator_league_context(session, board, my_team_name="Joe", draft_name="First League")
+        first_id = session.get(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY)
+        reset_simulator_board_only(session)
+        self.assertNotIn(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY, session, "Reset starts a new draft")
+        _e2, c2 = save_simulator_league_context(session, board, my_team_name="Joe", draft_name="Second League")
+        self.assertNotEqual(c1["league_context_id"], c2["league_context_id"])
+        self.assertEqual(_stored(session, c1["league_context_id"])["league_name"], "First League")
+        kept = [e for e in list_previous_boards(session) if e.get("library_draft_id") == first_id]
+        self.assertTrue(kept, "the reset board keeps its identity in Previous Boards")
+        restore_previous_board(session, kept[0]["entry_id"])
+        self.assertEqual(session.get(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY), first_id)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1888,6 +1888,11 @@ def reset_simulator_board_only(session: dict[str, Any]) -> pd.DataFrame:
     session.pop(_BOARD_ASSIGN_SUBMIT_TRACE_KEY, None)
     session.pop("_draft_room_picks_fp", None)
     session.pop("_draft_room_save_fp", None)
+    # A reset board is a new draft: it no longer carries the previous board's saved-draft identity, so saving it creates
+    # a new league instead of updating the previous one (Owner QA 2026-12-23). The previous board, kept in Previous
+    # Boards, keeps its identity and gets it back when restored.
+    for _key in ("_simulator_session_library_draft_id", "saved_mock_board_draft_id", "saved_mock_edit_draft_id"):
+        session.pop(_key, None)
     teams = _simulator_team_names(session)
     rounds = int(session.get("room_rounds") or 20)
     table = build_snake_board(teams, rounds=rounds)

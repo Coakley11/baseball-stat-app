@@ -165,6 +165,8 @@ def snapshot_current_board(session: dict[str, Any], *, reason: str, label: str =
         "rounds": rounds,
         "settings": {k: session.get(k) for k in _SETTINGS_KEYS if session.get(k) not in (None, "")},
         "saved_mock_draft_id": str(session.get("saved_mock_board_draft_id") or "").strip(),
+        # The board's own saved draft (its league identity), so a restored board keeps updating its own league.
+        "library_draft_id": str(session.get("_simulator_session_library_draft_id") or "").strip(),
         "signature": board_signature(df),
         "records": records.to_dict(orient="records"),
     }
@@ -572,6 +574,10 @@ def restore_previous_board(session: dict[str, Any], entry_id: str, *, live_draft
     set_canonical_draft_meta(session, mode=ACTIVE_DRAFT_MODE_MANUAL, source="restored_previous_board", pick_count=picks)
     if entry.get("saved_mock_draft_id"):
         session["saved_mock_board_draft_id"] = entry["saved_mock_draft_id"]
+    if entry.get("library_draft_id"):
+        session["_simulator_session_library_draft_id"] = entry["library_draft_id"]
+    else:
+        session.pop("_simulator_session_library_draft_id", None)  # restored board without one: a new draft when saved
     if entry.get("pinned") and isinstance(entry.get("lists"), dict):  # the original Simulator's queue and watchlist
         for key, value in entry["lists"].items():
             if key in _CONVERSION_LIST_KEYS and isinstance(value, list):
