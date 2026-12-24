@@ -24,9 +24,17 @@ KIND_LABELS = {KIND_PRIVATE: "Private Practice League", KIND_SHARED: "Shared Mul
 
 
 def _uid(session: Mapping[str, Any] | None) -> str:
-    if not isinstance(session, Mapping):
+    """The signed-in account: the session's own verified id, else the app's account resolver (as other checks use)."""
+    if isinstance(session, Mapping):
+        uid = str(session.get("_suite_auth_user_id") or session.get("_suite_cloud_user_id") or "").strip()
+        if uid:
+            return uid
+    try:
+        from fantasy_league_team_ownership import _resolve_user_id
+
+        return str(_resolve_user_id() or "").strip()
+    except Exception:
         return ""
-    return str(session.get("_suite_auth_user_id") or session.get("_suite_cloud_user_id") or "").strip()
 
 
 def _sign_in_enabled() -> bool:
@@ -128,6 +136,10 @@ def league_authority(session: Mapping[str, Any] | None, context: Mapping[str, An
                 is_comm = bool(stored_is_commissioner(session, doc))  # type: ignore[arg-type]
             except Exception:
                 is_comm = False
+            if not is_comm:
+                # The stored (server) document's commissioner, matched against the signed-in account as the app's
+                # other ownership checks resolve it; never this account's own copy of the league.
+                is_comm = _ids_match(str(doc.get("commissioner_user_id") or ""), uid)
         elif status == "error":
             out["reason"] = "The league couldn't be checked just now. Try again."
             return out
