@@ -490,8 +490,13 @@ def render_lineup_management_page(
                         session.get("_fantasy_current_hitter_stats", pd.DataFrame()),
                         session.get("_fantasy_current_pitcher_stats", pd.DataFrame()),
                     )
+                    # Phase 3.3: rank only the league's scored categories; the rest are supplemental.
+                    from fantasy_waiver_wire import waiver_categories_for_context
+
+                    _league_cats = waiver_categories_for_context(_lineup_active_context)
                     if not _my_team_df.empty:
-                        _needs = analyze_current_team_needs(_my_team_df, roster_stats, player_pool=_pool_for_needs)
+                        _needs = analyze_current_team_needs(_my_team_df, roster_stats, categories=_league_cats,
+                                                            player_pool=_pool_for_needs)
                         _cat_ranks = dict(_needs.get("category_ranks") or {})
                         _cat_values = dict(_needs.get("category_values") or {})
                         _n_teams = int(_needs.get("n_teams") or 0)
@@ -612,11 +617,18 @@ def render_lineup_management_page(
 
         if _needs:
             try:
-                from fantasy_waiver_wire import build_category_action_table, style_category_action_table
+                from fantasy_waiver_wire import (
+                    analyze_current_team_needs,
+                    build_category_action_table,
+                    style_category_action_table,
+                    supplemental_categories,
+                    waiver_categories_for_context,
+                )
 
-                _cat_action = build_category_action_table(_needs)
+                _league_cats = waiver_categories_for_context(_lineup_active_context)
+                _cat_action = build_category_action_table(_needs, categories=_league_cats)
                 if not _cat_action.empty:
-                    st.markdown("#### Category standings vs league")
+                    st.markdown("#### Scored categories · current MLB statistics · full roster vs league teams")
                     _basis = str(_needs.get("strength_basis") or "league")
                     _n_hit = max([int(v.get("n_hitters") or 0) for v in (_needs.get("category_strength") or {}).values()] or [0])
                     st.caption(
@@ -635,6 +647,18 @@ def render_lineup_management_page(
                         width="stretch",
                         hide_index=True,
                     )
+                    st.caption("**Behind 1st** is the distance to the league leader; the leader shows its lead "
+                               "over 2nd. These are current MLB statistics of today's full roster, not the "
+                               "league's official results.")
+                    _supp = supplemental_categories(_league_cats)
+                    if _supp and not _my_team_df.empty:
+                        _supp_needs = analyze_current_team_needs(_my_team_df, roster_stats, categories=_supp,
+                                                                 player_pool=_pool_for_needs)
+                        _supp_table = build_category_action_table(_supp_needs, categories=_supp)
+                        if not _supp_table.empty:
+                            st.markdown("##### Supplemental (not scored in this league)")
+                            st.dataframe(_supp_table[["Category", "Your Team", "League Rank"]], width="stretch",
+                                         hide_index=True)
             except ImportError:
                 pass
         elif not diag["hitting_table"].empty:
@@ -726,7 +750,10 @@ def render_lineup_management_page(
                 _ctx = get_active_league_context(session)
                 _waiver_pool = build_waiver_pool(_pool, _ctx) if not _pool.empty else pd.DataFrame()
                 _my_roster = scored[scored["Team"].astype(str) == str(lineup_team)] if "Team" in scored.columns else scored
-                _needs = analyze_current_team_needs(_my_roster, roster_stats, player_pool=_pool) if not _my_roster.empty else {}
+                from fantasy_waiver_wire import waiver_categories_for_context
+
+                _needs = (analyze_current_team_needs(_my_roster, roster_stats, categories=waiver_categories_for_context(_ctx),
+                                                     player_pool=_pool) if not _my_roster.empty else {})
                 enriched = enrich_recommendations_with_waiver_targets(
                     rec_df.to_dict(orient="records"),
                     _waiver_pool,

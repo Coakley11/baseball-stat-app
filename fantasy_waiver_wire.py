@@ -69,15 +69,25 @@ def fantasy_format_includes_pitching(
 
 
 def waiver_categories_for_context(context: dict[str, Any] | None) -> tuple[str, ...]:
-    """Resolve waiver categories from the active league context fantasy format."""
+    """The league's scored hitter categories (Phase 3.3): its own roto categories, or for a points league the stats it
+    gives point values to. Statistics the league does not score are supplemental, never ranked like scored ones."""
     fmt = str((context or {}).get("fantasy_format") or "5x5 Roto").strip()
     fmt_l = fmt.lower()
-    if fmt_l == "points league":
-        cats: list[str] = ["HR", "RBI", "R", "SB", "AVG", "OPS"]
-    elif fmt_l == "5x5 roto":
-        cats = ["HR", "RBI", "R", "SB", "AVG"]
-    else:
-        cats = list(WAIVER_HITTER_CATEGORIES)
+    cats: list[str] = []
+    if context:
+        try:
+            from fantasy_season_results import scoring_categories
+
+            cats = [("AVG" if c == "BA" else str(c)) for c in scoring_categories(context)]
+        except Exception:
+            cats = []
+    if not cats:
+        if fmt_l == "points league":
+            cats = ["HR", "RBI", "R", "SB"]
+        elif fmt_l == "5x5 roto":
+            cats = ["HR", "RBI", "R", "SB", "AVG"]
+        else:
+            cats = list(WAIVER_HITTER_CATEGORIES)
     if fantasy_format_includes_pitching(fmt, context):
         for cat in WAIVER_PITCHING_CATEGORIES:
             if cat not in cats:
@@ -903,12 +913,39 @@ def build_category_standings_table(
     return pd.DataFrame(rows)
 
 
+def supplemental_categories(scored: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Hitter statistics shown for information only: the ones this league does not score."""
+    have = {str(c).upper() for c in scored}
+    return tuple(c for c in WAIVER_HITTER_CATEGORIES if c.upper() not in have)
+
+
+def _behind_first_text(cat: str, my_val: float | None, nums: list[float]) -> str:
+    """One gap definition (Phase 3.3): distance to 1st; the leader shows the lead over 2nd; a tie for 1st says so."""
+    if my_val is None or not nums:
+        return "—"
+    lower = cat in LOWER_IS_BETTER_CATEGORIES
+    ordered = sorted(nums) if lower else sorted(nums, reverse=True)
+    best = ordered[0]
+    mine = float(my_val)
+    if mine == best:
+        tied = sum(1 for v in nums if v == best) > 1
+        if tied:
+            return "Tied for 1st"
+        second = next((v for v in ordered if v != best), None)
+        if second is None:
+            return "—"
+        lead = (second - mine) if lower else (mine - second)
+        return f"Lead over 2nd: +{format_category_display_value(cat, lead)}"
+    gap = (mine - best) if lower else (best - mine)
+    return format_category_display_value(cat, gap)
+
+
 def build_category_action_table(
     needs: dict[str, Any],
     *,
     categories: tuple[str, ...] | None = None,
 ) -> pd.DataFrame:
-    """Lineup diagnosis table: team value, league rank, best team, gap to improve."""
+    """Lineup diagnosis table: team value, league rank, standing, distance to 1st, strength with its basis."""
     ranks = dict(needs.get("category_ranks") or {})
     values = dict(needs.get("category_values") or {})
     team_totals = dict(needs.get("team_totals_by_category") or {})
@@ -936,7 +973,7 @@ def build_category_action_table(
             rank_label = f"{rank_label} of {n_teams} teams"
         val_display = format_category_display_value(cat, my_val) if my_val is not None else "—"
         best_display = format_category_display_value(cat, league_best) if league_best is not None else "—"
-        gap_display = format_category_display_value(cat, gap) if gap is not None else "—"
+        behind = _behind_first_text(cat, my_val, [float(v) for v in league_vals if v is not None])
         st_info = (needs.get("category_strength") or {}).get(cat) or {}
         if st_info:
             pct = int(round(float(st_info["pct"]) * 100))
@@ -945,16 +982,20 @@ def build_category_action_table(
             vs_regulars = f"{per} per hitter · {rank}" if cat not in RATE_CATEGORIES else f"{per} · {rank}"
         else:
             vs_regulars = "—"
+        standing_text = (needs.get("category_standing") or {}).get(cat, "—")
+        if 1 < n_teams < 4 and standing_text in ("Leading", "Trailing"):
+            standing_text = f"{standing_text} (low confidence: {n_teams} teams)"
+        basis = "vs MLB regulars" if str(needs.get("strength_basis") or "") == "mlb_regulars" else "vs league teams"
         rows.append(
             {
                 "Category": cat,
                 "Your Team": val_display,
                 "League Rank": rank_label,
-                "Standing": (needs.get("category_standing") or {}).get(cat, "—"),
+                "Standing": standing_text,
                 "League Best": best_display if best_display is not None else "—",
-                "Gap To Improve": gap_display if gap_display is not None else "—",
+                "Behind 1st": behind,
                 "Vs MLB regulars": vs_regulars,
-                "Status": (needs.get("category_status") or {}).get(cat) or (
+                f"Status ({basis})": (needs.get("category_status") or {}).get(cat) or (
                     "Strength" if cat in (needs.get("strengths") or [])
                     else "Weakness" if cat in (needs.get("weaknesses") or [])
                     else "Middle"
@@ -965,24 +1006,20 @@ def build_category_action_table(
 
 
 def style_category_action_table(df: pd.DataFrame):
-    """Green strengths / red weaknesses for lineup category table."""
-    if df is None or getattr(df, "empty", True) or "Status" not in df.columns:
+    """Green strengths / red weaknesses for lineup category table; the Status column stays visible as text."""
+    status_col = next((c for c in (df.columns if df is not None else []) if str(c).startswith("Status")), None)
+    if df is None or getattr(df, "empty", True) or status_col is None:
         return df
 
     def _row_style(row: pd.Series):
-        status = str(row.get("Status") or "")
+        status = str(row.get(status_col) or "")
         if status == "Strength":
             return ["background-color: #dcfce7"] * len(row)
         if status == "Weakness":
             return ["background-color: #fee2e2"] * len(row)
         return [""] * len(row)
 
-    styled = df.style.apply(_row_style, axis=1)
-    try:
-        styled = styled.hide(subset=["Status"], axis="columns")
-    except Exception:
-        pass
-    return styled
+    return df.style.apply(_row_style, axis=1)
 
 
 def format_league_rank_lines(

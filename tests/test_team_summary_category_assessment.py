@@ -84,7 +84,7 @@ class OwnerRealScreenTests(unittest.TestCase):
         needs = analyze_current_team_needs(DAVE, LEAGUE, categories=REAL_CATS, player_pool=_regulars())
         table = build_category_action_table(needs, categories=REAL_CATS)
         row = table.set_index("Category").loc["HR"]
-        self.assertEqual(row["Standing"], "Trailing")
+        self.assertTrue(row["Standing"].startswith("Trailing"))  # Phase 3.3: "(low confidence: 2 teams)" when < 4 teams
         self.assertIn("per hitter", row["Vs MLB regulars"])
         pct = int(round(needs["category_strength"]["HR"]["pct"] * 100))
         suffix = "th" if 10 <= pct % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(pct % 10, "th")
@@ -98,7 +98,7 @@ class OwnerRealScreenTests(unittest.TestCase):
                 want = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
                 self.assertEqual(m.group(2), want, value)
         # The summary's weaknesses are exactly the table's Weakness rows, weakest first.
-        statuses = dict(zip(table["Category"], table["Status"]))
+        statuses = dict(zip(table["Category"], table["Status (vs MLB regulars)"]))
         self.assertEqual(sorted(needs["weaknesses"]), sorted(c for c, s in statuses.items() if s == "Weakness"))
         pcts = [needs["category_strength"][c]["pct"] for c in needs["weaknesses"]]
         self.assertEqual(pcts, sorted(pcts))
@@ -141,7 +141,8 @@ class MethodTests(unittest.TestCase):
         needs = analyze_current_team_needs(DAVE, LEAGUE, categories=REAL_CATS, player_pool=_regulars())
         a = build_category_action_table(needs, categories=REAL_CATS)
         b = build_category_standings_table(needs, categories=REAL_CATS)
-        self.assertEqual(dict(zip(a["Category"], a["Status"])), dict(zip(b["Category"], b["Status"])))
+        # Phase 3.3: the action table's Status column names its basis.
+        self.assertEqual(dict(zip(a["Category"], a["Status (vs MLB regulars)"])), dict(zip(b["Category"], b["Status"])))
 
     def test_rank_ties_never_fall_back_to_alphabetical_order_in_the_page(self) -> None:
         self.assertEqual(league_weakness_categories({"AVG": 2, "HR": 2}, n_teams=2), ["AVG", "HR"])  # old helper
