@@ -1609,12 +1609,21 @@ def render_draft_queue_panel(
         container.caption("Add another player to enable red drag reorder.")
 
     ctx = draft_action_context(session)
-    if ctx.get("is_your_pick") and ctx.get("current_pick"):
-        container.caption(f"Your pick · Pick {ctx['current_pick']}")
+    try:
+        from draft_queue_contract import drafting_destination_label
+
+        _where = drafting_destination_label(session)
+    except Exception:
+        _where = "the Current Simulator Board"
+    _where = _where[4:] if _where.startswith("the ") else _where
+    if ctx.get("draft_complete"):
+        container.caption(f"{_where}: Draft Complete")
+    elif ctx.get("is_your_pick") and ctx.get("current_pick"):
+        container.caption(f"{_where}: your pick · Pick {ctx['current_pick']}")
     elif ctx.get("on_clock_team"):
         pick_n = ctx.get("current_pick")
         clock = f"Pick {pick_n}: {ctx['on_clock_team']}" if pick_n else str(ctx["on_clock_team"])
-        container.caption(f"On the clock — {clock}")
+        container.caption(f"{_where}: on the clock — {clock}")
 
     try:
         from live_draft_state import LIVE_DRAFT_ROOM_KEY

@@ -113,10 +113,8 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
     with st.container(border=True):
         import ui_hierarchy as u1
 
-        u1.section_heading(st, "⚙️", "Your draft settings")
         if eff is not None:
-
-            where = {"official": "Active league", "temporary": "Temporary Simulator draft"}.get(eff.source, "App settings")
+            # Owner QA 2026-12-23: the league whose settings these are, by its own name; never the board it came from.
             _ident = {}
             if eff.source == "official":
                 try:
@@ -125,17 +123,30 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
                     _ident = active_league_identity(session)
                 except Exception:
                     _ident = {}
-            u1.identity_banner(st, "🏟️", (_ident.get("name") if _ident else "") or eff.league_name or eff.source_label,
-                               tag=(f"Active league · {_ident['kind_label']}" if _ident else where),
-                               pills=[f"My team: {_ident['my_team']}" if _ident.get("my_team") else "",
-                                      f"{eff.team_count} teams" if eff.team_count else "",
-                                      f"{eff.rounds} rounds" if eff.rounds else ""])
+            if eff.source == "official":
+                u1.section_heading(st, "⚙️", "Active League Settings")
+                u1.identity_banner(st, "🏟️", (_ident.get("name") if _ident else "") or eff.league_name or "Active League",
+                                   tag=("Active League · " + _ident["kind_label"]) if _ident else "Active League",
+                                   pills=[f"My team: {_ident['my_team']}" if _ident.get("my_team") else "",
+                                          f"{eff.team_count} teams" if eff.team_count else "",
+                                          f"{eff.rounds} rounds" if eff.rounds else ""])
+                if _ident.get("accent"):
+                    st.markdown(f"<div style='height:4px;border-radius:2px;background:{_ident['accent']['hex']};margin:-4px 0 8px 0'></div>",
+                                unsafe_allow_html=True)
+            elif eff.source == "temporary":
+                u1.section_heading(st, "⚙️", "Current Simulator Board")
+                u1.identity_banner(st, "🧾", "Current Simulator Board", tag="Temporary Practice Context · Not a saved league",
+                                   pills=[f"{eff.team_count} teams" if eff.team_count else "",
+                                          f"{eff.rounds} rounds" if eff.rounds else ""])
+            else:
+                u1.section_heading(st, "⚙️", "App draft settings")
+                u1.identity_banner(st, "🏟️", "No Active League", tag="App settings")
             left, right = st.columns(2)
             with left:
-                u1.kv_grid(st, [("📊 Scoring", _scoring_label(eff))])
+                u1.kv_grid(st, [("📊 Scoring", _scoring_label(eff)), ("🧩 Roster positions", _roster_label(session, eff))])
             with right:
                 u1.kv_grid(st, [("🗓️ Projection window", f"{eff.projection_window} seasons"),
-                                ("🔮 Projection style", eff.projection_style)])
+                                ("🔮 Projection approach", eff.projection_style)])
             scored = ([(f"{k} {v:g}", "") for k, v in list(eff.points_weights.items())[:10]] if eff.is_points
                       else [(str(c), "") for c in eff.categories])
             if scored:
@@ -144,19 +155,23 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
             changed = differs_from_league(session)
             if changed:
                 st.caption("Changed on a research page: " + "; ".join(changed) + ".")
-                if st.button(f"Use {eff.league_name or 'Active League'} settings", key="draft_strategy_use_league_settings"):
+                if st.button(f"Use {(_ident.get('name') if _ident else '') or eff.league_name or 'Active League'} settings",
+                             key="draft_strategy_use_league_settings"):
                     from fantasy_settings_context import restore_league_defaults
 
                     restore_league_defaults(session, source_page="Draft Strategy Assistant")
                     st.rerun()
-            st.caption({"official": "From your Active League; change it in **Saved Draft Library**. Saved strategies keep the settings they were built with.",
-                        "temporary": "A temporary Simulator mock draft is in use; nothing is saved to the league."}.get(
+            st.caption({"official": "These are the Active League's official settings; change them in **Saved Draft Library → League settings**. "
+                                    "Editing a strategy never changes them, and changing them never rewrites a saved strategy.",
+                        "temporary": "The Current Simulator Board is in use (the Simulator override is on); nothing is saved to any league."}.get(
                 eff.source, "No Active League: these are the app's draft settings. Choose a league in **Saved Draft Library**."))
         else:
+            u1.section_heading(st, "⚙️", "Your draft settings")
             rows = [f"- **{label}:** {ctx[key]}" for key, label in _SETTING_LABELS if ctx.get(key) not in (None, "")]
             st.markdown("\n".join(rows) if rows else "No draft settings yet.")
             st.caption("These come from **Draft Room Simulator → League setup** and your projection settings; "
                        "change them there. Saved strategies remember the settings they were built with.")
+        _render_strategy_settings_note(st, session, eff)
         current = session.get(APPROACH_KEY) if session.get(APPROACH_KEY) in store.APPROACHES else "balanced"
         st.selectbox(
             "Preferred approach",
@@ -166,8 +181,49 @@ def _render_settings(st: Any, session: dict[str, Any]) -> None:
             key=APPROACH_KEY,
             on_change=_approach_changed,
             args=(session,),
-            help="Saved with each new strategy so you remember how it was built.",
+            help="The strategy's own preference for ranking picks. It is separate from the league's projection approach "
+                 "(how projections are weighted) and is saved with each new strategy.",
         )
+
+
+def _roster_label(session: dict[str, Any], eff: Any) -> str:
+    """The Active League's roster positions as saved (never a default set)."""
+    if getattr(eff, "source", "") != "official":
+        return "Set on the Simulator board"
+    try:
+        from fantasy_league_context import get_active_league_context
+        from league_official_settings import read_official_settings
+
+        ctx = get_active_league_context(session, respect_source_priority=False)
+        slots = (read_official_settings(ctx).get("lineup") or {}).get("lineup_slots") if isinstance(ctx, dict) else None
+    except Exception:
+        slots = None
+    return " · ".join(slots) if slots else "Not set — the commissioner sets them in Lineup & Trades"
+
+
+def _render_strategy_settings_note(st: Any, session: dict[str, Any], eff: Any) -> None:
+    """Strategy Settings, kept apart from the league's: which strategy is being edited and whether it was built for
+    other settings than the Active League's (Owner QA 2026-12-23)."""
+    import ui_hierarchy as u1
+
+    u1.section_heading(st, "♟️", "Strategy Settings")
+    loaded = session.get(store.LOADED_KEY) if isinstance(session.get(store.LOADED_KEY), dict) else {}
+    name = str(loaded.get("name") or "").strip()
+    st.caption(f"Editing strategy: **{name}**" if name else "A new strategy (not saved yet).")
+    if not name or eff is None:
+        return
+    try:
+        built = ((store.get_strategy(session, str(loaded.get("id") or "")) or {}).get("context") or {}).get("effective_settings") or {}
+    except Exception:
+        built = {}
+    if not built:
+        return
+    now = {"league": eff.league_name, "window": eff.projection_window, "format": eff.scoring_format, "style": eff.projection_style}
+    diffs = [f"{label} {built.get(k)} (now {now.get(k)})" for k, label in
+             (("league", "league"), ("window", "window"), ("format", "format"), ("style", "projection approach"))
+             if built.get(k) not in (None, "") and str(built.get(k)) != str(now.get(k))]
+    if diffs:
+        st.caption("This strategy was built with different settings: " + "; ".join(diffs) + ". Its saved settings are kept as they are.")
 
 
 def _scoring_label(eff: Any) -> str:

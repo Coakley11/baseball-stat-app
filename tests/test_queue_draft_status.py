@@ -41,8 +41,9 @@ class DraftStatusTests(unittest.TestCase):
         self.assertEqual(set(status), {"cal raleigh", "matt olson"})
         self.assertFalse(status["cal raleigh"]["mine"])
         self.assertTrue(status["matt olson"]["mine"])
-        self.assertEqual(dqc.draft_status_label(status["matt olson"]), "you drafted in this Live Draft (pick 2)")
-        self.assertEqual(dqc.draft_status_label(status["cal raleigh"]), "taken by Team B in this Live Draft (pick 1)")
+        # Owner QA 2026-12-23: the label names the room the pick was made in.
+        self.assertRegex(dqc.draft_status_label(status["matt olson"]), r"^Drafted by you in (the )?Live Draft Room.* — Pick 2$")
+        self.assertRegex(dqc.draft_status_label(status["cal raleigh"]), r"^Taken by Team B in (the )?Live Draft Room.* — Pick 1$")
         self.assertEqual(names, {"cal raleigh", "matt olson"})
 
     def test_finished_live_draft_marks_nothing(self) -> None:
@@ -61,7 +62,7 @@ class DraftStatusTests(unittest.TestCase):
         rows = [{"Pick": 1, "Team": "Sim A", "Player": "Salvador Perez"}, {"Pick": 2, "Team": "Sim B", "Player": None}]
         status, _names = self.run_with(_sim(rows), "simulator", {"your_team": "Sim A", "draft_complete": False})
         self.assertEqual(set(status), {"salvador perez"})
-        self.assertEqual(dqc.draft_status_label(status["salvador perez"]), "you drafted in your Simulator draft (pick 1)")
+        self.assertEqual(dqc.draft_status_label(status["salvador perez"]), "Drafted by you on the Current Simulator Board — Pick 1")
 
     def test_empty_simulator_board_is_no_draft(self) -> None:
         status, names = self.run_with(_sim([{"Pick": 1, "Team": "Sim A", "Player": None}]), "simulator",

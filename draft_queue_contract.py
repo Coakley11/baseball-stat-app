@@ -143,6 +143,7 @@ def queue_draft_status(session: dict[str, Any], queue: list[str] | None = None) 
         return {}
     source, picks = _active_draft_picks(session)
     kind = "live" if source.startswith("live:") else "simulator"
+    where = drafting_destination_label(session) if kind == "live" else "the Current Simulator Board"
     teams = _active_draft_pick_teams(session)
     try:
         from draft_actions import draft_action_context
@@ -158,20 +159,38 @@ def queue_draft_status(session: dict[str, Any], queue: list[str] | None = None) 
         key = name.strip().lower()
         if key and key in queued and key not in out:
             team = teams.get(key, "")
-            out[key] = {"team": team, "pick": pick, "kind": kind,
+            out[key] = {"team": team, "pick": pick, "kind": kind, "where": where,
                         "mine": bool(mine_team and team.strip().lower() == mine_team)}
     return out
 
 
+def drafting_destination_label(session: dict[str, Any]) -> str:
+    """Where a Draft button sends a player: "the Current Simulator Board" or "Live Draft Room — <name>"."""
+    try:
+        from draft_room_state import ACTIVE_DRAFT_SOURCE_LIVE, resolve_active_draft_source
+
+        if resolve_active_draft_source(session) == ACTIVE_DRAFT_SOURCE_LIVE:
+            room = session.get("live_draft_room") if isinstance(session.get("live_draft_room"), dict) else {}
+            name = str(((room or {}).get("config") or {}).get("league_name") or "").strip()
+            return f"Live Draft Room — {name}" if name else "the Live Draft Room"
+    except Exception:
+        pass
+    return "the Current Simulator Board"
+
+
 def draft_status_label(info: dict[str, Any], *, short: bool = False) -> str:
-    """'you drafted (pick 4)' / 'taken by Team B (pick 2)', and where, for a queued player."""
+    """'Drafted by you on the Current Simulator Board — Pick 5' / 'Taken by Team B in Live Draft Room — X — Pick 2'.
+
+    Names the board or room the pick was made on (Owner QA 2026-12-23): it is a draft selection there, not a roster of
+    a saved league (players can be traded or dropped later)."""
     pick = info.get("pick")
-    at = f"pick {pick}" if pick else ""
-    who = "you drafted" if info.get("mine") else (f"taken by {info['team']}" if info.get("team") else "taken")
-    where = "this Live Draft" if info.get("kind") == "live" else "your Simulator draft"
+    at = f"Pick {pick}" if pick else ""
+    who = "Drafted by you" if info.get("mine") else (f"Taken by {info['team']}" if info.get("team") else "Taken")
+    where = str(info.get("where") or ("the Live Draft Room" if info.get("kind") == "live" else "the Current Simulator Board"))
     if short:
-        return f"{who}" + (f" · {at}" if at else "")
-    return f"{who} in {where}" + (f" ({at})" if at else "")
+        return who + (f" · {at}" if at else "")
+    prep = "in" if where.startswith(("Live", "the Live")) else "on"
+    return f"{who} {prep} {where}" + (f" — {at}" if at else "")
 
 
 def drafted_in_active_draft(session: dict[str, Any]) -> set[str]:

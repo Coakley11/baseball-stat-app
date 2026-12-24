@@ -483,6 +483,14 @@ def draft_action_context(session: dict[str, Any]) -> dict[str, Any]:
     ctx["your_team"] = your_team
     board = get_canonical_draft_board(session)
     on_clock = _next_on_clock_pick_info(board)
+    try:
+        # The board's own size (League setup: teams x rounds). A board with every pick made is complete even when its
+        # table still has empty rows beyond it, so no "next pick" is offered after the draft (Owner QA 2026-12-23).
+        _total = int(session.get("room_team_count") or 0) * int(session.get("room_rounds") or 0)
+        if on_clock is not None and _total and int(on_clock.get("pick") or 0) > _total:
+            on_clock = None
+    except (TypeError, ValueError):
+        pass
     if on_clock is None:
         if not board.empty:
             ctx["board_full"] = table_pick_count(board) >= len(board)

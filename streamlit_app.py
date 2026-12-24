@@ -12492,7 +12492,16 @@ def render_persistent_workflow_sidebar(_yearly_df_local=None):
     st.sidebar.divider()
     st.sidebar.markdown("### Draft from lists")
     if draft_ctx.get("active_draft_source"):
-        st.sidebar.caption(f"Active draft source: **{draft_ctx['active_draft_source']}**")
+        # Owner QA 2026-12-23: where a Draft button sends the player, by name; a saved league is not a destination.
+        try:
+            from draft_queue_contract import drafting_destination_label
+
+            _dest = drafting_destination_label(st.session_state)
+        except Exception:
+            _dest = "the Current Simulator Board"
+        _dest = _dest[4:] if _dest.startswith("the ") else _dest
+        _done = " · Draft Complete" if draft_ctx.get("draft_complete") else ""
+        st.sidebar.caption(f"Drafting destination: **{_dest[0].upper() + _dest[1:]}**{_done}")
 
     st.sidebar.markdown("**Draft queue**")
     # Live Draft Room owns the single Draft Queue surface — do not mount a second
