@@ -157,7 +157,7 @@ def prepare_saved_draft_library_active_selection(session: dict[str, Any]) -> dic
     if session.get("_library_selection_fp") == fp:
         cached = session.get("_library_selection_cached")
         if isinstance(cached, dict):
-            return dict(cached)
+            return _with_current_records(session, cached)
 
     if not session.get("_creation_origin_repair_done"):
         try:
@@ -176,6 +176,30 @@ def prepare_saved_draft_library_active_selection(session: dict[str, Any]) -> dic
     session["_library_selection_fp"] = fp
     session["_library_selection_cached"] = dict(sel)
     return sel
+
+
+def _with_current_records(session: dict[str, Any], sel: dict[str, Any]) -> dict[str, Any]:
+    """The cached selection with its league records and Library entry read again from storage by id.
+
+    The cache is keyed by which draft / league is active, not by their content, so the records it held could be older
+    than the stored ones: a rename, a settings or a color change made after the cache was filled came back on the next
+    Library render, because the cached copy was written back (Owner QA 2026-12-23). Only the ids are reused now."""
+    out = dict(sel)
+    try:
+        from draft_archive_state import get_draft_archive
+        from fantasy_league_context import get_league_context
+    except ImportError:
+        return out
+    for key in ("active_context", "linked_active_context"):
+        rec = out.get(key)
+        cid = str((rec or {}).get("league_context_id") or "").strip() if isinstance(rec, dict) else ""
+        if cid:
+            out[key] = get_league_context(session, cid)
+    arch = out.get("active_archive")
+    did = str((arch or {}).get("draft_id") or "").strip() if isinstance(arch, dict) else ""
+    if did:
+        out["active_archive"] = get_draft_archive(session, did)
+    return out
 
 
 def saved_draft_card_is_active(

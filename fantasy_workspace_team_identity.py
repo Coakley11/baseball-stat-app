@@ -563,6 +563,20 @@ def _set_session_key_unless_widget_locked(
         raise
 
 
+def _current_stored(session: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    """The stored record with this league id (fresh from the account's store), or the given one if none is stored."""
+    cid = str(context.get("league_context_id") or "").strip()
+    if not cid:
+        return context
+    try:
+        from fantasy_league_context import get_league_context
+
+        stored = get_league_context(session, cid)
+    except ImportError:
+        return context
+    return stored if isinstance(stored, dict) and stored else context
+
+
 def apply_account_team_identity_to_session(
     session: dict[str, Any],
     *,
@@ -642,6 +656,9 @@ def apply_account_team_identity_to_session(
             return False
 
     if isinstance(context, dict) and not temporary_live and not _hidden(context):
+        # Team identity is laid onto the league as it is stored now, never onto a copy the caller fetched earlier:
+        # writing an older copy back undid renames, settings and color changes (Owner QA 2026-12-23).
+        context = _current_stored(session, context)
         shared_doc = _load_shared_doc_for_context(context)
         updated = overlay_workspace_team_on_context(
             session,
@@ -666,6 +683,8 @@ def apply_account_team_identity_to_session(
             entry = get_active_draft_archive(session)
             if isinstance(entry, dict):
                 ctx_for_archive = get_league_context_for_archive(session, entry)
+                if isinstance(ctx_for_archive, dict):
+                    ctx_for_archive = _current_stored(session, ctx_for_archive)
                 if isinstance(ctx_for_archive, dict) and not _hidden(ctx_for_archive):
                     ctx_for_archive = overlay_workspace_team_on_context(
                         session,

@@ -1430,20 +1430,70 @@ def delete_league_context_for_archive(session: dict[str, Any], draft_id: str) ->
     return True
 
 
+LEAGUE_STALE_WRITE_KEY = "_league_stale_write_refused"
+
+
+def _record_revision(context: dict[str, Any] | None) -> int | None:
+    meta = (context or {}).get("metadata") if isinstance(context, dict) else None
+    raw = meta.get("record_revision") if isinstance(meta, dict) else None
+    try:
+        return int(raw) if raw not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _note_stale_league_write(session: dict[str, Any], league_context_id: str, in_rev: int | None, stored_rev: int | None,
+                             *, deleted: bool = False) -> None:
+    import sys
+    import traceback
+
+    frames = [f"{f.name}:{f.lineno}" for f in traceback.extract_stack(limit=8)[:-2]]
+    entry = {"league_context_id": league_context_id, "incoming_revision": in_rev, "stored_revision": stored_rev,
+             "deleted": deleted, "at": _utc_now_iso(), "by": " > ".join(frames[-5:])}
+    log = session.get(LEAGUE_STALE_WRITE_KEY)
+    log = list(log) if isinstance(log, list) else []
+    session[LEAGUE_STALE_WRITE_KEY] = (log + [entry])[-20:]
+    try:
+        print(f"LEAGUE_STALE_WRITE {'REFUSED' if deleted else 'SEEN'} {league_context_id} incoming={in_rev} stored={stored_rev} deleted={deleted} "
+              f"by={entry['by']}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
 def upsert_league_context(
     session: dict[str, Any],
     context: dict[str, Any],
     *,
     mark_persist_authoritative: bool = True,
 ) -> dict[str, Any]:
-    """Persist one league context; rebuild ownership_map before save."""
+    """Persist one league context; rebuild ownership_map before save.
+
+    Every stored record carries ``metadata.record_revision``, raised by each write. A write of a copy older than the
+    stored record is recorded (``LEAGUE_STALE_WRITE_KEY`` and a ``LEAGUE_STALE_WRITE_REFUSED``-style log line) so a
+    stale writer can be found (Owner QA 2026-12-23: the Library wrote a cached older copy back and undid renames,
+    settings and color changes; that writer is fixed at its source). A previously stored copy of a deleted league is
+    refused. Records built new (no revision yet) are written as before."""
     store = ensure_fantasy_league_context_state(session)
     league_context_id = str(context.get("league_context_id") or "").strip()
     if not league_context_id:
         league_context_id = f"ctx:{uuid.uuid4().hex[:12]}"
         context["league_context_id"] = league_context_id
+    _contexts_now = store.get("contexts") if isinstance(store.get("contexts"), dict) else {}
+    _stored_now = _contexts_now.get(league_context_id) if isinstance(_contexts_now, dict) else None
+    _in_rev = _record_revision(context)
+    _stored_rev = _record_revision(_stored_now) if isinstance(_stored_now, dict) else None
+    _deleted = league_context_id in {str(x) for x in (store.get("deleted_context_ids") or [])}
+    if _deleted and not isinstance(_stored_now, dict) and _in_rev is not None:
+        # A previously stored copy of a deleted league: never brought back.
+        _note_stale_league_write(session, league_context_id, _in_rev, _stored_rev, deleted=True)
+        return copy.deepcopy(context)
+    if _in_rev is not None and _stored_rev is not None and _in_rev < _stored_rev:
+        # An older copy. Legitimate flows do this (a page reads the league, a helper saves a sync, then the page saves
+        # its own change), so it is written, but recorded with where it came from so stale writers can be found.
+        _note_stale_league_write(session, league_context_id, _in_rev, _stored_rev, deleted=False)
     now = _utc_now_iso()
     meta = dict(context.get("metadata") or {})
+    meta["record_revision"] = max(_in_rev or 0, _stored_rev or 0) + 1
     meta.setdefault("created_at", now)
     meta["updated_at"] = now
     context["metadata"] = meta
