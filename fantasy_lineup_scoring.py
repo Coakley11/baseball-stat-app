@@ -281,7 +281,7 @@ def build_position_aware_lineup(scored_df, *, slots=None, pos_col="Primary Posit
         # Phase 2: every eligible position (games-played rule), not only the primary.
         from fantasy_position_eligibility import positions_column
 
-        df["_pos_tokens"] = positions_column(df).map(lambda t: t or ["DH"])
+        df["_pos_tokens"] = positions_column(df)  # unavailable (empty) fills no slot
     elif pos_col in df.columns:
         df["_pos_tokens"] = df[pos_col].apply(_split_primary_positions)
     else:

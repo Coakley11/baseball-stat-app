@@ -319,7 +319,9 @@ class RecCardDraftCommitTests(unittest.TestCase):
         result = process_pending_manual_draft_pick(self.st, self.session)
         self.assertTrue(result.get("ok"))
         self.assertFalse(result.get("should_rerun"))
-        mock_draft.assert_called_once_with(self.session, "Juan Soto", source="live_draft_room", st_obj=self.st)
+        # Phase 2: the card's player ID travels to the commit, so a namesake is never drafted instead.
+        mock_draft.assert_called_once_with(self.session, "Juan Soto", source="live_draft_room", st_obj=self.st,
+                                           player_id="p1")
         diag = self.session.get(LIVE_DRAFT_REC_DIAG_KEY) or {}
         self.assertTrue(diag.get("rec_card_commit_success"))
 

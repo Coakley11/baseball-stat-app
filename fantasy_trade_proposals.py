@@ -336,6 +336,30 @@ def _league_team_names(context: dict[str, Any]) -> set[str]:
     return {str(team).strip() for team in rosters.keys() if str(team).strip()}
 
 
+def _player_owned_by(context: dict[str, Any], player_name: str, team_name: str) -> bool:
+    """True when ``team_name``'s roster holds a player of this name. Asked of one team, so two rostered players who
+    share a name (the two Max Muncys on different teams) are each found on their own team."""
+    team = str(team_name or "").strip()
+    if not team:
+        return False
+    key = normalize_player_key(player_name)
+    rosters = context.get("league_rosters") or {}
+    if not isinstance(rosters, dict) or not key:
+        return False
+    for roster_key, entry in rosters.items():
+        if not isinstance(entry, dict):
+            continue
+        if team not in (str(roster_key or "").strip(), str(entry.get("team_name") or "").strip()):
+            continue
+        for player in entry.get("players") or []:
+            if not isinstance(player, dict):
+                continue
+            name = player.get("player_name") or player.get("Player") or player.get("fullName") or player.get("name")
+            if normalize_player_key(name) == key or str(player.get("player_key") or "").strip() == key:
+                return True
+    return False
+
+
 def _player_owner(context: dict[str, Any], player_name: str) -> str:
     ownership = context.get("ownership_map") or build_ownership_map(context)
     rec = ownership.get(normalize_player_key(player_name)) or {}
@@ -763,12 +787,10 @@ def validate_proposal_players(
     if len(proposer_gives) + len(proposer_receives) > 5:
         return False, "Trade proposals currently support up to five total players."
     for name in proposer_gives:
-        owner = _player_owner(context, name)
-        if owner != proposer:
+        if not _player_owned_by(context, name, proposer):
             return False, f"{name} is not on {proposer}'s roster."
     for name in proposer_receives:
-        owner = _player_owner(context, name)
-        if owner != recipient:
+        if not _player_owned_by(context, name, recipient):
             return False, f"{name} is not on {recipient}'s roster."
     return True, ""
 

@@ -201,8 +201,10 @@ def _record_visible_draft_candidate(
     source: str = "render",
 ) -> dict[str, str]:
     """Sync visible dropdown selection into session snapshot + diagnostics."""
-    name = str(session.get(widget_key) or fallback_name or "").strip()
-    player_id = _player_id_from_available(available, name) if name else ""
+    label = str(session.get(widget_key) or fallback_name or "").strip()
+    name, player_id = _resolve_manual_candidate(available, label) if label else ("", "")
+    if label and not player_id:
+        player_id = _player_id_from_available(available, label)
     snap = {
         "name": name,
         "id": player_id,
@@ -286,6 +288,20 @@ def queue_manual_draft_pick(
             name = str(player_name or snap.get("name") or "").strip()
 
         selected_id = str(player_id or "").strip()
+        if name:
+            # A shared name is shown as "Name (Team)": translate the choice back to the player's name and ID.
+            try:
+                from live_draft_state import LIVE_DRAFT_ROOM_KEY, live_draft_get_available
+
+                _room = session.get(LIVE_DRAFT_ROOM_KEY)
+                if isinstance(_room, dict):
+                    _name, _rid = _resolve_manual_candidate(live_draft_get_available(_room), name)
+                    if _name:
+                        name = _name
+                    if _rid and not selected_id:
+                        selected_id = _rid
+            except Exception:
+                pass
         if name and not selected_id:
             try:
                 from live_draft_state import LIVE_DRAFT_ROOM_KEY, live_draft_get_available
@@ -609,7 +625,13 @@ def process_pending_manual_draft_pick(st: Any, session: dict[str, Any]) -> dict[
         except ImportError:
             pass
 
-    result = draft_player(session, player_name, source="live_draft_room", st_obj=st)
+    result = draft_player(
+        session,
+        player_name,
+        source="live_draft_room",
+        st_obj=st,
+        player_id=str(pending.get("selected_player_id") or pending.get("rec_card_player_id") or "").strip() or None,
+    )
     ok = bool(result.get("ok"))
     msg = str(result.get("message") or result.get("error") or "Drafted.")
     err = str(result.get("error") or "")
@@ -2268,10 +2290,26 @@ def on_join_shared_draft_from_setup(
 _LIVE_DRAFT_UI_DIAG_KEY = "_live_draft_ui_diag"
 
 
+def _resolve_manual_candidate(available: Any, label: str) -> tuple[str, str]:
+    """(name, playerID) for a Manual Draft choice; a shared name is labelled "Name (Team)" (one player per choice)."""
+    text = str(label or "").strip()
+    if not text or available is None or not hasattr(available, "columns"):
+        return text, ""
+    try:
+        from live_draft_player_identity import resolve_candidate_label
+
+        return resolve_candidate_label(available, text)
+    except Exception:
+        return text, ""
+
+
 def _player_id_from_available(available: Any, player_name: str) -> str:
     name = str(player_name or "").strip()
     if not name or available is None:
         return ""
+    _resolved, _rid = _resolve_manual_candidate(available, name)
+    if _rid:
+        return _rid
     try:
         if hasattr(available, "columns"):
             id_col = "playerID" if "playerID" in available.columns else ""
@@ -2298,7 +2336,13 @@ def _manual_draft_options_from_pool(available: Any) -> list[str]:
     if sort_cols:
         ascending = [False if c == "Expected Fantasy Value" else True for c in sort_cols]
         df = df.sort_values(sort_cols, ascending=ascending)
-    return [str(x).strip() for x in df[name_col].dropna().astype(str).tolist() if str(x).strip()]
+    try:
+        from live_draft_player_identity import candidate_labels
+
+        labels = candidate_labels(df)
+        return [str(x).strip() for x in labels.tolist() if str(x).strip()]
+    except ImportError:
+        return [str(x).strip() for x in df[name_col].dropna().astype(str).tolist() if str(x).strip()]
 
 
 def _render_manual_draft_action_button(
@@ -2619,17 +2663,23 @@ def render_live_manual_draft_panel(
         )
         if pos_col and name_col:
             # Phase 2: every position a player is eligible at (games-played rule), not only the primary. UTIL lists
-            # the hitters with no fielding position (DH only) or unavailable eligibility.
+            # every hitter eligible for a utility slot.
             from fantasy_position_eligibility import can_play, positions_column
 
             _toks = positions_column(available)
             if pos_filter == "UTIL":
-                _keep = _toks.map(lambda t: not t or set(t) <= {"DH"})
+                # UTIL as a roster slot: every verified hitter can fill it (DH-only hitters included); a player
+                # whose eligibility is unavailable has no basis and is listed under All only.
+                _keep = _toks.map(lambda t: can_play(t, "UTIL"))
             else:
                 _keep = _toks.map(lambda t: can_play(t, pos_filter))
-            allowed_names = {
-                str(n).strip() for n in available.loc[_keep.astype(bool), name_col].tolist() if str(n).strip()
-            }
+            try:
+                from live_draft_player_identity import candidate_labels
+
+                _labels = candidate_labels(available)
+            except ImportError:
+                _labels = available[name_col].astype(str)
+            allowed_names = {str(n).strip() for n in _labels[_keep.astype(bool)].tolist() if str(n).strip()}
             player_options = [n for n in player_options if n in allowed_names]
             filtered_count = len(player_options)
             diag_base["filtered_player_count"] = filtered_count
@@ -2681,6 +2731,7 @@ def render_live_manual_draft_panel(
             name = str(session.get(name_key) or fallback_name or "").strip()
             if not name:
                 return
+            name = _resolve_manual_candidate(available, name)[0] or name
             try:
                 from draft_state import add_player_to_draft_queue
 

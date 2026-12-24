@@ -206,7 +206,10 @@ def missing_positions_for_roster(roster_df: pd.DataFrame | None, required_counts
     ]
     players: list[list[str]] = []
     if roster_df is not None and not getattr(roster_df, "empty", True):
-        players = [player_positions(row) or ["DH"] for _, row in roster_df.iterrows()]
+        # A rule-evaluated row with no positions (unavailable) fills no slot; legacy rows without the rule column keep
+        # the old DH default.
+        rule = "Eligible Positions" in roster_df.columns
+        players = [player_positions(row) if rule else (player_positions(row) or ["DH"]) for _, row in roster_df.iterrows()]
     return [normalize_position_code(s) for s in unfilled_slots(players, slots)]
 
 

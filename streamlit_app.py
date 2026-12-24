@@ -10007,6 +10007,14 @@ def live_draft_build_board_df(room):
     for old, new in rename.items():
         if old in df.columns and new not in df.columns:
             df = df.rename(columns={old: new})
+    # Picks from the projection pool carry the name in ``fullName``, fast-pool picks also in ``Player``: a board
+    # mixing both must not show "None" for either (saved boards keep the mix).
+    if "Player" in df.columns:
+        _blank = df["Player"].isna() | df["Player"].astype(str).str.strip().str.lower().isin(("", "nan", "none"))
+        for _src in ("fullName", "player_name", "Player Name"):
+            if _src in df.columns and _blank.any():
+                df.loc[_blank, "Player"] = df.loc[_blank, _src]
+                _blank = df["Player"].isna() | df["Player"].astype(str).str.strip().str.lower().isin(("", "nan", "none"))
     # Enrich MLB Team / projections from the live pool when pick records are sparse.
     pool = room.get("pool") if isinstance(room, dict) else None
     pool_by_id: dict = {}

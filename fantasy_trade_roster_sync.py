@@ -12,6 +12,7 @@ from fantasy_trade_proposals import (
     TRADE_PROPOSAL_STATUS_ACCEPTED,
     WORKFLOW_KEY_TRADE_PROPOSALS,
     _execute_roster_swap,
+    _player_owned_by,
     _player_owner,
     get_trade_proposals,
 )
@@ -137,10 +138,10 @@ def accepted_trade_rosters_applied(context: dict[str, Any], proposal: dict[str, 
         if str(p.get("player_name") or "").strip()
     ]
     for name in gives:
-        if _player_owner(context, name) != recipient:
+        if not _player_owned_by(context, name, recipient):
             return False
     for name in receives:
-        if _player_owner(context, name) != proposer:
+        if not _player_owned_by(context, name, proposer):
             return False
     return True
 
@@ -159,10 +160,10 @@ def _pre_trade_positions_valid(context: dict[str, Any], proposal: dict[str, Any]
         if str(p.get("player_name") or "").strip()
     ]
     for name in gives:
-        if _player_owner(context, name) != proposer:
+        if not _player_owned_by(context, name, proposer):
             return False
     for name in receives:
-        if _player_owner(context, name) != recipient:
+        if not _player_owned_by(context, name, recipient):
             return False
     return True
 

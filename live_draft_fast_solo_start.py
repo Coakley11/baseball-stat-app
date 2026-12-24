@@ -121,6 +121,16 @@ def build_fast_market_pool(market_df: Any, *, min_rows: int = 400) -> Any:
             df[SOURCE_COL] = "unavailable"
     except ImportError:
         pass
+    # Identity: a row linked to a projection-pool player carries that player's ID, so a pick made on this pool is the
+    # same player after the projection pool replaces it (drafted status by ID, not by name: one Max Muncy drafted no
+    # longer hides the other). Unlinked rows keep their row number.
+    if "Lahman ID" in df.columns:
+        from live_draft_player_identity import is_synthetic_player_id
+
+        lid = df["Lahman ID"].fillna("").astype(str).str.strip()
+        use = lid.ne("") & df["playerID"].map(is_synthetic_player_id)
+        df.loc[use, "playerID"] = lid[use]
+        df = df.drop(columns=["Lahman ID"])
     if "Primary Position" not in df.columns and "Position" in df.columns:
         df["Primary Position"] = df["Position"]
     if "Primary Position" not in df.columns:
@@ -191,7 +201,18 @@ def build_fast_market_pool(market_df: Any, *, min_rows: int = 400) -> Any:
                 df["Expected Fantasy Value"] = ((n + 1 - rank) / float(n)).clip(lower=0.01, upper=1.0)
         df["Model Rank"] = pd.NA
         df["Fantasy Edge"] = pd.NA
-    df = df.drop_duplicates(subset=["fullName"], keep="first")
+    # One row per player: two players who share a name (each linked to his own ID) both stay; a repeated row for the
+    # same player, or a repeated unlinked name, is dropped.
+    try:
+        from live_draft_player_identity import is_synthetic_player_id
+
+        _ident = [
+            f"id:{pid}" if not is_synthetic_player_id(pid) else f"name:{name}"
+            for pid, name in zip(df["playerID"].astype(str), df["fullName"].astype(str).str.strip())
+        ]
+        df = df.loc[~pd.Series(_ident, index=df.index).duplicated(keep="first")]
+    except ImportError:
+        df = df.drop_duplicates(subset=["fullName"], keep="first")
     if len(df) > int(min_rows):
         df = df.head(int(min_rows)).copy()
     return df.reset_index(drop=True)

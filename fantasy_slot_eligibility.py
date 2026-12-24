@@ -191,8 +191,9 @@ def enrich_lineup_roster_positions(roster_df: pd.DataFrame) -> pd.DataFrame:
     has_rule = ELIGIBLE_COL in out.columns
     for _, row in out.iterrows():
         if has_rule:
-            # Phase 2: the one games-played reader (eligible positions plus primary); UTIL only when unavailable.
-            tokens_list.append(player_positions(row) or ["DH"])
+            # Phase 2: the one games-played reader (eligible positions plus primary). Unavailable (empty) fills no
+            # lineup slot, UTIL included.
+            tokens_list.append(player_positions(row))
             continue
         toks: list[str] = []
         # "Eligible Positions" = Phase D3 games-played eligibility from the MLB feed.

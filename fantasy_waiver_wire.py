@@ -2048,15 +2048,50 @@ def _row_for_player_name(df: pd.DataFrame, name: str) -> pd.Series | None:
     return None
 
 
+def _free_agent_row(context: dict[str, Any] | None, df: pd.DataFrame | None, name: str) -> pd.Series | None:
+    """The stats row a waiver add names. When two players share the name (the two Max Muncys), the one whose MLB id
+    is not already rostered is the free agent."""
+    target = str(name or "").strip()
+    if not target or df is None or getattr(df, "empty", True):
+        return None
+    for col in ("Player", "fullName", "player_name"):
+        if col not in df.columns:
+            continue
+        match = df[df[col].astype(str).str.strip() == target]
+        if match.empty:
+            continue
+        if len(match) > 1 and "MLBAM ID" in match.columns:
+            ids, _names = _rostered_mlbam_split(context)
+            free = match[~match["MLBAM ID"].map(_mlbam_text).isin(ids)]
+            if not free.empty:
+                return free.iloc[0]
+        return match.iloc[0]
+    return None
+
+
+def _add_is_rostered(context: dict[str, Any], add_name: str, row: pd.Series | None) -> bool:
+    """Is the player this add names already on a roster? By MLB id when the add's row has one (a namesake on another
+    roster does not count); by name only for roster entries saved without an MLB id."""
+    mid = _mlbam_text(row.get("MLBAM ID")) if row is not None and hasattr(row, "get") else ""
+    if not mid:
+        return _is_player_rostered(context, add_name)
+    ids, names = _rostered_mlbam_split(context)
+    if mid in ids:
+        return True
+    return bool(_player_identity_keys(add_name) & names)
+
+
 def _player_entry_from_name(
     player_name: str,
     *,
     team_name: str,
     stats_pool: pd.DataFrame | None = None,
+    row: pd.Series | None = None,
 ) -> dict[str, Any]:
     from fantasy_league_context import _normalize_player_entry
 
-    row = _row_for_player_name(stats_pool, player_name) if stats_pool is not None else None
+    if row is None:
+        row = _row_for_player_name(stats_pool, player_name) if stats_pool is not None else None
     if row is not None:
         return _normalize_player_entry(row.to_dict(), team_name=team_name)
     return _normalize_player_entry({"fullName": player_name, "Player": player_name}, team_name=team_name)
@@ -2177,7 +2212,8 @@ def apply_waiver_move_pairs(
         if add_name == drop_name:
             result["errors"].append(f"Add and drop cannot be the same player: {add_name}")
             continue
-        if _is_player_rostered(working_context, add_name):
+        add_row = _free_agent_row(working_context, stats_pool, add_name)
+        if _add_is_rostered(working_context, add_name, add_row):
             result["errors"].append(f"{add_name} is already rostered.")
             continue
         if _is_pitcher_add_blocked(working_context, add_name, stats_pool):
@@ -2189,7 +2225,7 @@ def apply_waiver_move_pairs(
             if drop_idx is None:
                 result["errors"].append(f"{drop_name} is not on your roster.")
                 continue
-        new_player = _player_entry_from_name(add_name, team_name=my_team, stats_pool=stats_pool)
+        new_player = _player_entry_from_name(add_name, team_name=my_team, stats_pool=stats_pool, row=add_row)
         if drop_idx is not None:
             players.pop(drop_idx)
         players.append(new_player)

@@ -414,8 +414,8 @@ def attach_pool_eligibility(pool: Any, season: int, **kwargs: Any) -> Any:
 # Every page asks "where can this player play?" through ``player_positions``. It reads the rule above (``Eligible
 # Positions``) plus the player's primary position. Market position lists (``FantasyPros Position``, ``ADP Position``)
 # are a different rule and are never read. Rows saved before the rule existed (no ``Eligible Positions`` key at all)
-# keep their saved primary position. An empty list means eligibility is unavailable: the player can fill only UTIL
-# and pages show "Unavailable" rather than a guessed position.
+# keep their saved primary position. An empty list means eligibility is unavailable: the player has no basis for
+# any lineup slot (UTIL included; he can be benched) and pages show "Unavailable" rather than a guessed position.
 
 UNAVAILABLE_LABEL = "Unavailable"
 SOURCE_COL = "Eligibility Source"
@@ -491,14 +491,15 @@ def positions_column(df: Any) -> Any:
 def can_play(tokens: Any, position: Any) -> bool:
     """True when a player with ``tokens`` (from ``player_positions``) can fill ``position``.
 
-    UTIL / DH take any hitter, including a player whose eligibility is unavailable; P takes pitchers; OF takes OF;
-    every other position needs that exact position.
+    UTIL / DH take any hitter with a known hitting position (DH included); a player whose eligibility is unavailable
+    has no basis for any lineup slot and can only be benched. P takes pitchers; OF takes OF; every other position
+    needs that exact position.
     """
     slot = str(position or "").strip().upper()
     slot = {"LF": "OF", "CF": "OF", "RF": "OF", "SP": "P", "RP": "P"}.get(slot, slot)
     toks = [normalize_position(t) for t in (tokens or [])]
     if slot in ("UTIL", "DH"):
-        return not toks or any(t != "P" for t in toks)
+        return any(t != "P" for t in toks)
     if slot in ("BN", "BENCH", "IL"):
         return True
     if slot == "MI":
@@ -590,6 +591,112 @@ def _lahman_career_primary(base_dir: str) -> dict[str, str]:
     return {str(p): str(pos) for p, pos in zip(games["playerID"], games["POS"])}
 
 
+# Lahman team codes -> the abbreviations market lists use, and market aliases -> one spelling. Used only to tell apart
+# two recent hitters who share a name (the Dodgers' and the Athletics' Max Muncy).
+_LAHMAN_TEAM_ABBR = {"CHA": "CWS", "CHN": "CHC", "KCA": "KC", "LAN": "LAD", "NYA": "NYY", "NYN": "NYM", "SDN": "SD",
+                     "SFN": "SF", "SLN": "STL", "TBA": "TB", "WAS": "WSH", "OAK": "ATH", "FLO": "MIA", "ANA": "LAA",
+                     "CAL": "LAA", "MON": "WSH"}
+_MARKET_TEAM_ALIASES = {"AZ": "ARI", "CHW": "CWS", "KCR": "KC", "SDP": "SD", "SFG": "SF", "TBR": "TB", "WSN": "WSH",
+                        "WAS": "WSH", "OAK": "ATH", "LV": "ATH", "FA": ""}
+
+
+def normalize_team_abbr(raw: Any) -> str:
+    text = str(raw or "").strip().upper()
+    if not text or text in ("NAN", "NONE"):
+        return ""
+    return _MARKET_TEAM_ALIASES.get(text, _LAHMAN_TEAM_ABBR.get(text, text))
+
+
+@functools.lru_cache(maxsize=2)
+def _lahman_season_teams(season: int, base_dir: str) -> dict[str, frozenset[str]]:
+    """Lahman playerID -> the team abbreviations he batted for in ``season``."""
+    import os
+
+    import pandas as pd
+
+    path = os.path.join(base_dir, "Batting.csv")
+    if not os.path.exists(path):
+        return {}
+    bat = pd.read_csv(path, usecols=["playerID", "yearID", "teamID"], low_memory=False)
+    bat = bat[pd.to_numeric(bat["yearID"], errors="coerce") == int(season)]
+    out: dict[str, set[str]] = {}
+    for p in bat.itertuples(index=False):
+        out.setdefault(str(p.playerID), set()).add(normalize_team_abbr(p.teamID))
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def _link_market_name(name: str, team: str, name_keys: dict[str, tuple[str, ...]], season_teams: dict) -> str:
+    """The one Lahman hitter a market row names: a unique name, or a shared name settled by last season's team."""
+    from player_name_normalization import normalize_player_name_for_merge
+
+    ids = (name_keys or {}).get(normalize_player_name_for_merge(name)) or ()
+    if len(ids) == 1:
+        return ids[0]
+    team = normalize_team_abbr(team)
+    if len(ids) > 1 and team:
+        hits = [pid for pid in ids if team in (season_teams.get(pid) or ())]
+        if len(hits) == 1:
+            return hits[0]
+    return ""
+
+
+def market_rows_eligibility(
+    names: Any,
+    teams: Any = None,
+    *,
+    season: int | None = None,
+    current: dict[int, dict[str, Any]] | None = None,
+    name_keys: dict[str, tuple[str, ...]] | None = None,
+    career_primary: dict[str, str] | None = None,
+    base_dir: str = "",
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """One record per market row (same order as ``names``), like ``market_player_eligibility`` but a shared name is
+    settled by the row's MLB team when exactly one of the recent hitters with that name played for it last season."""
+    import os
+
+    base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
+    if season is None:
+        latest = _lahman_latest_season(base_dir)
+        season = latest + 1 if latest else 0
+    season = int(season or 0)
+    if current is None:
+        current = current_season_fielding(season) if season else {}
+    if name_keys is None:
+        try:
+            name_keys = _lahman_recent_hitter_keys(season - 1, base_dir)
+        except Exception:
+            name_keys = {}
+    try:
+        season_teams = _lahman_season_teams(season - 1, base_dir)
+    except Exception:
+        season_teams = {}
+    names = [str(n or "").strip() for n in (names or [])]
+    teams = list(teams) if teams is not None else [""] * len(names)
+    linked = [_link_market_name(n, t, name_keys or {}, season_teams) for n, t in zip(names, teams)]
+    by_name = market_player_eligibility(names, season=season, current=current, name_keys=name_keys,
+                                        career_primary=career_primary, base_dir=base_dir, **kwargs)
+    pending = sorted({pid for pid, n in zip(linked, names) if pid and not (by_name.get(n) or {}).get("lahman_id")})
+    extra: dict[str, dict[str, Any]] = {}
+    if pending:
+        if career_primary is None:
+            try:
+                career_primary = _lahman_career_primary(base_dir)
+            except Exception:
+                career_primary = {}
+        extra = lahman_player_eligibility(season, pending, current=current or {},
+                                          fallback_primary={p: (career_primary or {}).get(p) or "DH" for p in pending},
+                                          base_dir=base_dir, **kwargs)
+    out: list[dict[str, Any]] = []
+    for name, pid in zip(names, linked):
+        rec = by_name.get(name) or {}
+        if pid and not rec.get("lahman_id") and pid in extra:
+            rec = dict(extra[pid])
+            rec["lahman_id"] = pid
+        out.append(dict(rec))
+    return out
+
+
 def market_player_eligibility(
     names: Any,
     *,
@@ -660,19 +767,27 @@ def market_player_eligibility(
     return out
 
 
+MARKET_TEAM_COLS = ("FantasyPros Team", "MLB Team", "TEAM", "Team")
+LAHMAN_ID_COL = "Lahman ID"
+
+
 def attach_market_eligibility(df: Any, *, name_col: str = "fullName", **kwargs: Any) -> Any:
-    """Give a market-only pool the canonical ``Eligible Positions``, ``Primary Position``, ``MLBAM ID`` and
-    ``Eligibility Source``. Unresolved players get empty positions and source "unavailable"."""
+    """Give a market-only pool the canonical ``Eligible Positions``, ``Primary Position``, ``MLBAM ID``,
+    ``Eligibility Source`` and ``Lahman ID`` (the projection pool's playerID; "" when the row is not linked).
+    Unresolved players get empty positions and source "unavailable"."""
     if df is None or getattr(df, "empty", True) or name_col not in df.columns:
         return df
     out = df.copy()
-    info = market_player_eligibility(list(out[name_col].astype(str)), **kwargs)
+    team_col = next((c for c in MARKET_TEAM_COLS if c in out.columns), "")
+    teams = list(out[team_col]) if team_col else None
+    rows = market_rows_eligibility(list(out[name_col].astype(str)), teams, **kwargs)
     elig: list[str] = []
     prim: list[str] = []
     mlbam: list[Any] = []
     source: list[str] = []
-    for name in out[name_col].astype(str):
-        rec = info.get(name.strip()) or {}
+    lahman: list[str] = []
+    for name, rec in zip(out[name_col].astype(str), rows):
+        lahman.append(str(rec.get("lahman_id") or ""))
         positions = rec.get("positions") or set()
         if "shohei ohtani" in name.lower():
             # Same two-way rule as the projection pool.
@@ -687,6 +802,7 @@ def attach_market_eligibility(df: Any, *, name_col: str = "fullName", **kwargs: 
     out["Primary Position"] = prim
     out["MLBAM ID"] = mlbam
     out[SOURCE_COL] = source
+    out[LAHMAN_ID_COL] = lahman
     return out
 
 

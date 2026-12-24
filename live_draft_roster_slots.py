@@ -263,13 +263,12 @@ def _split_position_tokens(primary_val: Any) -> list[str]:
 def _player_position_tokens(row: pd.Series) -> list[str]:
     # Phase 2: a row that carries the games-played rule (``Eligible Positions``) is eligible exactly there (plus its
     # primary position); the market lists are a different rule and are not added on top. No positions at all means
-    # eligibility is unavailable: UTIL only (["DH"]), never a guessed position.
+    # eligibility is unavailable: no lineup slot (bench only), never a guessed position or an assumed UTIL.
     if "Eligible Positions" in getattr(row, "index", ()):
         from fantasy_position_eligibility import player_positions
 
         canonical = [_normalize_pos_token(t) for t in player_positions(row)]
-        canonical = [t for t in dict.fromkeys(canonical) if t and t != "UTIL"]
-        return canonical or ["DH"]
+        return [t for t in dict.fromkeys(canonical) if t and t != "UTIL"]
     tokens: list[str] = []
     # Fast market / compact pools often leave Primary Position as UTIL while ADP /
     # FantasyPros still carry real eligibility — consult those before defaulting.
@@ -299,8 +298,9 @@ _PITCHER_TOKENS = ("P", "SP", "RP")
 
 def _util_eligible(pos_tokens: list[str]) -> bool:
     """UTIL/DH takes any hitter. A pitcher token only disqualifies pitcher-only rows —
-    two-way players (``DH/UTIL/P``) are hitters too and must stay eligible."""
-    return not pos_tokens or any(p not in _PITCHER_TOKENS for p in pos_tokens)
+    two-way players (``DH/UTIL/P``) are hitters too and must stay eligible. No tokens (eligibility unavailable)
+    is no basis for UTIL."""
+    return any(p not in _PITCHER_TOKENS for p in pos_tokens)
 
 
 def _eligible_for_draft_slot(pos_tokens: list[str], position_code: str) -> bool:

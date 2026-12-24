@@ -424,14 +424,32 @@ def build_ownership_map(context: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 continue
             # Index under folded key so accent variants always hit the same owner.
             folded_key = normalize_player_key(player_name) or player_key.lower()
-            ownership[folded_key] = {
+            record = {
                 "player_key": folded_key,
                 "player_name": player_name,
                 "player_id": str(player.get("player_id") or player.get("mlbam_id") or "").strip(),
                 "owner_team": owner_team,
                 "is_user_team": is_user_team,
             }
+            previous = ownership.get(folded_key)
+            if isinstance(previous, dict) and previous.get("owner_team") != owner_team:
+                # Two rostered players share this name (the two Max Muncys): the name alone cannot say who owns
+                # "Max Muncy". Keep every owner; ID keys below say which player is whose.
+                record["shared_name"] = True
+                record["owner_teams"] = sorted(set(previous.get("owner_teams") or [previous.get("owner_team")]) | {owner_team})
+            ownership[folded_key] = record
+            # Identity keys: the same record under the player's IDs, so a lookup by ID never hits a namesake.
+            pid = str(player.get("player_id") or "").strip()
+            mid = str(player.get("mlbam_id") or "").strip()
+            if pid:
+                ownership[f"id:{pid}"] = {**record, "shared_name": False}
+            if mid and mid.lower() not in ("nan", "none"):
+                ownership[f"mlbam:{mid}"] = {**record, "shared_name": False}
     return ownership
+
+
+def ownership_keys_are_identity(key: str) -> bool:
+    return str(key or "").startswith(("id:", "mlbam:"))
 
 
 def league_context_roster_dataframe(context: dict[str, Any]) -> pd.DataFrame:

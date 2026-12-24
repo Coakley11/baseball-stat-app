@@ -82,3 +82,52 @@ def drafted_pool_mask(pool: pd.DataFrame, board: list[Any] | None, extra_ids: se
     if keys is not None and by_key:
         mask |= keys.isin(by_key)
     return mask
+
+
+_LABEL_TEAM_COLS = ("MLB Team", "FantasyPros Team", "Team")
+
+
+def candidate_labels(pool: pd.DataFrame) -> pd.Series:
+    """Display label per pool row for name pickers: the name, or "Name (Team)" when another row shares the name, so
+    each choice is one player (the Dodgers' and the Athletics' Max Muncy). Aligned with ``pool.index``."""
+    if pool is None or getattr(pool, "empty", True):
+        return pd.Series([], dtype=object)
+    name_col = "fullName" if "fullName" in pool.columns else ("Player" if "Player" in pool.columns else None)
+    if name_col is None:
+        return pd.Series([""] * len(pool), index=pool.index, dtype=object)
+    names = pool[name_col].fillna("").astype(str).str.strip()
+    dup = names.duplicated(keep=False) & names.ne("")
+    if not dup.any():
+        return names
+    team_col = next((c for c in _LABEL_TEAM_COLS if c in pool.columns), None)
+    teams = pool[team_col].fillna("").astype(str).str.strip() if team_col else pd.Series("", index=pool.index)
+    ids = pool["playerID"].astype(str).str.strip() if "playerID" in pool.columns else pd.Series("", index=pool.index)
+    labels = names.copy()
+    for idx in names.index[dup]:
+        team = teams.at[idx]
+        if team and team.lower() != "nan":
+            labels.at[idx] = f"{names.at[idx]} ({team})"
+    # Still not unique (no team, or the same team): add the ID.
+    still = labels.duplicated(keep=False) & dup
+    for idx in labels.index[still]:
+        labels.at[idx] = f"{labels.at[idx]} · {ids.at[idx]}"
+    return labels
+
+
+def resolve_candidate_label(pool: pd.DataFrame, label: Any) -> tuple[str, str]:
+    """(player name, playerID) for a label from ``candidate_labels`` (or a plain name). ("", "") when unknown."""
+    text = str(label or "").strip()
+    if not text or pool is None or getattr(pool, "empty", True):
+        return text, ""
+    name_col = "fullName" if "fullName" in pool.columns else ("Player" if "Player" in pool.columns else None)
+    if name_col is None:
+        return text, ""
+    labels = candidate_labels(pool)
+    hit = labels.index[labels.eq(text)]
+    if len(hit) == 0:
+        hit = pool.index[pool[name_col].fillna("").astype(str).str.strip().eq(text)]
+    if len(hit) == 0:
+        return text, ""
+    row = pool.loc[hit[0]]
+    pid = str(row.get("playerID") or row.get("player_id") or "").strip() if hasattr(row, "get") else ""
+    return str(row.get(name_col) or text).strip(), pid

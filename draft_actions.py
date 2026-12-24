@@ -1165,6 +1165,7 @@ def _draft_live(
     player_name: str,
     *,
     source: str,
+    player_id: str | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "ok": False,
@@ -1311,7 +1312,15 @@ def _draft_live(
     except (TypeError, ValueError):
         pass
 
-    player_row = _find_live_player_row(session, player_name)
+    # Identity first: the chosen row's ID decides which player is drafted when two available players share a name
+    # (the Dodgers' and the Athletics' Max Muncy). The name lookup is the fallback for callers without an ID.
+    player_row = None
+    if str(player_id or "").strip():
+        by_id = _find_live_player_by_id(session, str(player_id).strip())
+        if by_id and str(by_id.get("fullName") or by_id.get("Player") or "").strip().lower() == player_name.strip().lower():
+            player_row = by_id
+    if not player_row:
+        player_row = _find_live_player_row(session, player_name)
     if not player_row:
         session.pop("_live_draft_manual_pick_in_flight", None)
         result["error"] = "player_not_available"
@@ -1480,6 +1489,7 @@ def draft_player(
     *,
     source: str = "draft_room",
     st_obj: Any = None,
+    player_id: str | None = None,
 ) -> dict[str, Any]:
     """
     Unified draft action. Drafts only when it is the user's pick.
@@ -1521,9 +1531,9 @@ def draft_player(
             from live_draft_perf import PHASE_DRAFT_PICK, live_draft_perf_action
 
             with live_draft_perf_action(session, "draft_player", phase=PHASE_DRAFT_PICK):
-                result = _draft_live(session, name, source=src)
+                result = _draft_live(session, name, source=src, player_id=player_id)
         except ImportError:
-            result = _draft_live(session, name, source=src)
+            result = _draft_live(session, name, source=src, player_id=player_id)
     else:
         result = _draft_simulator(session, name, source=src)
 

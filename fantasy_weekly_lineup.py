@@ -105,10 +105,11 @@ def position_tokens_from_row(row: pd.Series | dict[str, Any]) -> list[str]:
     except TypeError:
         has_rule = False
     if has_rule:
-        # Phase 2: the one games-played reader (eligible positions plus primary); UTIL only when unavailable.
+        # Phase 2: the one games-played reader (eligible positions plus primary). Unavailable eligibility is no basis
+        # for any slot, UTIL included.
         from fantasy_position_eligibility import player_positions
 
-        return player_positions(row) or ["DH"]
+        return player_positions(row)
     for col in ("Eligible Positions", "Primary Position", "Position", "Eligibility", "Positions"):
         tokens.extend(_split_positions(getter(col)))
     tokens = list(dict.fromkeys(t for t in tokens if t))
@@ -667,8 +668,15 @@ def _record_period_lineup_snapshot(
     from fantasy_league_context import build_ownership_map, normalize_player_key
 
     # Rebuilt from league_rosters so a drop or trade since the page loaded is seen.
+    def _owner_for_team(v: dict[str, Any]) -> str:
+        # A name two rostered players share (the two Max Muncys) belongs to this team when either is on it.
+        owners = [str(t or "") for t in (v.get("owner_teams") or [])] if v.get("shared_name") else []
+        if any(o.strip().lower() == str(team).strip().lower() for o in owners):
+            return str(team)
+        return str(v.get("owner_team") or "")
+
     owner_of = {
-        str(k): str((v or {}).get("owner_team") or "")
+        str(k): _owner_for_team(v)
         for k, v in build_ownership_map(context).items()
         if isinstance(v, dict)
     }
