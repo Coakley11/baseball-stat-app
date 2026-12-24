@@ -2116,16 +2116,24 @@ def save_simulator_league_context(
             active_draft_id = str(session.get(ACTIVE_DRAFT_ARCHIVE_KEY) or "").strip()
             resolved_draft_id = session_library_id if session_library_id and session_library_id != active_draft_id else None
         else:
-            resolved_draft_id = str(resolve_simulator_library_draft_id(session) or "").strip() or None
+            # This board's own saved draft only (set by its first save, or by resuming that mock; cleared on reset).
+            # The active league is no longer assumed: a new board saved with Set Active is a new league.
+            _own = str(session.get(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY) or "").strip()
+            resolved_draft_id = _own if _own and get_draft_archive(session, _own) else None
     else:
         resolved_draft_id = str(draft_id or "").strip() or None
-    resolved_draft_id, league_context_id, _fp = resolve_canonical_save_ids(
-        session,
+    # League identity decides whether a save updates an existing league, never matching picks (Owner QA 2026-12-23): two
+    # separate drafts with the same picks stay two leagues. The fingerprint is still recorded with the league.
+    _fp = compute_save_draft_fingerprint(
         league_rosters=league_rosters,
         config=cfg,
         fantasy_format=str(cfg.get("fantasy_format") or cfg.get("scoring_type") or ""),
-        draft_id=resolved_draft_id,
     )
+    league_context_id = None
+    if resolved_draft_id:
+        _own_entry = get_draft_archive(session, resolved_draft_id)
+        _linked = str((_own_entry or {}).get("league_context_id") or "").strip()
+        league_context_id = _linked if _linked and not is_ephemeral_league_context_id(_linked) else context_id_for_archive(resolved_draft_id)
     if resolved_draft_id:
         _existing = get_draft_archive(session, resolved_draft_id)
         if isinstance(_existing, dict) and str(_existing.get("draft_type") or "") == "live_draft_room":
@@ -2147,8 +2155,9 @@ def save_simulator_league_context(
         team_name=my_team,
         draft_name=label,
         config=cfg,
-        draft_id=resolved_draft_id,
+        draft_id=resolved_draft_id or uuid.uuid4().hex[:12],  # a new draft gets its own id
         league_rosters=league_rosters,
+        fixed_draft_id=True,
     )
     draft_id = str(entry.get("draft_id") or "")
     session[SIMULATOR_SESSION_LIBRARY_DRAFT_KEY] = draft_id

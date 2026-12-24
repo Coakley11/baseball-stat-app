@@ -327,7 +327,10 @@ def save_simulator_team_archive(
     config: dict[str, Any] | None = None,
     draft_id: str | None = None,
     league_rosters: dict[str, dict[str, Any]] | None = None,
+    fixed_draft_id: bool = False,
 ) -> dict[str, Any]:
+    """``fixed_draft_id``: the caller decided which draft this is (its own id, or a new one); never re-point it at
+    another entry because the picks match (Owner QA 2026-12-23: league identity, not matching picks)."""
     cfg = dict(config or session.get("draft_shared_settings") or {})
     picks = _board_rows_for_team(board_df, team_name)
     players = [dict(p) for p in picks if str(p.get("Player") or p.get("fullName") or "").strip()]
@@ -343,6 +346,7 @@ def save_simulator_team_archive(
         draft_board_rows=board_df.to_dict(orient="records") if board_df is not None else [],
         draft_id=draft_id,
         league_rosters=league_rosters,
+        fixed_draft_id=fixed_draft_id,
     )
 
 

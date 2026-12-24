@@ -55,7 +55,12 @@ class ResaveTests(unittest.TestCase):
                 ctx_id = self._save(session)["league_context_id"]
                 self._enrich(session, ctx_id)
                 again = self._save(session, save_only=save_only)
-                self.assertEqual(again["league_context_id"], ctx_id, "the same league, not a copy")
+                if save_only:
+                    # "Save as Mock Draft" on the active league's own board keeps a separate copy and never changes the
+                    # active league (league identity, not matching picks, decides).
+                    self.assertNotEqual(again["league_context_id"], ctx_id)
+                else:
+                    self.assertEqual(again["league_context_id"], ctx_id, "the same league, not a copy")
                 stored = _stored(session, ctx_id)
                 self.assertEqual(stored["official_settings"]["version"], 2)
                 self.assertEqual(stored["official_settings_history"], [{"version": 2, "by": "owner"}])
@@ -93,6 +98,32 @@ class ResaveTests(unittest.TestCase):
     def test_a_first_save_is_unchanged(self) -> None:
         fresh = {"league_context_id": "x", "metadata": {}}
         self.assertIs(merge_resaved_league_context(None, fresh), fresh)
+
+
+class LeagueIdentityDecidesTests(unittest.TestCase):
+    def test_two_separate_drafts_with_identical_picks_stay_two_leagues(self) -> None:
+        from fantasy_league_context import SIMULATOR_SESSION_LIBRARY_DRAFT_KEY
+
+        session = _session()
+        _e1, c1 = save_simulator_league_context(session, _board(), my_team_name="Joe", draft_name="League One")
+        session.pop(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY, None)  # a new board (Reset / start a new draft)
+        _e2, c2 = save_simulator_league_context(session, _board(), my_team_name="Joe", draft_name="League Two")
+        self.assertNotEqual(c1["league_context_id"], c2["league_context_id"])
+        self.assertEqual(_stored(session, c1["league_context_id"])["league_name"], "League One")
+        self.assertEqual(_stored(session, c2["league_context_id"])["league_name"], "League Two")
+
+    def test_a_new_board_saved_with_set_active_does_not_overwrite_the_active_league(self) -> None:
+        from draft_archive_state import ACTIVE_DRAFT_ARCHIVE_KEY
+        from fantasy_league_context import SIMULATOR_SESSION_LIBRARY_DRAFT_KEY
+
+        session = _session()
+        e1, c1 = save_simulator_league_context(session, _board(), my_team_name="Joe", draft_name="Active One")
+        session[ACTIVE_DRAFT_ARCHIVE_KEY] = e1["draft_id"]
+        session.pop(SIMULATOR_SESSION_LIBRARY_DRAFT_KEY, None)
+        _e2, c2 = save_simulator_league_context(session, _board(rename="Someone Else"), my_team_name="Joe",
+                                                draft_name="Another One")
+        self.assertNotEqual(c1["league_context_id"], c2["league_context_id"])
+        self.assertEqual(_stored(session, c1["league_context_id"])["league_name"], "Active One")
 
 
 if __name__ == "__main__":
