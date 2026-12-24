@@ -82,6 +82,25 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(li.accent_for(ctx), li.accent_for(dict(ctx)))
 
 
+class PageLineTests(unittest.TestCase):
+    def test_league_pages_render_the_line_only_for_the_active_league(self) -> None:
+        import fantasy_context_source as fcs
+
+        st = mock.MagicMock()
+        ident = {"name": "Converted Simulator", "kind_label": "Private Practice League", "my_team": "Joe",
+                 "accent": {"hex": "#B3261E"}}
+        with mock.patch.object(fcs, "resolve_fantasy_context_source", return_value=mock.MagicMock(kind=fcs.SOURCE_ACTIVE_DRAFT)), \
+                mock.patch.object(fcs, "active_league_identity", return_value=ident):
+            self.assertTrue(li.render_active_league_identity(st, {}))
+        html_out = st.markdown.call_args.args[0]
+        for part in ("Converted Simulator", "Private Practice League", "My team: Joe", "#B3261E"):
+            self.assertIn(part, html_out)
+        st2 = mock.MagicMock()
+        with mock.patch.object(fcs, "resolve_fantasy_context_source", return_value=mock.MagicMock(kind=fcs.SOURCE_SIMULATOR_BOARD)):
+            self.assertFalse(li.render_active_league_identity(st2, {}))
+        st2.markdown.assert_not_called()
+
+
 class StoredColorTests(unittest.TestCase):
     def test_a_saved_league_stores_its_color_and_keeps_it_on_later_saves(self) -> None:
         import pandas as pd

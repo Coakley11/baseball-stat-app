@@ -22661,6 +22661,12 @@ elif active_page == DRAFT_LAB_PAGE:
     import draft_tools
 
     render_draft_page_head("🧪 Draft Lab / Simulation", draft_tools.purpose(active_page))
+    try:
+        from league_identity import render_active_league_identity
+
+        render_active_league_identity(st, st.session_state)  # Owner QA 1.7: league · type · my team
+    except ImportError:
+        pass
     render_page_guide(active_page)
     # E2: Draft Lab runs and results are Pro (enforced only when the switch is on). A locked page shows
     # the standard lock; stored results are kept, never cleared (Free code reads them).
@@ -31279,6 +31285,12 @@ elif active_page == "Saved Draft Library":
     import draft_tools
 
     render_draft_page_head("📁 Saved Draft Library", draft_tools.purpose(active_page))
+    try:
+        from league_identity import render_active_league_identity
+
+        render_active_league_identity(st, st.session_state)  # Owner QA 1.7: league · type · my team
+    except ImportError:
+        pass
     render_page_guide(active_page)
     draft_tools.render_draft_tool_nav(st, active_page, _u1_nav_cb)
     apply_pending_page_transfer(active_page)
@@ -31318,6 +31330,12 @@ elif active_page == "Fantasy Standings Tracker":
 
     u1.page_head(st, "📊 League Standings", "Where your team stands, what's working, and what to do next.",
                  feature="Fantasy Standings Tracker")
+    try:
+        from league_identity import render_active_league_identity
+
+        render_active_league_identity(st, st.session_state)  # Owner QA 1.7: league · type · my team
+    except ImportError:
+        pass
     render_page_guide(active_page)
     apply_pending_page_transfer(active_page)
     _prepare_and_show_draft_shared_settings(
@@ -31917,6 +31935,12 @@ elif active_page == "Fantasy Lineup Assistant":
         (f"{_lineup_team_hdr}: " if _lineup_team_hdr else "") + "set this week's starters, or build and check a trade.",
         feature="Fantasy Lineup Assistant",
     )
+    try:
+        from league_identity import render_active_league_identity
+
+        render_active_league_identity(st, st.session_state)  # Owner QA 1.7: league · type · my team
+    except ImportError:
+        pass
     render_page_guide(active_page)
     apply_pending_page_transfer(active_page)
     _prepare_and_show_draft_shared_settings(
@@ -32253,6 +32277,12 @@ elif active_page == "Waiver Wire / Add-Drop Center":
     import ui_hierarchy as u1
 
     u1.page_head(st, "🔄 Waiver Wire", "Who to pick up for your team, and why.", feature="Waiver Wire / Add-Drop Center")
+    try:
+        from league_identity import render_active_league_identity
+
+        render_active_league_identity(st, st.session_state)  # Owner QA 1.7: league · type · my team
+    except ImportError:
+        pass
     render_page_guide(active_page)
     apply_pending_page_transfer(active_page)
     _waiver_hitter_stats = st.session_state.get("_fantasy_current_hitter_stats", pd.DataFrame())

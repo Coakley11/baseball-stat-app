@@ -110,3 +110,20 @@ def identity_html(identity: Mapping[str, Any]) -> str:
         f'<span style="font-weight:700;color:{accent}">{html.escape(str(identity.get("name") or ""))}</span>'
         f'<span style="color:#475569"> · {html.escape(rest)}</span></div>'
     )
+
+
+def render_active_league_identity(st: Any, session: Any) -> bool:
+    """The Active League's identity line under a page title (Owner QA 1.7). Shown only while the page is using the
+    saved Active League; a temporary Simulator board or a running Live Draft has its own label instead."""
+    try:
+        from fantasy_context_source import SOURCE_ACTIVE_DRAFT, active_league_identity, resolve_fantasy_context_source
+
+        if resolve_fantasy_context_source(session).kind != SOURCE_ACTIVE_DRAFT:
+            return False
+        ident = active_league_identity(session)
+    except Exception:
+        return False
+    if not ident:
+        return False
+    st.markdown(identity_html(ident), unsafe_allow_html=True)
+    return True
