@@ -119,8 +119,23 @@ def render_period_finalize_panel(st: Any, session: dict[str, Any], context: dict
             f"Score {', '.join(missing)} as zero for {label} (no lineup was set)",
             key=f"season_zero_missing_{number}",
         )
+    # Phase 3.4/3.7: starters not eligible at their slot, with unknown eligibility, or dropped/traded since the lineup
+    # was saved are listed; the commissioner fixes the lineup or confirms scoring it as saved.
+    flags_ok = True
+    flags = []
+    try:
+        from fantasy_season_results import flagged_starters
+
+        flags = flagged_starters(context, number)
+    except Exception:
+        flags = []
+    if flags:
+        st.warning("Check these starters: " + "; ".join(
+            f"{f['team']}: {f['player_name']} at {f['slot']} ({f['reason']})" for f in flags))
+        flags_ok = st.checkbox(f"Score {label} with these lineups as saved", key=f"season_accept_flags_{number}")
     confirm = st.checkbox(f"I understand {label} becomes final and will never change", key=f"season_confirm_{number}")
-    if st.button(f"Finalize {label}", key=f"season_finalize_{number}", type="primary", disabled=not (confirm and zero_ok), icon=_icons.ACCEPT):
+    if st.button(f"Finalize {label}", key=f"season_finalize_{number}", type="primary",
+                 disabled=not (confirm and zero_ok and flags_ok), icon=_icons.ACCEPT):
         try:
             from fantasy_team_control import current_user_id
 
@@ -130,6 +145,7 @@ def render_period_finalize_panel(st: Any, session: dict[str, Any], context: dict
         ok, err, _res = finalize_period(
             context, number, stats_df=stats, actor=actor, is_commissioner=True,
             score_missing_lineups_as_zero=bool(missing and zero_ok),
+            accept_flagged_starters=bool(flags and flags_ok),
         )
         if not ok:
             st.error(err)

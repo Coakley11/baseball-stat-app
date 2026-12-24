@@ -4,6 +4,7 @@ traded starters are flagged at finalize."""
 from __future__ import annotations
 
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -94,6 +95,42 @@ class LockingTests(unittest.TestCase):
         self.assertEqual(res["teams"]["A"]["totals"]["HR"], 4.0)
         corr = get_period(self.ctx, 1)["corrections"][-1]
         self.assertEqual((corr["reason"], corr["previous_result"]["teams"]["A"]["totals"]["HR"]), ("MLB scoring change", 3.0))
+
+
+class FinalizePanelConfirmsFlaggedStartersTests(unittest.TestCase):
+    """The finalize panel lists flagged starters and offers the confirmation the ledger requires (browser QA found the
+    panel offered none, so such a week could not be finalized from the app)."""
+
+    def test_flagged_starter_is_listed_and_confirming_finalizes(self):
+        import fantasy_season_results_ui as ui
+
+        ctx = _league()
+        for team, assign in (("A", {"OF": "Aaron Judge", "C": "Cal Raleigh"}), ("B", {"OF": "Juan Soto", "C": "Adley Rutschman"})):
+            self.assertTrue(save_period_lineup(ctx, number=1, team=team, snapshot=_snap(team, assign), actor=OWNER, now=BEFORE)[0])
+        ctx["league_rosters"]["A"]["players"] = [{"player_name": "Cal Raleigh"}]          # Judge traded away
+        ctx["league_rosters"]["B"]["players"].append({"player_name": "Aaron Judge"})
+        period = get_period(ctx, 1)
+        session = {ui._STATS_CACHE_KEY: {f"{period['start']}|{period['end']}": W1}, "_season_preview_1": True}
+
+        class _St:
+            def __init__(self):
+                self.calls = []
+
+            def __getattr__(self, name):
+                def _record(*args, **kwargs):
+                    self.calls.append((name, args[0] if args else kwargs.get("label")))
+                    return True if name in ("checkbox", "button") and "Load" not in str(args[0] if args else "") else None
+                return _record
+
+        st = _St()
+        with unittest.mock.patch("fantasy_league_context.upsert_league_context"), \
+                unittest.mock.patch("fantasy_shared_league_store.push_season_ledger_to_shared"):
+            ui.render_period_finalize_panel(st, session, ctx, 1, is_commissioner=True)
+        warnings = [str(a) for n, a in st.calls if n == "warning"]
+        self.assertTrue(any("Aaron Judge at OF (no longer on this team's roster" in w for w in warnings), warnings)
+        self.assertIn(("checkbox", "Score Week 1 with these lineups as saved"), st.calls)
+        self.assertTrue(str(get_period(ctx, 1).get("finalized_at") or ""))
+        self.assertEqual(get_period(ctx, 1)["result"]["flagged_starters"][0]["player_name"], "Aaron Judge")
 
 
 if __name__ == "__main__":
