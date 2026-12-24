@@ -129,5 +129,42 @@ class StoredColorTests(unittest.TestCase):
         self.assertIn(li.PALETTE["red"]["hex"], html_out)
 
 
+class SharedLeagueColorTests(unittest.TestCase):
+    def test_the_shared_document_carries_the_league_color_to_every_member(self) -> None:
+        from fantasy_shared_league_store import merge_shared_into_context
+
+        member_copy = {"league_context_id": "c", "accent_color": "green", "metadata": {}, "league_rosters": {}}
+        merged = merge_shared_into_context(member_copy, {"league_id": "L", "accent_color": "purple", "revision": 2})
+        self.assertEqual(merged["accent_color"], "purple", "the league's color, not the member's local one")
+
+    def test_an_unknown_color_in_the_document_is_ignored(self) -> None:
+        from fantasy_shared_league_store import merge_shared_into_context
+
+        merged = merge_shared_into_context({"league_context_id": "c", "accent_color": "green", "metadata": {}},
+                                           {"league_id": "L", "accent_color": "#ff00ff", "revision": 2})
+        self.assertEqual(merged["accent_color"], "green")
+
+
+class DraftingHeaderTests(unittest.TestCase):
+    def test_simulator_header_names_the_board_and_the_active_league_separately(self) -> None:
+        import fantasy_context_source as fcs
+
+        st = mock.MagicMock()
+        ident = {"name": "Converted Simulator", "kind_label": "Private Practice League", "my_team": "Joe", "accent": {"hex": "#B3261E"}}
+        with mock.patch.object(fcs, "active_league_identity", return_value=ident):
+            li.render_drafting_context_header(st, {}, kind="simulator")
+        out = st.markdown.call_args.args[0]
+        for part in ("Current Simulator Board", "not a saved league", "Active league", "Converted Simulator", "#B3261E"):
+            self.assertIn(part, out)
+
+    def test_live_header_names_the_room(self) -> None:
+        import fantasy_context_source as fcs
+
+        st = mock.MagicMock()
+        with mock.patch.object(fcs, "active_league_identity", return_value={}):
+            li.render_drafting_context_header(st, {"live_draft_room": {"config": {"league_name": "Friday Draft"}}}, kind="live")
+        self.assertIn("Live Draft Room — Friday Draft", st.markdown.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

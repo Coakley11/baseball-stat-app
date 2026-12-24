@@ -127,3 +127,32 @@ def render_active_league_identity(st: Any, session: Any) -> bool:
         return False
     st.markdown(identity_html(ident), unsafe_allow_html=True)
     return True
+
+
+def render_drafting_context_header(st: Any, session: Any, *, kind: str) -> None:
+    """Simulator / Live Draft headers (Owner QA 2026-12-23): where the Draft button sends a player, and - separately - the
+    named saved Active League in its own color. They are different contexts and are never shown as one."""
+    import html
+
+    if kind == "live":
+        room = session.get("live_draft_room") if isinstance(session.get("live_draft_room"), dict) else {}
+        name = str(((room or {}).get("config") or {}).get("league_name") or "").strip()
+        board = f"Live Draft Room — {name}" if name else "Live Draft Room"
+        note = "Drafting destination"
+    else:
+        board, note = "Current Simulator Board", "Drafting destination · temporary practice context, not a saved league"
+    parts = [f'<div style="font-size:0.9rem;color:#334155"><b>{html.escape(board)}</b> · {html.escape(note)}</div>']
+    try:
+        from fantasy_context_source import active_league_identity
+
+        ident = active_league_identity(session)
+    except Exception:
+        ident = {}
+    if ident:
+        accent = (ident.get("accent") or {}).get("hex") or "#1B4F9C"
+        rest = " · ".join(p for p in (ident.get("kind_label"), f"My team: {ident.get('my_team')}" if ident.get("my_team") else "") if p)
+        parts.append(
+            f'<div style="font-size:0.85rem;border-left:4px solid {accent};padding-left:8px;margin-top:2px">'
+            f'Active league (used by the fantasy pages): <span style="font-weight:700;color:{accent}">'
+            f'{html.escape(str(ident.get("name") or ""))}</span><span style="color:#475569"> · {html.escape(rest)}</span></div>')
+    st.markdown("".join(parts), unsafe_allow_html=True)

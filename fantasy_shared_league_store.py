@@ -693,6 +693,13 @@ def merge_shared_into_context(context: dict[str, Any], shared: dict[str, Any]) -
         apply_shared(out, shared)  # the commissioner's official settings, by version
     except ImportError:
         pass
+    try:
+        from league_identity import ACCENT_KEY, PALETTE
+
+        if str(shared.get(ACCENT_KEY) or "").strip().lower() in PALETTE:
+            out[ACCENT_KEY] = str(shared[ACCENT_KEY]).strip().lower()  # the league's color, the same for every member
+    except ImportError:
+        pass
     ownership = _merge_team_ownership(
         get_team_ownership_from_context(out),
         shared.get("team_ownership") or {},
@@ -1049,6 +1056,18 @@ def push_league_context_to_shared(
     )
     document["league_rosters"] = copy.deepcopy(context.get("league_rosters") or {})
     document["roster_settings"] = copy.deepcopy(context.get("roster_settings") or {})
+    try:
+        # The league's own color travels with the league (Owner QA 1.8), so every member sees the same one. Only the
+        # commissioner's push can change it (league-wide field: default deny for members, fantasy_shared_league_authz).
+        from league_identity import ACCENT_KEY, PALETTE
+
+        _accent = str(context.get(ACCENT_KEY) or "").strip().lower()
+        if _accent in PALETTE:
+            document[ACCENT_KEY] = _accent
+        elif isinstance(existing, dict) and existing.get(ACCENT_KEY):
+            document[ACCENT_KEY] = existing.get(ACCENT_KEY)
+    except ImportError:
+        pass
     try:
         from fantasy_season_ledger import LEDGER_KEY, merge_season_ledgers
 

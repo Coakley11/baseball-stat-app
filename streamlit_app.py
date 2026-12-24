@@ -21695,6 +21695,12 @@ elif active_page == "Draft Room Simulator":
     import draft_tools
 
     render_draft_page_head("🧾 Draft Room Simulator", draft_tools.purpose(active_page))
+    try:
+        from league_identity import render_drafting_context_header
+
+        render_drafting_context_header(st, st.session_state, kind="simulator")  # Owner QA 1.7
+    except ImportError:
+        pass
     render_page_guide(active_page)
     draft_tools.render_draft_tool_nav(st, active_page, _u1_nav_cb)
     room_answer_slot = st.container()  # U4: filled at the end, once the board is known
@@ -23735,6 +23741,12 @@ elif active_page == "Live Draft Room":
         import draft_tools
 
         render_draft_page_head("📡 Live Draft Room", draft_tools.purpose(active_page))
+        try:
+            from league_identity import render_drafting_context_header
+
+            render_drafting_context_header(st, st.session_state, kind="live")  # Owner QA 1.7
+        except ImportError:
+            pass
         render_page_guide(active_page)
         # Intro only (no active draft): the room itself is unchanged.
         draft_tools.render_draft_tool_nav(st, active_page, _u1_nav_cb)
