@@ -42,7 +42,11 @@ def build_lineup_assistant_scores(roster_stats, scoring_format="5x5 Roto", custo
     # Core current production signals.
     if scoring_format == "Points League":
         if custom_weights is None:
-            custom_weights = {"R": 1.0, "RBI": 1.0, "HR": 4.0, "SB": 2.0, "H": 1.0, "BB": 1.0, "OPS": 10.0}
+            # Phase 3.5: the documented default point values (league_official_settings.DEFAULT_POINTS), used only
+            # when no league values are passed; callers with a league pass its saved values.
+            from league_official_settings import DEFAULT_POINTS
+
+            custom_weights = dict(DEFAULT_POINTS)
         raw_score = pd.Series(0.0, index=df.index)
         for stat, weight in custom_weights.items():
             if stat in df.columns:

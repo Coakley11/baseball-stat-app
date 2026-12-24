@@ -112,6 +112,93 @@ class MissingDataAndIdentityTests(unittest.TestCase):
         self.assertAlmostEqual(team_rate(df, "OBP"), 0.458, delta=0.001)
 
 
+# --- Phase 3.5: Points League ----------------------------------------------------------------------------------------
+from datetime import datetime, timezone  # noqa: E402
+
+_COMM = {"user_id": "local:qa", "acting_as": "owner"}
+_AFTER = datetime(2026, 5, 1, 16, tzinfo=timezone.utc)
+_IDS = {"Aaron Judge": 592450, "Juan Soto": 665742, "Cal Raleigh": 663728, "Adley Rutschman": 668939, "Bench Guy": 1}
+_POINTS = {"HR": 4, "R": 1, "RBI": 1, "SB": 2, "BB": 1, "K": -1}
+
+
+def _pstat(name, **c):
+    row = {"MLBAM ID": _IDS[name], "Player": name}
+    for comp in ("PA", "AB", "H", "2B", "3B", "HR", "R", "RBI", "SB", "BB", "HBP", "SF", "TB", "G", "SO", "CS"):
+        row[comp] = c.get(comp, 0)
+    return row
+
+
+WEEK1_POINTS = pd.DataFrame([
+    _pstat("Aaron Judge", AB=10, H=5, HR=2, R=3, RBI=4, BB=2, SO=3),
+    _pstat("Cal Raleigh", AB=10, H=2, HR=1, R=1, RBI=2, SO=4),
+    _pstat("Bench Guy", AB=10, H=6, HR=3, R=3, RBI=6, SO=1),       # on the bench: never counts
+    _pstat("Juan Soto", AB=12, H=3, HR=1, R=2, RBI=1, BB=3, SO=2),
+    _pstat("Adley Rutschman", AB=8, H=4, R=1, RBI=2, SO=1),
+])
+
+
+def _points_league(weights):
+    from fantasy_season_ledger import build_lineup_snapshot, configure_season_calendar, save_period_lineup
+
+    ctx = {"league_context_id": "archive:pts", "context_type": "real_league", "fantasy_format": "Points League",
+           "scoring_settings": {"scoring_type": "Points League", **({"points_weights": weights} if weights else {})},
+           "league_rosters": {"A": {"players": [{"player_name": n} for n in ("Aaron Judge", "Cal Raleigh", "Bench Guy")]},
+                              "B": {"players": [{"player_name": n} for n in ("Juan Soto", "Adley Rutschman")]}}}
+    assert configure_season_calendar(ctx, first_day="2026-04-06", period_count=3)[0]
+    for team, assign, names in (("A", {"C": "Cal Raleigh", "OF": "Aaron Judge"}, ["Aaron Judge", "Cal Raleigh", "Bench Guy"]),
+                                ("B", {"C": "Adley Rutschman", "OF": "Juan Soto"}, ["Juan Soto", "Adley Rutschman"])):
+        roster = pd.DataFrame([{"Player": n, "MLBAM ID": _IDS[n]} for n in names])
+        snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments=assign, roster_df=roster)
+        assert save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=_COMM, is_commissioner=True, now=_AFTER)[0]
+    return ctx
+
+
+class PointsLeagueTests(unittest.TestCase):
+    def test_week_scored_with_the_league_point_values_including_a_negative(self):
+        from fantasy_season_results import finalize_period, official_standings, period_category_table
+
+        ctx = _points_league(_POINTS)
+        ok, err, _res = finalize_period(ctx, 1, stats_df=WEEK1_POINTS, actor=_COMM, is_commissioner=True, now=_AFTER)
+        self.assertTrue(ok, err)
+        table, weeks = official_standings(ctx)
+        by = table.set_index("Team")
+        # A: HR 3x4 + R 4 + RBI 6 + BB 2 - K 7 = 17 (Bench Guy excluded). B: HR 1x4 + R 3 + RBI 3 + BB 3 - K 3 = 10.
+        self.assertEqual((by.at["A", "Total Points"], by.at["B", "Total Points"]), (17.0, 10.0))
+        self.assertEqual((int(by.at["A", "Rank"]), int(by.at["B", "Rank"])), (1, 2))
+        self.assertEqual((by.at["A", "HR Points"], by.at["A", "SO Points"]), (12.0, -7.0))
+        self.assertEqual(weeks, [1])
+        week = period_category_table(ctx, 1).set_index("Team")
+        self.assertEqual(week.at["A", "Total Points"], 17.0)
+
+    def test_finalized_week_keeps_its_point_values_after_a_settings_change(self):
+        from fantasy_season_results import finalize_period, official_standings
+
+        ctx = _points_league(_POINTS)
+        self.assertTrue(finalize_period(ctx, 1, stats_df=WEEK1_POINTS, actor=_COMM, is_commissioner=True, now=_AFTER)[0])
+        ctx["scoring_settings"]["points_weights"] = {"HR": 10, "R": 1, "RBI": 1, "SB": 2, "BB": 1, "K": -1}
+        table, _ = official_standings(ctx)
+        self.assertEqual(table.set_index("Team").at["A", "Total Points"], 17.0)
+
+    def test_points_league_without_saved_values_is_not_scored_with_defaults(self):
+        from fantasy_season_results import finalize_period
+
+        ctx = _points_league(None)
+        ok, err, res = finalize_period(ctx, 1, stats_df=WEEK1_POINTS, actor=_COMM, is_commissioner=True, now=_AFTER)
+        self.assertFalse(ok)
+        self.assertIsNone(res)
+        self.assertIn("point", err.lower())
+
+    def test_roster_snapshot_uses_league_point_values(self):
+        from fantasy_standings_snapshot import score_current_roster_standings
+
+        roster = pd.DataFrame([{"Team": "A", "Player": "x", "HR": 10, "R": 5, "RBI": 5, "SB": 1, "BB": 4, "SO": 20},
+                               {"Team": "B", "Player": "y", "HR": 2, "R": 9, "RBI": 9, "SB": 0, "BB": 0, "SO": 2}])
+        out = score_current_roster_standings(roster, "Points League", points_weights=_POINTS).set_index("Fantasy Team")
+        self.assertEqual(out.at["A", "Estimated Points"], 10 * 4 + 5 + 5 + 2 + 4 - 20)   # 36
+        self.assertEqual(out.at["B", "Estimated Points"], 2 * 4 + 9 + 9 + 0 + 0 - 2)     # 24
+        self.assertEqual(out.at["A", "Points Basis"], "league point values")
+
+
 # --- Owner verification 2026-12-24: team aggregation with very different playing time -----------------------------
 THREE = pd.DataFrame([
     {"Player": "Regular", "AB": 600, "H": 180, "2B": 35, "3B": 2, "HR": 30, "BB": 80, "HBP": 10, "SF": 8},
@@ -145,6 +232,49 @@ class TeamAggregationTests(unittest.TestCase):
         self.assertAlmostEqual(weighted_rate(proj, "proj_OPS", "OPS"), T_OPS, places=9)
         self.assertAlmostEqual(weighted_rate(proj, "proj_OBP", "OBP"), T_OBP, places=9)
         self.assertAlmostEqual(weighted_rate(proj, "proj_BA", "AVG"), T_AVG, places=9)
+
+
+class PointsVerificationTests(unittest.TestCase):
+    def _finalize(self, weights):
+        from fantasy_season_results import finalize_period, official_standings
+
+        ctx = _points_league(weights)
+        ok, err, res = finalize_period(ctx, 1, stats_df=WEEK1_POINTS, actor=_COMM, is_commissioner=True, now=_AFTER)
+        self.assertTrue(ok, err)
+        return ctx, res, official_standings(ctx)[0].set_index("Team")
+
+    def test_scoring_configuration_changes_the_standings(self):
+        _ctx, _res, base = self._finalize(_POINTS)
+        _ctx, _res, harsh = self._finalize({**_POINTS, "K": -3})
+        self.assertEqual(list(base.sort_values("Rank").index), ["A", "B"])
+        # K -3: A = 12 + 4 + 6 + 2 - 21 = 3; B = 4 + 3 + 3 + 3 - 9 = 4 -> B leads.
+        self.assertEqual((harsh.at["A", "Total Points"], harsh.at["B", "Total Points"]), (3.0, 4.0))
+        self.assertEqual(list(harsh.sort_values("Rank").index), ["B", "A"])
+
+    def test_bench_never_counts_and_the_week_keeps_its_lineup_record(self):
+        from fantasy_season_results import official_standings, period_result
+
+        ctx, res, table = self._finalize(_POINTS)
+        self.assertEqual(res["teams"]["A"]["bench"], ["Bench Guy"])
+        self.assertEqual(sorted(l["player_name"] for l in res["teams"]["A"]["starters"]), ["Aaron Judge", "Cal Raleigh"])
+        # Later: Bench Guy moved into the active roster, settings changed, Judge traded away.
+        ctx["league_rosters"]["A"]["players"] = [{"player_name": "Bench Guy"}]
+        ctx["league_rosters"]["B"]["players"].append({"player_name": "Aaron Judge"})
+        ctx["scoring_settings"]["points_weights"] = {"HR": 10}
+        stored = period_result(ctx, 1)
+        self.assertEqual(sorted(l["player_name"] for l in stored["teams"]["A"]["starters"]), ["Aaron Judge", "Cal Raleigh"])
+        self.assertEqual(stored["scoring"]["weights"]["SO"], -1.0)
+        self.assertEqual(official_standings(ctx)[0].set_index("Team").at["A", "Total Points"], 17.0)
+
+    def test_missing_data_is_not_a_zero(self):
+        from fantasy_season_results import compute_period_result
+
+        ctx = _points_league(_POINTS)
+        stats = WEEK1_POINTS[WEEK1_POINTS["Player"] != "Cal Raleigh"]     # Raleigh: no MLB games this week
+        res = compute_period_result(ctx, 1, stats)
+        self.assertEqual(res["teams"]["A"]["no_games"], ["Cal Raleigh"])
+        self.assertEqual(res["teams"]["A"]["unmatched"], [])
+        self.assertEqual(res["teams"]["B"]["no_games"], [])
 
 
 if __name__ == "__main__":

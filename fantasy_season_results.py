@@ -118,6 +118,10 @@ def compute_period_result(context: dict[str, Any], number: int, stats_df: pd.Dat
         out_teams[team] = {
             "lineup_missing": False,
             "starters": lines,
+            # Missing data is not a zero: a starter with no MLB games in the period scores a genuine 0; a starter the
+            # stats could not be matched to (a shared name with no MLB id) is listed as unmatched.
+            "no_games": [l["player_name"] for l in lines if l.get("matched_by") == "no_games"],
+            "unmatched": [l["player_name"] for l in lines if l.get("matched_by") == "ambiguous_name"],
             "bench": [b.get("player_name") for b in (snap.get("bench") or [])],
             "empty_slots": list(snap.get("empty_slots") or []),
             "set_after_lock": bool(snap.get("set_after_lock")),
@@ -163,6 +167,9 @@ def finalize_period(
         return False, f"Finalize {earlier[0]['label']} first — periods are finalized in order.", None
     if stats_df is None or getattr(stats_df, "empty", True):
         return False, f"No stats were returned for {label} ({period.get('start')} – {period.get('end')}).", None
+    scoring = league_scoring(context)
+    if scoring["mode"] == "points" and scoring["blocked"]:
+        return False, scoring["message"], None
     result = compute_period_result(context, number, stats_df)
     missing = [t for t, r in result["teams"].items() if r.get("lineup_missing")]
     if missing and not score_missing_lineups_as_zero:
@@ -173,6 +180,11 @@ def finalize_period(
     result["stats_source"] = stats_source
     result["missing_lineups_scored_zero"] = missing
     result["categories"] = list(scoring_categories(context))  # the scoring this period was final under
+    # The scoring the week was final under, and each team's points: later edits to point values never rescore it.
+    result["scoring"] = {"mode": scoring["mode"], "weights": dict(scoring["weights"])}
+    if scoring["mode"] == "points":
+        for res in result["teams"].values():
+            res["points"], res["points_breakdown"] = points_from_totals(res.get("totals") or {}, scoring["weights"])
     stamp = _now_iso()
     target = _ledger_for_write(context)["periods"][period_id_for(number)]
     target["result"] = copy.deepcopy(result)
@@ -192,17 +204,61 @@ def period_result(context: dict[str, Any] | None, number: int) -> dict[str, Any]
     return copy.deepcopy(result) if isinstance(result, dict) else None
 
 
-def scoring_categories(context: dict[str, Any] | None) -> tuple[str, ...]:
+# --- Phase 3.5: points leagues ---------------------------------------------------------------
+# A points league scores each finalized week as sum(point value x the starters' summed stat), with the league's saved
+# point values only. With no saved values the week cannot be finalized (no default is applied silently). Rate stats
+# (AVG, OBP, SLG, OPS) are not point stats and are reported as not scored.
+_POINT_ALIASES = {"K": "SO", "SO": "SO", "STRIKEOUTS": "SO", "BA": "AVG"}
+
+
+def league_scoring(context: dict[str, Any] | None) -> dict[str, Any]:
+    """{"mode": "roto" | "points", "categories", "weights", "blocked", "message"} from the league's saved scoring."""
     try:
         from fantasy_weekly_hitter_scoring import resolve_hitter_scoring_profile
 
         profile = resolve_hitter_scoring_profile(context)
-        cats = tuple(c for c in profile.display_categories if c in set(SCORED_COMPONENTS) | set(RATE_CATEGORIES))
-        if profile.scoring_mode == "roto" and cats:
-            return cats
     except Exception:
-        pass
-    return DEFAULT_CATEGORIES
+        profile = None
+    if profile is not None and profile.scoring_mode == "points":
+        weights = {_POINT_ALIASES.get(str(k).upper(), str(k).upper()): float(v)
+                   for k, v in (profile.points_weights or {}).items()}
+        blocked = bool(profile.blocked) or not weights
+        message = ((profile.block_message or "This points league has no saved point values. The commissioner sets "
+                    "them in League settings; no default values are used.") if blocked else "")
+        return {"mode": "points", "categories": tuple(weights), "weights": weights, "blocked": blocked,
+                "message": message}
+    cats: tuple[str, ...] = ()
+    if profile is not None:
+        cats = tuple(c for c in profile.display_categories if c in set(SCORED_COMPONENTS) | set(RATE_CATEGORIES))
+    return {"mode": "roto", "categories": cats or DEFAULT_CATEGORIES, "weights": {}, "blocked": False, "message": ""}
+
+
+def _point_stat_value(totals: dict[str, float], stat: str) -> float | None:
+    """A team's period total for one point stat; None for a rate stat (not a points stat)."""
+    if stat in RATE_CATEGORIES:
+        return None
+    if stat == "1B":
+        return float(totals.get("H") or 0) - float(totals.get("2B") or 0) - float(totals.get("3B") or 0) - float(totals.get("HR") or 0)
+    return float(totals.get(stat) or 0)
+
+
+def points_from_totals(totals: dict[str, float], weights: dict[str, float]) -> tuple[float, dict[str, float]]:
+    """(points, {stat: points}) for one team's summed starter stats under the league's point values."""
+    breakdown: dict[str, float] = {}
+    for stat, weight in (weights or {}).items():
+        value = _point_stat_value(totals, stat)
+        if value is None:
+            continue
+        breakdown[stat] = round(float(weight) * value, 4)
+    return round(sum(breakdown.values()), 4), breakdown
+
+
+def scoring_categories(context: dict[str, Any] | None) -> tuple[str, ...]:
+    """The league's scored stats: roto categories, or the stats a points league gives point values to."""
+    scoring = league_scoring(context)
+    if scoring["mode"] == "points":
+        return tuple(s for s in scoring["weights"] if s not in RATE_CATEGORIES) or DEFAULT_CATEGORIES
+    return tuple(scoring["categories"]) or DEFAULT_CATEGORIES
 
 
 def _category_value(totals: dict[str, float], cat: str) -> float | None:
@@ -250,9 +306,47 @@ def official_standings(context: dict[str, Any] | None) -> tuple[pd.DataFrame, li
                 bucket[comp] += float((res.get("totals") or {}).get(comp) or 0)
     if not finalized:
         return pd.DataFrame(), []
-    table = standings_from_totals(totals, scoring_categories(context))
+    if league_scoring(context)["mode"] == "points":
+        table = _points_standings(finalized, teams, totals, context)
+    else:
+        table = standings_from_totals(totals, scoring_categories(context))
     table.insert(1, "Weeks", len(finalized))
     return table, [int(p["number"]) for p in finalized]
+
+
+def _period_points(period: dict[str, Any], team: str, fallback_weights: dict[str, float]) -> tuple[float, dict[str, float]]:
+    """A finalized week's points for one team, as stamped at finalize (older weeks: rescored from stored totals)."""
+    result = period.get("result") or {}
+    res = (result.get("teams") or {}).get(team) or {}
+    if "points" in res:
+        return float(res.get("points") or 0), dict(res.get("points_breakdown") or {})
+    weights = ((result.get("scoring") or {}).get("weights")) or fallback_weights
+    return points_from_totals(res.get("totals") or {}, weights)
+
+
+def _points_standings(finalized: list[dict[str, Any]], teams: list[str], totals: dict[str, dict[str, float]],
+                      context: dict[str, Any] | None) -> pd.DataFrame:
+    """Points standings: each team's points summed over finalized weeks, ranked by total points."""
+    weights = league_scoring(context)["weights"]
+    rows = []
+    for team in sorted(set(teams) | set(totals)):
+        total, by_stat = 0.0, {}
+        for period in finalized:
+            pts, breakdown = _period_points(period, team, weights)
+            total += pts
+            for stat, val in breakdown.items():
+                by_stat[stat] = by_stat.get(stat, 0.0) + float(val)
+        row: dict[str, Any] = {"Team": team}
+        for stat in (s for s in weights if s not in RATE_CATEGORIES):
+            row[stat] = _point_stat_value(totals.get(team) or {}, stat)
+            row[f"{stat} Points"] = round(by_stat.get(stat, 0.0), 4)
+        row["Total Points"] = round(total, 4)
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    if table.empty:
+        return table
+    table["Rank"] = table["Total Points"].rank(ascending=False, method="min").astype(int)
+    return table.sort_values(["Rank", "Team"]).reset_index(drop=True)
 
 
 def period_category_table(context: dict[str, Any] | None, number: int) -> pd.DataFrame:
@@ -261,5 +355,26 @@ def period_category_table(context: dict[str, Any] | None, number: int) -> pd.Dat
     if not result:
         return pd.DataFrame()
     totals = {team: res.get("totals") or {} for team, res in (result.get("teams") or {}).items()}
+    if (result.get("scoring") or {}).get("mode") == "points":
+        period = get_period(context, number) or {}
+        weights = dict((result.get("scoring") or {}).get("weights") or {})
+        return _period_points_table(period, totals, weights)
     stamped = tuple(str(c) for c in result.get("categories") or ())
     return standings_from_totals(totals, stamped or scoring_categories(context))
+
+
+def _period_points_table(period: dict[str, Any], totals: dict[str, dict[str, float]], weights: dict[str, float]) -> pd.DataFrame:
+    rows = []
+    for team in sorted(totals):
+        pts, breakdown = _period_points(period, team, weights)
+        row: dict[str, Any] = {"Team": team}
+        for stat in (s for s in weights if s not in RATE_CATEGORIES):
+            row[stat] = _point_stat_value(totals[team], stat)
+            row[f"{stat} Points"] = breakdown.get(stat, 0.0)
+        row["Total Points"] = pts
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    if table.empty:
+        return table
+    table["Rank"] = table["Total Points"].rank(ascending=False, method="min").astype(int)
+    return table.sort_values(["Rank", "Team"]).reset_index(drop=True)

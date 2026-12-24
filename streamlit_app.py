@@ -7462,9 +7462,9 @@ from fantasy_standings_snapshot import (  # noqa: E402
 
 
 @st.cache_data(show_spinner=False)
-def score_fantasy_rosters_from_stats(roster_df, scoring_format="5x5 Roto"):
+def score_fantasy_rosters_from_stats(roster_df, scoring_format="5x5 Roto", points_weights=()):
     """Cached page wrapper — the calculation is fantasy_standings_snapshot (current-roster snapshot)."""
-    return _score_current_roster_standings(roster_df, scoring_format)
+    return _score_current_roster_standings(roster_df, scoring_format, dict(points_weights or ()))
 
 
 def plot_single_player_multi_stat_dashboard(player_df, player_name, stats, mode="Actual Values", smooth_window=3):
@@ -31831,7 +31831,16 @@ elif active_page == "Fantasy Standings Tracker":
                         else ""
                     )
                 if not roster_stats.empty:
-                    standings = score_fantasy_rosters_from_stats(roster_stats, scoring_format_tracker)
+                    _snap_points = ()
+                    try:
+                        from fantasy_season_results import league_scoring as _league_scoring
+
+                        _ls = _league_scoring(active_league_context) if active_league_context else {}
+                        if _ls.get("mode") == "points" and not _ls.get("blocked"):
+                            _snap_points = tuple(sorted(_ls["weights"].items()))
+                    except Exception:
+                        _snap_points = ()
+                    standings = score_fantasy_rosters_from_stats(roster_stats, scoring_format_tracker, _snap_points)
             try:
                 from fantasy_perf_cache import store_standings_results
 

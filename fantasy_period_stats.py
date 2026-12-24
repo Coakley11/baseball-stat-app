@@ -14,11 +14,13 @@ from typing import Any, Callable
 
 import pandas as pd
 
-COMPONENTS = ("PA", "AB", "H", "2B", "3B", "HR", "R", "RBI", "SB", "BB", "HBP", "SF", "TB", "G")
+COMPONENTS = ("PA", "AB", "H", "2B", "3B", "HR", "R", "RBI", "SB", "BB", "HBP", "SF", "TB", "G", "SO", "CS")
 _API_FIELDS = {
     "PA": "plateAppearances", "AB": "atBats", "H": "hits", "2B": "doubles", "3B": "triples",
     "HR": "homeRuns", "R": "runs", "RBI": "rbi", "SB": "stolenBases", "BB": "baseOnBalls",
     "HBP": "hitByPitch", "SF": "sacFlies", "TB": "totalBases", "G": "gamesPlayed",
+    # Phase 3.5: points leagues often score strikeouts and caught stealing (negative values).
+    "SO": "strikeOuts", "CS": "caughtStealing",
 }
 
 PeriodStatsProvider = Callable[[str, str], pd.DataFrame]

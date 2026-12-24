@@ -89,9 +89,12 @@ EXPECTED_STANDINGS = [{'Fantasy Team': 'Aces',
   'Team BA Points': 1.0,
   'Total Roto Points': 5.5,
   'League Rank': 3.0}]
-EXPECTED_POINTS = [{'Fantasy Team': 'Aces', 'Estimated Points': 317.5416666667, 'League Rank': 1.0},
- {'Fantasy Team': 'Bombers', 'Estimated Points': 183.5833333333, 'League Rank': 2.0},
- {'Fantasy Team': 'Cyclones', 'Estimated Points': 154.5833333333, 'League Rank': 3.0}]
+# Phase 3.5: the documented default point values (HR 4, SB 2, R 1, RBI 1, H 1, BB 1) on summed counting stats, by hand:
+# Aces 25x4 + 19x2 + 78 + 82 + 126 + 49 = 473; Bombers 13x4 + 11x2 + 46 + 44 + 72 + 24 = 260;
+# Cyclones 10x4 + 11x2 + 37 + 37 + 64 + 24 = 224. (Before: an invented HR x4 + RBI + R + SB x2 + OPS x25.)
+EXPECTED_POINTS = [{'Fantasy Team': 'Aces', 'Estimated Points': 473.0, 'League Rank': 1.0},
+ {'Fantasy Team': 'Bombers', 'Estimated Points': 260.0, 'League Rank': 2.0},
+ {'Fantasy Team': 'Cyclones', 'Estimated Points': 224.0, 'League Rank': 3.0}]
 EXPECTED_NEEDS = {'Aces': {'BA': True, 'OPS': True},
  'Bombers': {'HR': True, 'RBI': True, 'R': True, 'SB': True},
  'Cyclones': {'HR': True, 'RBI': True, 'R': True, 'SB': True, 'BA': True, 'OPS': True}}
@@ -256,7 +259,7 @@ class AppWiringTests(unittest.TestCase):
                      "build_position_aware_lineup", "enrich_lineup_roster_positions", "_player_eligible_for_slot",
                      "normalize_series", "safe_numeric_series", "fmt_int"):
             self.assertNotIn(f"\ndef {name}(", self.src, name)
-        self.assertIn("return _score_current_roster_standings(roster_df, scoring_format)", self.src)
+        self.assertIn("return _score_current_roster_standings(roster_df, scoring_format, dict(points_weights or ()))", self.src)
         self.assertIn("return _build_lineup_assistant_scores(roster_stats, scoring_format, custom_weights)", self.src)
 
     def test_shared_modules_never_import_the_app(self):

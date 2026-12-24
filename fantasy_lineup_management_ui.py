@@ -202,8 +202,26 @@ def render_lineup_management_page(
             )
 
     custom_weights = None
+    _league_points = {}
     if lineup_format == "Points League":
-        with st.expander("Custom Points Scoring"):
+        # Phase 3.5: a league with saved point values is always scored with them; the custom inputs below are a
+        # research tool only when the league has none.
+        try:
+            from fantasy_season_results import league_scoring
+
+            _ls = league_scoring(_lineup_active_context) if _lineup_active_context else {}
+            if _ls.get("mode") == "points" and not _ls.get("blocked"):
+                _league_points = dict(_ls.get("weights") or {})
+        except Exception:
+            _league_points = {}
+    if _league_points:
+        custom_weights = _league_points
+        st.caption("Scored with this league's point values: "
+                   + ", ".join(f"{k} {v:g}" for k, v in _league_points.items()) + ".")
+    elif lineup_format == "Points League":
+        st.caption("This league has no saved point values. The values below are for research only; "
+                   "they are not the league's scoring.")
+        with st.expander("Custom Points Scoring (research)"):
             pw1, pw2, pw3, pw4 = st.columns(4)
             with pw1:
                 w_r = st.number_input("Run Pts", value=1.0, step=0.5, key="lineup_pts_r")
