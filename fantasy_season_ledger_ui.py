@@ -127,6 +127,11 @@ def period_editability(
         return True, f"{label} lineup is saved and locked."
     if status == PERIOD_UPCOMING:
         return False, f"Set your {label} lineup before it starts on {period.get('start')}."
+    if is_commissioner and status == PERIOD_LOCKED:
+        return False, (
+            f"{label} has ended. As commissioner you can still correct this lineup before the week is finalized; "
+            "the correction needs a reason, which is kept with the week."
+        )
     if is_commissioner:
         return False, (
             f"{label} has started. As commissioner you can still set this lineup; "

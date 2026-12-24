@@ -534,7 +534,7 @@ class WeekViewTests(_LeagueCase):
                             ("Team C", "Salvador Perez", "Kyle Tucker")):
             roster = self.stats[self.stats.Team == team]
             snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments={"C": c, "OF": of}, roster_df=roster)
-            ok, err = save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER)
+            ok, err = save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER, correction_reason="fixture: lineup recorded after the week")
             self.assertTrue(ok, err)
         week = self.stats.assign(PA=self.stats["AB"], **{"2B": 0, "3B": 0, "BB": 0, "HBP": 0, "SF": 0, "TB": self.stats["H"],
                                                           "G": 6})

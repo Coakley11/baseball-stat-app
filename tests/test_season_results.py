@@ -46,7 +46,7 @@ def _league():
 
 def _lineup(ctx, week, team, assignments, roster):
     snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments=assignments, roster_df=_roster(roster))
-    ok, err = save_period_lineup(ctx, number=week, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER_SEASON)
+    ok, err = save_period_lineup(ctx, number=week, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER_SEASON, correction_reason="fixture: lineup recorded after the week")
     assert ok, err
 
 
@@ -129,7 +129,7 @@ class ImmutabilityAndRosterMoveTests(unittest.TestCase):
         self.assertEqual(period_result(self.ctx, 1), self.week1)
         a_names = [s["player_name"] for s in period_result(self.ctx, 1)["teams"]["A"]["starters"]]
         self.assertIn("Aaron Judge", a_names)
-        ok, err = save_period_lineup(self.ctx, number=1, team="A", snapshot={"starters": []}, actor=COMM, is_commissioner=True, now=AFTER_SEASON)
+        ok, err = save_period_lineup(self.ctx, number=1, team="A", snapshot={"starters": []}, actor=COMM, is_commissioner=True, now=AFTER_SEASON, correction_reason="fixture: lineup recorded after the week")
         self.assertFalse(ok)
         self.assertIn("finalized", err)
 

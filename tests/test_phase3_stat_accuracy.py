@@ -151,7 +151,7 @@ def _points_league(weights):
                                 "Eligible Positions": "C" if n in ("Cal Raleigh", "Adley Rutschman") else "OF"}
                                for n in names])
         snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments=assign, roster_df=roster)
-        assert save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=_COMM, is_commissioner=True, now=_AFTER)[0]
+        assert save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=_COMM, is_commissioner=True, now=_AFTER, correction_reason="fixture: lineup recorded after the week")[0]
     return ctx
 
 

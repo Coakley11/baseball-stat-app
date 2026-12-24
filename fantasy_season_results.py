@@ -206,16 +206,79 @@ def finalize_period(
 
 def flagged_starters(context: dict[str, Any] | None, number: int) -> list[dict[str, Any]]:
     """Starters in a period's saved lineups who are not eligible at their slot, or whose eligibility is unknown."""
+    from fantasy_league_context import normalize_player_key
+
     period = get_period(context, number) or {}
+    rosters = (context or {}).get("league_rosters") or {}
+
+    def _on_roster(team: str, name: Any) -> bool | None:
+        entry = rosters.get(team) if isinstance(rosters, dict) else None
+        if not isinstance(entry, dict):
+            return None  # no roster to compare with
+        keys = {normalize_player_key(p.get("player_name") or p.get("Player") or "") for p in entry.get("players") or []
+                if isinstance(p, dict)}
+        return normalize_player_key(str(name or "")) in keys
+
     out: list[dict[str, Any]] = []
     for team, snap in sorted((period.get("lineups") or {}).items()):
         for s in (snap or {}).get("starters") or []:
             ok = s.get("eligible_for_slot")
-            if ok is True:
-                continue
-            out.append({"team": str(team), "player_name": s.get("player_name"), "slot": s.get("slot"),
-                        "reason": "not eligible at this slot" if ok is False else "eligibility unknown"})
+            if ok is not True:
+                out.append({"team": str(team), "player_name": s.get("player_name"), "slot": s.get("slot"),
+                            "reason": "not eligible at this slot" if ok is False else "eligibility unknown"})
+            # Phase 3.7: a starter dropped or traded since the lineup was saved still counts for that week (weekly
+            # lineups), but the commissioner sees it before the week is final.
+            if _on_roster(str(team), s.get("player_name")) is False:
+                out.append({"team": str(team), "player_name": s.get("player_name"), "slot": s.get("slot"),
+                            "reason": "no longer on this team's roster (dropped or traded)"})
     return out
+
+
+def correct_finalized_period(
+    context: dict[str, Any],
+    number: int,
+    *,
+    stats_df: pd.DataFrame,
+    actor: dict[str, Any],
+    is_commissioner: bool,
+    reason: str,
+    lineups: dict[str, dict[str, Any]] | None = None,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Phase 3.7: the only way a final week changes. Commissioner only, with a reason; the week is rescored under the
+    scoring it was finalized with (never today's settings), and the previous result is kept in the week's history."""
+    if not is_commissioner:
+        return False, "Only the commissioner can correct a finalized week.", None
+    reason = str(reason or "").strip()
+    if not reason:
+        return False, "A correction to a finalized week needs a reason, which is kept with the week.", None
+    period = get_period(context, number)
+    if period is None or not str(period.get("finalized_at") or "").strip():
+        return False, f"Week {int(number)} is not final; change it before it is finalized.", None
+    if stats_df is None or getattr(stats_df, "empty", True):
+        return False, "No stats were given for the correction.", None
+    target = _ledger_for_write(context)["periods"][period_id_for(number)]
+    previous = copy.deepcopy(target.get("result") or {})
+    previous_lineups = copy.deepcopy(target.get("lineups") or {})
+    if lineups:
+        for team, snap in lineups.items():
+            target.setdefault("lineups", {})[str(team)] = {**copy.deepcopy(snap), "correction_reason": reason[:300],
+                                                            "saved_at": _now_iso(), "saved_by": dict(actor or {})}
+    result = compute_period_result(context, number, stats_df)
+    scoring = dict(previous.get("scoring") or {"mode": "roto", "weights": {}})
+    result["scoring"] = scoring
+    result["categories"] = list(previous.get("categories") or scoring_categories(context))
+    if scoring.get("mode") == "points":
+        for res in result["teams"].values():
+            res["points"], res["points_breakdown"] = points_from_totals(res.get("totals") or {}, scoring.get("weights") or {})
+    result["stats_source"] = previous.get("stats_source", "")
+    result["flagged_starters"] = flagged_starters(context, number)
+    stamp = _now_iso()
+    target["result"] = copy.deepcopy(result)
+    target.setdefault("corrections", []).append({"at": stamp, "actor": dict(actor or {}), "reason": reason[:300],
+                                                 "previous_result": previous, "previous_lineups": previous_lineups})
+    target.setdefault("audit", []).append({"at": stamp, "action": "corrected", "actor": dict(actor or {}),
+                                           "reason": reason[:300]})
+    return True, "", result
 
 
 def period_result(context: dict[str, Any] | None, number: int) -> dict[str, Any] | None:

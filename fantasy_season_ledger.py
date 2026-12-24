@@ -371,8 +371,11 @@ def save_period_lineup(
     actor: dict[str, Any],
     is_commissioner: bool = False,
     now: datetime | None = None,
+    correction_reason: str = "",
 ) -> tuple[bool, str]:
     """Store a team's lineup snapshot for a period.
+
+    Phase 3.7: once a period has ended, a lineup change is a commissioner correction with a recorded reason.
 
     Owners may set lineups before the period starts. After the start (or once the team
     already saved) only the commissioner may set a lineup, and the snapshot is marked
@@ -391,7 +394,13 @@ def save_period_lineup(
         if isinstance(existing, dict):
             return False, f"{team}'s {period['label']} lineup is already locked."
         return False, f"{period['label']} has started; lineups are locked. Ask the commissioner."
+    reason = str(correction_reason or "").strip()
+    if status == PERIOD_LOCKED and not reason:
+        return False, (f"{period['label']} has ended. Changing its lineup now is a correction: give the reason, "
+                       "which is kept with the week.")
     stored = copy.deepcopy(snapshot)
+    if status == PERIOD_LOCKED:
+        stored["correction_reason"] = reason[:300]
     stored["saved_at"] = _utc_now_iso()
     stored["saved_by"] = dict(actor or {})
     stored["set_after_lock"] = bool(late)
@@ -406,6 +415,7 @@ def save_period_lineup(
             "team": team,
             "actor": dict(actor or {}),
             "after_lock": bool(late),
+            **({"reason": reason[:300]} if status == PERIOD_LOCKED else {}),
         }
     )
     return True, ""

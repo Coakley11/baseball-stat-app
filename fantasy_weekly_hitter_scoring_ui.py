@@ -92,6 +92,10 @@ def render_locked_weekly_dashboard(
 ) -> None:
     """Render weekly stat cards, explicit status messages, and legacy commissioner actions."""
     st.subheader("Weekly statistics")
+    # Phase 3.7: this engine (leagues without a season calendar) measures change since the lineup was locked, from the
+    # season totals at that moment. It is not date-ranged and is not the league's official result.
+    st.caption("Since lock (not official): change in season totals since this lineup was locked. Official weekly "
+               "results need a season calendar (commissioner, Lineup page).")
 
     if profile.blocked:
         st.warning(profile.block_message or "Weekly scoring is not configured for this league.")

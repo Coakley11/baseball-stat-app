@@ -29,7 +29,7 @@ def _lineup(ctx, week, team, assign):
     roster = pd.DataFrame([{"Player": n, "MLBAM ID": IDS[n], "Primary Position": POS[n], "Eligible Positions": POS[n]}
                            for n in assign.values()])
     snap = build_lineup_snapshot(team=team, slots=list(assign), slot_assignments=assign, roster_df=roster)
-    ok, err = save_period_lineup(ctx, number=week, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=NOW)
+    ok, err = save_period_lineup(ctx, number=week, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=NOW, correction_reason="fixture: lineup recorded after the week")
     assert ok, err
 
 
@@ -97,7 +97,7 @@ class EligibleStartersTests(unittest.TestCase):
                                for n in ("Juan Soto", "Adley Rutschman")])
         snap = build_lineup_snapshot(team="B", slots=["OF", "C"],
                                      slot_assignments={"OF": "Adley Rutschman", "C": "Juan Soto"}, roster_df=roster)
-        self.assertTrue(save_period_lineup(ctx, number=1, team="B", snapshot=snap, actor=COMM, is_commissioner=True, now=NOW)[0])
+        self.assertTrue(save_period_lineup(ctx, number=1, team="B", snapshot=snap, actor=COMM, is_commissioner=True, now=NOW, correction_reason="fixture: lineup recorded after the week")[0])
         flags = flagged_starters(ctx, 1)
         self.assertEqual(sorted((f["player_name"], f["slot"]) for f in flags), [("Adley Rutschman", "OF"), ("Juan Soto", "C")])
         ok, err, _ = finalize_period(ctx, 1, stats_df=W1, actor=COMM, is_commissioner=True, now=NOW)

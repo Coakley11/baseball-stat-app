@@ -134,14 +134,20 @@ class LineupLockRuleTests(unittest.TestCase):
 
     def test_commissioner_can_set_a_late_lineup_and_it_is_marked(self):
         actor = {"user_id": "local:qa", "acting_as": "commissioner_proxy"}
+        # Phase 3.7: the week has ended, so the late lineup is a correction and needs a reason.
         ok, err = save_period_lineup(self.ctx, number=1, team="Team B", snapshot=self.snap, actor=actor,
                                      is_commissioner=True, now=_at("2026-04-20"))
+        self.assertFalse(ok)
+        self.assertIn("correction", err)
+        ok, err = save_period_lineup(self.ctx, number=1, team="Team B", snapshot=self.snap, actor=actor,
+                                     is_commissioner=True, now=_at("2026-04-20"), correction_reason="owner was away")
         self.assertTrue(ok, err)
         saved = get_period_lineup(self.ctx, 1, "Team B")
         self.assertTrue(saved["set_after_lock"])
+        self.assertEqual(saved["correction_reason"], "owner was away")
         audit = get_period(self.ctx, 1)["audit"][-1]
-        self.assertEqual((audit["action"], audit["team"], audit["actor"]["acting_as"], audit["after_lock"]),
-                         ("lineup_set", "Team B", "commissioner_proxy", True))
+        self.assertEqual((audit["action"], audit["team"], audit["actor"]["acting_as"], audit["after_lock"], audit["reason"]),
+                         ("lineup_set", "Team B", "commissioner_proxy", True, "owner was away"))
 
     def test_finalized_period_never_changes(self):
         save_period_lineup(self.ctx, number=1, team="Team A", snapshot=self.snap, actor=self.owner, now=_at("2026-04-05"))

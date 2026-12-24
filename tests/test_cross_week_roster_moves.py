@@ -77,8 +77,11 @@ class CrossWeekRosterMoveTests(unittest.TestCase):
 
     def _finalize(self, week, stats):
         ctx = self._ctx()
+        # Phase 3.7: a starter moved mid-week still counts for that week; finalize flags him and the commissioner
+        # confirms (accept_flagged_starters), and the flags stay with the week's result.
         ok, err, result = finalize_period(ctx, week, stats_df=stats, actor=COMM, is_commissioner=True,
-                                          score_missing_lineups_as_zero=True, now=self.after_season)
+                                          score_missing_lineups_as_zero=True, accept_flagged_starters=True,
+                                          now=self.after_season)
         self.assertTrue(ok, err)
         upsert_league_context(self.session, ctx)
         return result
@@ -128,7 +131,8 @@ class CrossWeekRosterMoveTests(unittest.TestCase):
             self.assertTrue(self._save(2, "Team A", {"C": "Cal Raleigh", "OF": "Kyle Tucker"}, ["Cal Raleigh", "Kyle Tucker"])["ok"])
             self.assertTrue(self._save(2, "Team C", {"C": "Salvador Perez", "OF": "Aaron Judge"}, ["Salvador Perez", "Aaron Judge"])["ok"])
 
-        self._finalize(1, WEEK1)
+        r1 = self._finalize(1, WEEK1)
+        self.assertIn(("Team A", "Aaron Judge"), {(f["team"], f["player_name"]) for f in r1["flagged_starters"]})
         week1_before = period_result(self._ctx(), 1)
         self._finalize(2, WEEK2)
         self.assertEqual(period_result(self._ctx(), 1), week1_before)

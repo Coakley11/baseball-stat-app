@@ -142,7 +142,8 @@ class LeagueSummaryTests(unittest.TestCase):
         for week, stats in ((1, WEEK1), (2, WEEK2), (3, WEEK2)):
             _lineup(self.ctx, week, "A", {"C": "Cal Raleigh", "OF": "Juan Soto"}, ["Juan Soto", "Cal Raleigh"])
             _lineup(self.ctx, week, "B", {"C": "Adley Rutschman", "OF": "Aaron Judge"}, ["Aaron Judge", "Adley Rutschman"])
-            ok, err, _ = finalize_period(self.ctx, week, stats_df=stats, actor=COMM, is_commissioner=True, now=AFTER_SEASON)
+            ok, err, _ = finalize_period(self.ctx, week, stats_df=stats, actor=COMM, is_commissioner=True, now=AFTER_SEASON,
+                                         accept_flagged_starters=True)  # Phase 3.7: traded starters are flagged
             self.assertTrue(ok, err)
         s = league_summary(self.ctx, "A", is_commissioner=True, now=AFTER_SEASON)
         self.assertEqual(s.week_text, "Season complete")

@@ -87,7 +87,7 @@ class LeagueCase(unittest.TestCase):
                                     ("Team C", "Salvador Perez", "Kyle Tucker")):
                     snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments={"C": c, "OF": of},
                                                  roster_df=stats[stats.Team == team])
-                    ok, err = save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER)
+                    ok, err = save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=COMM, is_commissioner=True, now=AFTER, correction_reason="fixture: lineup recorded after the week")
                     self.assertTrue(ok, err)
                 week = stats.assign(PA=stats["AB"], **{"2B": 0, "3B": 0, "BB": 0, "HBP": 0, "SF": 0, "TB": stats["H"], "G": 6})
                 week.loc[week.Player == "Kyle Tucker", "HR"] = 6

@@ -559,6 +559,17 @@ def render_weekly_lineup_section(
     saved_assignments = dict((saved or {}).get("assignments") or {})
     lineup_locked, edit_message = week_state["locked"], week_state["edit_message"]
     # edit_message is stated in the answer below.
+    if ledger_weeks and is_commissioner and not lineup_locked:
+        # Phase 3.7: a lineup for a week that has ended is a correction with a recorded reason.
+        try:
+            from fantasy_season_ledger import PERIOD_LOCKED, get_period, period_status
+            from fantasy_weekly_lineup import LEDGER_CORRECTION_REASON_KEY
+
+            if period_status(get_period(context, int(selected_week)) or {}) == PERIOD_LOCKED:
+                st.text_input("Reason for this correction (required; kept with the week)",
+                              key=LEDGER_CORRECTION_REASON_KEY, max_chars=300)
+        except Exception:
+            pass
 
     scoring_profile = resolve_hitter_scoring_profile(context, session=session)
     if not ledger_weeks:  # legacy weekly scoring (leagues without a season calendar)

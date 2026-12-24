@@ -648,6 +648,9 @@ def lineup_actor(session: dict[str, Any], context: dict[str, Any], team: str) ->
     return {"user_id": uid, "acting_as": "owner", "team": str(team or "")}, is_commissioner
 
 
+LEDGER_CORRECTION_REASON_KEY = "ledger_lineup_correction_reason"
+
+
 def _record_period_lineup_snapshot(
     session: dict[str, Any],
     context: dict[str, Any],
@@ -689,7 +692,8 @@ def _record_period_lineup_snapshot(
     )
     actor, is_commissioner = lineup_actor(session, context, team)
     ok, err = save_period_lineup(
-        context, number=int(week), team=team, snapshot=snapshot, actor=actor, is_commissioner=is_commissioner
+        context, number=int(week), team=team, snapshot=snapshot, actor=actor, is_commissioner=is_commissioner,
+        correction_reason=str(session.get(LEDGER_CORRECTION_REASON_KEY) or ""),
     )
     return "" if ok else (err or "Could not save the lineup for this period.")
 
