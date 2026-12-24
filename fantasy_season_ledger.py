@@ -170,8 +170,13 @@ def configure_season_calendar(
     period_count: int,
     period_days: int = 7,
     season: int | None = None,
+    allow_past_start: bool = False,
+    now: datetime | None = None,
 ) -> tuple[bool, str]:
     """Create the league's scoring periods. Finalized periods are never rewritten.
+
+    Phase 3.4: Week 1's first day is the league's scoring start; no game before it ever counts. A first day before
+    today would score games already played, so it needs an explicit choice (``allow_past_start``).
 
     Re-running with a different calendar is allowed only while no period is finalized;
     after that the calendar is fixed (changing boundaries would rewrite history).
@@ -185,6 +190,9 @@ def configure_season_calendar(
         return False, f"Choose between 1 and {MAX_PERIODS} scoring periods."
     if not 1 <= days <= 14:
         return False, "A scoring period must be 1 to 14 days."
+    if start < league_today(now) and not allow_past_start:
+        return False, (f"Week 1 would start on {start.isoformat()}, before today. That scores games already played; "
+                       "confirm a past start explicitly, or choose today or a later day.")
     existing = get_season_ledger(context)
     if existing and any(str(p.get("finalized_at") or "") for p in existing["periods"].values() if isinstance(p, dict)):
         return False, "A period is already finalized, so the season calendar can no longer change."
@@ -219,6 +227,8 @@ def configure_season_calendar(
         "period_days": days,
         "count": count,
         "configured_at": _utc_now_iso(),
+        "scoring_start": start.isoformat(),
+        "past_start_confirmed": bool(start < league_today(now)),
     }
     try:
         from fantasy_league_identity import resolve_canonical_league_id

@@ -40,7 +40,7 @@ def _league():
     ctx = {"league_context_id": "archive:qa", "context_type": "real_league", "fantasy_format": "5x5 Roto",
            "league_rosters": {"A": {"players": [{"player_name": n} for n in ("Aaron Judge", "Cal Raleigh", "Bench Guy")]},
                               "B": {"players": [{"player_name": n} for n in ("Juan Soto", "Adley Rutschman")]}}}
-    assert configure_season_calendar(ctx, first_day="2026-04-06", period_count=3)[0]
+    assert configure_season_calendar(ctx, first_day="2026-04-06", period_count=3, allow_past_start=True)[0]
     return ctx
 
 

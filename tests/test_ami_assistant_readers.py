@@ -290,7 +290,7 @@ class WeekHistoryParityTests(shared._LeagueCase):
 class UnstartedWeekTests(shared._LeagueCase):
     def test_an_unstarted_week_stays_private(self) -> None:
         ctx = get_active_league_context(self.session)
-        configure_season_calendar(ctx, first_day="2030-04-01", period_count=2)
+        configure_season_calendar(ctx, first_day="2030-04-01", period_count=2, allow_past_start=True)
         for team in ("Team A", "Team B"):
             snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments={},
                                          roster_df=self.stats[self.stats.Team == team])

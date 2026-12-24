@@ -144,10 +144,12 @@ def _points_league(weights):
            "scoring_settings": {"scoring_type": "Points League", **({"points_weights": weights} if weights else {})},
            "league_rosters": {"A": {"players": [{"player_name": n} for n in ("Aaron Judge", "Cal Raleigh", "Bench Guy")]},
                               "B": {"players": [{"player_name": n} for n in ("Juan Soto", "Adley Rutschman")]}}}
-    assert configure_season_calendar(ctx, first_day="2026-04-06", period_count=3)[0]
+    assert configure_season_calendar(ctx, first_day="2026-04-06", period_count=3, allow_past_start=True)[0]
     for team, assign, names in (("A", {"C": "Cal Raleigh", "OF": "Aaron Judge"}, ["Aaron Judge", "Cal Raleigh", "Bench Guy"]),
                                 ("B", {"C": "Adley Rutschman", "OF": "Juan Soto"}, ["Juan Soto", "Adley Rutschman"])):
-        roster = pd.DataFrame([{"Player": n, "MLBAM ID": _IDS[n]} for n in names])
+        roster = pd.DataFrame([{"Player": n, "MLBAM ID": _IDS[n],
+                                "Eligible Positions": "C" if n in ("Cal Raleigh", "Adley Rutschman") else "OF"}
+                               for n in names])
         snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments=assign, roster_df=roster)
         assert save_period_lineup(ctx, number=1, team=team, snapshot=snap, actor=_COMM, is_commissioner=True, now=_AFTER)[0]
     return ctx

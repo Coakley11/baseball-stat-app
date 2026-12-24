@@ -147,6 +147,7 @@ def finalize_period(
     actor: dict[str, Any],
     is_commissioner: bool,
     score_missing_lineups_as_zero: bool = False,
+    accept_flagged_starters: bool = False,
     stats_source: str = "MLB Stats API byDateRange",
     now: datetime | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
@@ -177,6 +178,13 @@ def finalize_period(
             f"No {label} lineup for: {', '.join(missing)}. Set them (as commissioner for unclaimed teams) "
             "or confirm they score zero."
         ), result
+    # Phase 3.4: a starter must be eligible at his slot (Phase 2 games-played rule, recorded when the lineup was
+    # saved). An ineligible or unverified starter is flagged before the week is final.
+    flagged = flagged_starters(context, number)
+    if flagged and not accept_flagged_starters:
+        names = "; ".join(f"{f['team']}: {f['player_name']} at {f['slot']} ({f['reason']})" for f in flagged)
+        return False, f"Check these starters before finalizing: {names}. Fix the lineup or confirm to score it as saved.", result
+    result["flagged_starters"] = flagged
     result["stats_source"] = stats_source
     result["missing_lineups_scored_zero"] = missing
     result["categories"] = list(scoring_categories(context))  # the scoring this period was final under
@@ -194,6 +202,20 @@ def finalize_period(
         {"at": stamp, "action": "finalized", "actor": dict(actor or {}), "missing_lineups_scored_zero": missing}
     )
     return True, "", result
+
+
+def flagged_starters(context: dict[str, Any] | None, number: int) -> list[dict[str, Any]]:
+    """Starters in a period's saved lineups who are not eligible at their slot, or whose eligibility is unknown."""
+    period = get_period(context, number) or {}
+    out: list[dict[str, Any]] = []
+    for team, snap in sorted((period.get("lineups") or {}).items()):
+        for s in (snap or {}).get("starters") or []:
+            ok = s.get("eligible_for_slot")
+            if ok is True:
+                continue
+            out.append({"team": str(team), "player_name": s.get("player_name"), "slot": s.get("slot"),
+                        "reason": "not eligible at this slot" if ok is False else "eligibility unknown"})
+    return out
 
 
 def period_result(context: dict[str, Any] | None, number: int) -> dict[str, Any] | None:

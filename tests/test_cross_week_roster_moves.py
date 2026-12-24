@@ -56,7 +56,7 @@ class CrossWeekRosterMoveTests(unittest.TestCase):
         self.first_day = league_today() + timedelta(days=3)
         with _as("local:qa"):
             ctx = get_active_league_context(self.session)
-            ok, err = configure_season_calendar(ctx, first_day=self.first_day, period_count=2)
+            ok, err = configure_season_calendar(ctx, first_day=self.first_day, period_count=2, allow_past_start=True)
             self.assertTrue(ok, err)
             upsert_league_context(self.session, ctx)
             for team, c, of in (("Team A", "Cal Raleigh", "Aaron Judge"), ("Team C", "Salvador Perez", "Kyle Tucker")):

@@ -76,9 +76,17 @@ def render_season_calendar_setup(
         with st.form("season_calendar_form", border=False):
             first_day = st.date_input("First day of Week 1", value=_default_first_day(), key="season_calendar_first_day")
             count = st.number_input("Number of weeks", min_value=1, max_value=30, value=26, step=1, key="season_calendar_count")
+            past_ok = st.checkbox(
+                "Week 1 may start before today (scores games already played)",
+                value=False,
+                key="season_calendar_past_start",
+                help="Scoring starts on Week 1's first day: games before it never count. A past first day scores "
+                     "games already played, so it must be chosen on purpose.",
+            )
             submitted = st.form_submit_button("Create season calendar", type="primary", icon=_icons.CALENDAR)
         if submitted:
-            ok, err = configure_season_calendar(context, first_day=first_day, period_count=int(count))
+            ok, err = configure_season_calendar(context, first_day=first_day, period_count=int(count),
+                                                allow_past_start=bool(past_ok))
             if not ok:
                 st.error(err)
                 return False

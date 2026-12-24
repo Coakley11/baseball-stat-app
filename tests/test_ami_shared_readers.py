@@ -317,7 +317,7 @@ class LineupStatusTests(_LeagueCase):
 
     def test_season_calendar_week(self):
         ctx = get_active_league_context(self.session)
-        configure_season_calendar(ctx, first_day="2030-04-01", period_count=3)
+        configure_season_calendar(ctx, first_day="2030-04-01", period_count=3, allow_past_start=True)
         upsert_league_context(self.session, ctx)
         status = api.week_lineup_status(self.session)
         self.assertEqual((status.week, status.has_season_calendar, status.period_status), (1, True, "upcoming"))
@@ -529,7 +529,7 @@ class WeekViewTests(_LeagueCase):
         from fantasy_season_results import finalize_period
 
         ctx = get_active_league_context(self.session)
-        configure_season_calendar(ctx, first_day="2026-04-06", period_count=2)
+        configure_season_calendar(ctx, first_day="2026-04-06", period_count=2, allow_past_start=True)
         for team, c, of in (("Team A", "Cal Raleigh", "Aaron Judge"), ("Team B", "Adley Rutschman", "Juan Soto"),
                             ("Team C", "Salvador Perez", "Kyle Tucker")):
             roster = self.stats[self.stats.Team == team]
@@ -578,7 +578,7 @@ class WeekViewTests(_LeagueCase):
 
     def test_unstarted_week_lineups_stay_private(self):
         ctx = get_active_league_context(self.session)
-        configure_season_calendar(ctx, first_day="2030-04-01", period_count=2)
+        configure_season_calendar(ctx, first_day="2030-04-01", period_count=2, allow_past_start=True)
         for team in ("Team A", "Team B"):
             roster = self.stats[self.stats.Team == team]
             snap = build_lineup_snapshot(team=team, slots=["C", "OF"], slot_assignments={}, roster_df=roster)

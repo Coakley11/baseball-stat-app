@@ -32,7 +32,7 @@ def _at(day: str, hour: int = 16) -> datetime:
 
 def _context() -> dict:
     ctx = {"league_context_id": "archive:qa", "context_type": "real_league", "league_rosters": {}}
-    ok, err = configure_season_calendar(ctx, first_day="2026-04-06", period_count=3)
+    ok, err = configure_season_calendar(ctx, first_day="2026-04-06", period_count=3, allow_past_start=True)
     assert ok, err
     return ctx
 
@@ -72,7 +72,7 @@ class CalendarTests(unittest.TestCase):
     def test_calendar_is_fixed_once_a_period_is_finalized(self):
         ctx = _context()
         get_season_ledger(ctx)["periods"]["P1"]["finalized_at"] = "2026-04-14T00:00:00+00:00"
-        ok, err = configure_season_calendar(ctx, first_day="2026-05-01", period_count=2)
+        ok, err = configure_season_calendar(ctx, first_day="2026-05-01", period_count=2, allow_past_start=True)
         self.assertFalse(ok)
         self.assertIn("can no longer change", err)
         self.assertEqual(get_period(ctx, 1)["start"], "2026-04-06")
@@ -89,8 +89,8 @@ class CalendarTests(unittest.TestCase):
 
     def test_invalid_calendar_is_refused(self):
         ctx = {}
-        self.assertFalse(configure_season_calendar(ctx, first_day="", period_count=3)[0])
-        self.assertFalse(configure_season_calendar(ctx, first_day="2026-04-06", period_count=0)[0])
+        self.assertFalse(configure_season_calendar(ctx, first_day="", period_count=3, allow_past_start=True)[0])
+        self.assertFalse(configure_season_calendar(ctx, first_day="2026-04-06", period_count=0, allow_past_start=True)[0])
 
 
 class SnapshotTests(unittest.TestCase):
@@ -189,7 +189,7 @@ class SaveWeeklyLineupIntegrationTests(unittest.TestCase):
         if not commissioner:
             ctx["metadata"] = {**(ctx.get("metadata") or {}), "commissioner_user_id": "user:someone-else"}
         if calendar_start is not None:
-            configure_season_calendar(ctx, first_day=league_today() + timedelta(days=calendar_start), period_count=2)
+            configure_season_calendar(ctx, first_day=league_today() + timedelta(days=calendar_start), period_count=2, allow_past_start=True)
         upsert_league_context(session, ctx)
         return session
 

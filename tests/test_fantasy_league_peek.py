@@ -63,7 +63,7 @@ class PeekTests(unittest.TestCase):
         _league(self.session)
         with _as("local:qa"):
             ctx = get_active_league_context(self.session)
-            configure_season_calendar(ctx, first_day="2026-04-06", period_count=2)
+            configure_season_calendar(ctx, first_day="2026-04-06", period_count=2, allow_past_start=True)
             from fantasy_league_context import upsert_league_context
 
             upsert_league_context(self.session, ctx)

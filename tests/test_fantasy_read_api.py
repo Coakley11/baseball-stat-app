@@ -77,7 +77,7 @@ class ReadApiTests(unittest.TestCase):
     def test_official_view_equals_official_standings(self):
         with _as("local:qa"):
             ctx = get_active_league_context(self.session)
-            configure_season_calendar(ctx, first_day="2026-04-06", period_count=2)
+            configure_season_calendar(ctx, first_day="2026-04-06", period_count=2, allow_past_start=True)
             for team, c, of in (("Team A", "Cal Raleigh", "Aaron Judge"), ("Team B", "Adley Rutschman", "Juan Soto"),
                                 ("Team C", "Salvador Perez", "Kyle Tucker")):
                 roster = self.stats[self.stats.Team == team]

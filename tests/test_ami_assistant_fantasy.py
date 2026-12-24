@@ -81,7 +81,7 @@ class LeagueCase(unittest.TestCase):
         with _as(ME):
             ctx = get_active_league_context(self.session)
             if self.calendar:
-                configure_season_calendar(ctx, first_day="2026-04-06", period_count=30)
+                configure_season_calendar(ctx, first_day="2026-04-06", period_count=30, allow_past_start=True)
             if self.calendar and self.finalize:
                 for team, c, of in (("Team A", "Cal Raleigh", "Aaron Judge"), ("Team B", "Adley Rutschman", "Juan Soto"),
                                     ("Team C", "Salvador Perez", "Kyle Tucker")):
