@@ -200,6 +200,12 @@ def render_official_standings(st: Any, context: dict[str, Any] | None) -> bool:
             if col in shown.columns:
                 shown[col] = shown[col].map(_fmt_rate)
         shown = shown.drop(columns=[c for c in ("H", "AB") if c in shown.columns])
+        try:
+            from stat_basis import earned_basis
+
+            st.caption(earned_basis(weeks))  # Phase 3.1: what these numbers are
+        except ImportError:
+            pass
         st.caption(
             f"Sum of finalized weeks ({', '.join(str(w) for w in weeks)}). Each week counts the lineup used that week; "
             "later drops and trades never change a completed week. Tied teams split category points."

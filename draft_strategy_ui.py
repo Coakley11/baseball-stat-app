@@ -368,6 +368,12 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
             u1.section_label(st, "Roster")
             u1.people_rows(st, _roster_people(profile["roster"], pool, session))
         if rows:
+            try:
+                from stat_basis import draft_projection_basis
+
+                st.caption(draft_projection_basis(session, context))  # Phase 3.1: the same basis line as Draft Assistant
+            except Exception:
+                pass
             weak, strong = [r for r in rows if r.level == WEAK], [r for r in rows if r.level == STRONG]
             if weak or strong:
                 col_weak, col_strong = st.columns(2)
@@ -385,7 +391,7 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
             if weak:
                 u1.callout(st, "Draft priorities:", "look for " + " and ".join(r.label for r in weak[:2]) + ".")
         elif profile["category_needs"]:
-            u1.section_label(st, "Weak for the player pool")
+            u1.section_label(st, "Compared with the draft pool (projections)")
             u1.chips(st, [(f"⚠️ {c['label']} ({c['level'].lower()})", "warn") for c in profile["category_needs"]], large=True)
         elif not profile["roster"]:
             st.caption("Strengths and weaknesses appear once your team has drafted players.")

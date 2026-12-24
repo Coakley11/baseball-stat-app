@@ -21039,8 +21039,20 @@ elif active_page == "Draft Assistant Simulator":
             from team_category_standing import points_per_player, summary_lines
 
             with st.container(border=True, key="da_team_standing"):
-                st.markdown(f"**{assistant_my_team_name} compared with the other {len(_rivals)} "
-                            f"team{'s' if len(_rivals) != 1 else ''}**")
+                # Phase 3.1: name the league and the basis (projection season, window, approach, per player).
+                try:
+                    from fantasy_league_context import get_active_league_context as _da_ctx_fn
+                    from stat_basis import draft_projection_basis
+
+                    _da_ctx = _da_ctx_fn(st.session_state)
+                    _da_league = str((_da_ctx or {}).get("display_name") or (_da_ctx or {}).get("league_name") or "").strip()
+                    _da_basis = draft_projection_basis(st.session_state, _da_ctx)
+                except Exception:
+                    _da_league, _da_basis = "", ""
+                st.markdown(f"**{assistant_my_team_name}{(' · ' + _da_league) if _da_league else ''} compared with "
+                            f"the other {len(_rivals)} team{'s' if len(_rivals) != 1 else ''}**")
+                if _da_basis:
+                    st.caption(_da_basis)
                 st.markdown("  \n".join(summary_lines(_da_standings, players=len(_my_players))))
                 if "point" in str(draft_format).lower():
                     from fantasy_settings_context import effective_fantasy_settings
@@ -23241,6 +23253,9 @@ elif active_page == DRAFT_LAB_PAGE:
             if is_dataframe_empty(team_analysis):
                 st.info("Team ranking data is not available yet. Run the draft simulation.")
             else:
+                # Phase 3.1 (S11): these are projections at draft time and ranks among the simulated teams.
+                st.caption("Draft-time projections · team totals · Team Strengths/Weaknesses are each team's best and "
+                           "worst category ranks among the simulated teams (not margins, not actual results).")
                 render_output_table(
                     clean_ui_columns(format_team_projected_totals_table(team_analysis.copy(), for_export=False)),
                     key="draft_lab_team_analysis",
@@ -31530,11 +31545,18 @@ elif active_page == "Fantasy Standings Tracker":
     stats_file = None
     current_stats = pd.DataFrame()
     pitcher_stats = pd.DataFrame()
-    api_season = 2026
+    # Phase 3.1: the MLB season comes from the league calendar (else the current season), not a fixed year.
+    try:
+        from fantasy_league_context import get_active_league_context as _season_ctx_fn
+        from stat_basis import stats_season as _stats_season
+
+        api_season = _stats_season(_season_ctx_fn(st.session_state))
+    except Exception:
+        api_season = 2026
     _should_fetch_api = False
 
     if stats_source == "MLB API Auto-Fetch":
-        validate_number_state("standings_api_season", 2026, min_value=2020, max_value=2035)
+        validate_number_state("standings_api_season", api_season, min_value=2020, max_value=2035)
         api_season = st.number_input(
             "MLB API Season",
             min_value=2020,
@@ -31886,6 +31908,12 @@ elif active_page == "Fantasy Standings Tracker":
                 display_rows=300,
             )
             st.markdown(f"**{_SNAPSHOT_LABEL}: ranking table**")
+            try:
+                from stat_basis import mlb_stats_basis as _mlb_basis
+
+                st.caption(_mlb_basis(int(api_season), as_of=str(st.session_state.get("_fantasy_standings_stats_loaded_at") or "")[:10]))
+            except Exception:
+                pass
             try:
                 from fantasy_weekly_hitter_scoring import cumulative_standings_rows
 

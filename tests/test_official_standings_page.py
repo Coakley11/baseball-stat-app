@@ -75,7 +75,8 @@ class RenderOfficialStandingsTests(unittest.TestCase):
         self.assertNotIn("H", shown.columns)
         self.assertNotIn("AB", shown.columns)
         self.assertEqual(shown.loc[0, "AVG"], ".350")  # (5+2)/(10+10), formatted like a batting average
-        self.assertIn("Sum of finalized weeks (1)", st.texts("caption")[0])
+        self.assertIn("Official league results · finalized weeks 1", st.texts("caption")[0])  # Phase 3.1 basis line
+        self.assertTrue(any("Sum of finalized weeks (1)" in c for c in st.texts("caption")))
 
 
 if __name__ == "__main__":
