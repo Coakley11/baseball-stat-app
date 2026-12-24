@@ -2132,6 +2132,15 @@ def save_simulator_league_context(
             # A Simulator save never rewrites a Live Draft record, even when the board still holds
             # identical picks (an unedited Live Draft handoff). Save it as its own mock.
             resolved_draft_id, league_context_id = None, None
+    if league_context_id:
+        # Saving onto a league that already exists keeps its name on the Library entry too, so the two never differ
+        # (Owner QA 2026-12-23: the entry took the newly typed name, the league kept its own). Rename changes both.
+        _stored_ctx = (ensure_fantasy_league_context_state(session).get("contexts") or {}).get(league_context_id)
+        if isinstance(_stored_ctx, dict):
+            _kept = league_display_name(_stored_ctx)
+            if _kept and _kept.lower() not in PLACEHOLDER_LEAGUE_NAMES:
+                label = _kept
+                draft_name = _kept
     entry = save_simulator_team_archive(
         session,
         board_df,

@@ -48,5 +48,33 @@ class LeagueNameTests(unittest.TestCase):
                          "Converted Simulator")
 
 
+class ResaveNameConsistencyTests(unittest.TestCase):
+    def test_resaving_with_another_typed_name_keeps_one_name_everywhere(self) -> None:
+        from draft_archive_state import get_draft_archive
+
+        session = {"room_your_team": "Joe", "draft_shared_settings": {}}
+        _e, ctx = save_simulator_league_context(session, _board(), my_team_name="Joe", draft_name="Converted Simulator")
+        e2, ctx2 = save_simulator_league_context(session, _board(), my_team_name="Joe", draft_name="Simulator — Joe")
+        self.assertEqual(ctx2["league_context_id"], ctx["league_context_id"])
+        stored = (ensure_fantasy_league_context_state(session).get("contexts") or {})[ctx["league_context_id"]]
+        self.assertEqual(stored["league_name"], "Converted Simulator")
+        self.assertEqual(get_draft_archive(session, e2["draft_id"])["draft_name"], "Converted Simulator")
+
+
+class PostSaveSetActiveTests(unittest.TestCase):
+    def test_yes_set_active_works_as_a_callback(self) -> None:
+        from unittest import mock
+
+        import draft_archive_ui as ui
+
+        fake_st = mock.MagicMock()
+        fake_st.session_state = {}
+        with mock.patch.dict("sys.modules", {"streamlit": fake_st}), \
+                mock.patch.object(ui, "_activate_archive_entry") as act:
+            ui._on_click_post_save_set_active("draft-1")
+        act.assert_called_once()
+        self.assertEqual(act.call_args.args[2], "draft-1")
+
+
 if __name__ == "__main__":
     unittest.main()
