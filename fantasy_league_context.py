@@ -274,10 +274,25 @@ def _player_name_from_row(row: dict[str, Any]) -> str:
 
 
 def _player_id_from_row(row: dict[str, Any]) -> str:
+    from player_identity import clean_text
+
     for key in ("player_id", "playerID", "playerId", "mlbam_id", "ID"):
-        val = str(row.get(key) or "").strip()
+        val = clean_text(row.get(key))
         if val:
             return val
+    return ""
+
+
+def _mlbam_from_row(row: dict[str, Any]) -> str:
+    from player_identity import clean_text
+
+    for key in ("mlbam_id", "MLBAM ID", "mlbamId"):
+        val = clean_text(row.get(key))
+        if val:
+            try:
+                return str(int(float(val)))
+            except (TypeError, ValueError):
+                continue
     return ""
 
 
@@ -285,14 +300,25 @@ def _normalize_player_entry(row: dict[str, Any], *, team_name: str) -> dict[str,
     source = dict(row)
     player_name = _player_name_from_row(source)
     player_id = _player_id_from_row(source)
+    from player_identity import clean_text
+
+    # Phase 2: the canonical games-played eligibility first; never the text "nan" / "None" as a position.
     positions: list[str] = []
-    for key in ("positions", "Primary Position", "position", "Pos"):
+    for key in ("positions", "Eligible Positions", "Primary Position", "position", "Pos"):
         raw = source.get(key)
         if isinstance(raw, list):
-            positions = [str(p).strip() for p in raw if str(p).strip()]
-            break
-        if raw is not None and str(raw).strip():
-            positions = [str(raw).strip()]
+            positions = [clean_text(p) for p in raw if clean_text(p)]
+            if positions:
+                break
+            continue
+        text = clean_text(raw)
+        if text:
+            if key == "Eligible Positions":
+                from fantasy_position_eligibility import split_positions
+
+                positions = split_positions(text)
+            else:
+                positions = [text]
             break
     pick_val = source.get("pick") if source.get("pick") is not None else source.get("Pick")
     round_val = source.get("round") if source.get("round") is not None else source.get("Round")
@@ -300,6 +326,7 @@ def _normalize_player_entry(row: dict[str, Any], *, team_name: str) -> dict[str,
         "player_name": player_name,
         "player_key": normalize_player_key(player_name),
         "player_id": player_id,
+        "mlbam_id": _mlbam_from_row(source),
         "positions": positions,
         "pick": pick_val,
         "round": round_val,
@@ -428,11 +455,16 @@ def league_context_roster_dataframe(context: dict[str, Any]) -> pd.DataFrame:
                 "Player": player_name,
                 "Team": fantasy_team,
             }
-            positions = player.get("positions") or []
+            from player_identity import clean_text
+
+            positions = [p for p in (player.get("positions") or []) if clean_text(p)]
             if positions:
                 row["Primary Position"] = str(positions[0])
-            elif source.get("Primary Position"):
+            elif clean_text(source.get("Primary Position")):
                 row["Primary Position"] = str(source.get("Primary Position"))
+            mlbam = clean_text(player.get("mlbam_id")) or _mlbam_from_row(source)
+            if mlbam:
+                row["MLBAM ID"] = mlbam
             for src_key, dst_key in (("Pick", "Pick"), ("Round", "Round"), ("pick", "Pick"), ("round", "Round")):
                 if src_key in source and dst_key not in row:
                     row[dst_key] = source[src_key]
@@ -460,7 +492,22 @@ def build_roster_stats_from_league_context(
     if "Player Key" not in stats.columns:
         name_col = "Player" if "Player" in stats.columns else stats.columns[0]
         stats["Player Key"] = stats[name_col].apply(normalize_name_fn)
-    roster_stats = work.merge(stats, on="Player Key", how="left", suffixes=("", "_stats"))
+    # Phase 2: each roster player is joined to at most one stats row by identity (MLBAM id, then a unique exact or
+    # normalized name): two players sharing a name (the Max Muncys) are never merged into one roster row twice.
+    from player_identity import resolve_player_rows
+
+    stats_name_col = "Player" if "Player" in stats.columns else stats.columns[0]
+    refs = [{"MLBAM ID": rec.get("MLBAM ID"), "Player": rec.get("Player")} for rec in work.to_dict("records")]
+    hits = resolve_player_rows(stats, refs, name_col=stats_name_col)
+    stats_cols = [c for c in stats.columns if c != "Player Key"]
+    matched = pd.DataFrame(
+        [stats.loc[idx, stats_cols].to_dict() if idx is not None else {} for idx in hits],
+        columns=stats_cols,
+        index=work.index,
+    )
+    roster_stats = work.copy()
+    for col in stats_cols:
+        roster_stats[f"{col}_stats" if col in work.columns else col] = matched[col]
     if "Player_stats" in roster_stats.columns:
         roster_stats["Player"] = roster_stats["Player"].fillna(roster_stats["Player_stats"])
     # Imported boards often carry names only: take position/team from the stats feed
@@ -470,6 +517,17 @@ def build_roster_stats_from_league_context(
         if base in roster_stats.columns and dup in roster_stats.columns:
             blank = roster_stats[base].isna() | (roster_stats[base].astype(str).str.strip().isin(["", "nan", "None"]))
             roster_stats.loc[blank, base] = roster_stats.loc[blank, dup]
+    # A saved position the player is no longer eligible at (an older career position) gives way to the feed's, so
+    # Lineup, Waiver and the draft pages all show the same eligibility.
+    if "Primary Position_stats" in roster_stats.columns and "Eligible Positions" in roster_stats.columns:
+        from fantasy_position_eligibility import split_positions
+
+        for idx in roster_stats.index:
+            elig = split_positions(roster_stats.at[idx, "Eligible Positions"])
+            saved = split_positions(roster_stats.at[idx, "Primary Position"])
+            feed = roster_stats.at[idx, "Primary Position_stats"]
+            if elig and saved and not set(saved) <= set(elig) and split_positions(feed):
+                roster_stats.at[idx, "Primary Position"] = feed
     return roster_stats
 
 

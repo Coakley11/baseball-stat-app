@@ -394,11 +394,16 @@ def _render_team(st: Any, session: dict[str, Any], profile: dict[str, Any], pool
 def _roster_people(names: list[str], pool: Any, session: Any = None) -> list[dict[str, Any]]:
     """Roster rows with position and photo. Photos use the app's shared headshot lookup (ids on file first, then a
     few cached MLB lookups per run, as the queues do); with no photo the row shows initials."""
-    pos_by_name: dict[str, str] = {}
+    pos_by_name: dict[str, list[str]] = {}
     try:
-        if pool is not None and "fullName" in pool.columns and "Primary Position" in pool.columns:
-            sub = pool[pool["fullName"].astype(str).isin(set(names))]
-            pos_by_name = dict(zip(sub["fullName"].astype(str), sub["Primary Position"].astype(str)))
+        if pool is not None and "fullName" in pool.columns:
+            from fantasy_position_eligibility import eligible_positions_from_row, format_positions
+            from player_identity import resolve_player_rows
+
+            for n, idx in zip(names, resolve_player_rows(pool, names)):
+                if idx is not None:
+                    text = format_positions(eligible_positions_from_row(pool.loc[idx]))
+                    pos_by_name[n] = [p for p in text.split(", ") if p]
     except Exception:
         pos_by_name = {}
     out = []
@@ -421,8 +426,7 @@ def _roster_people(names: list[str], pool: Any, session: Any = None) -> list[dic
             photo = url.replace("d_people:generic:headshot:83:current.png/", "")  # no generic stand-in: initials show instead
         except Exception:
             photo = ""
-        pos = pos_by_name.get(n, "")
-        out.append({"name": n, "positions": [pos] if pos and pos.lower() != "nan" else [], "photo": photo})
+        out.append({"name": n, "positions": list(pos_by_name.get(n) or []), "photo": photo})
     return out
 
 

@@ -284,6 +284,10 @@ def _backfill_drafted_analytics_from_pool(room: dict[str, Any], pool: Any) -> in
     df = pool if isinstance(pool, pd.DataFrame) else pd.DataFrame(pool)
     by_id: dict[str, dict[str, Any]] = {}
     by_name: dict[str, dict[str, Any]] = {}
+    by_key: dict[str, dict[str, Any]] = {}
+    ambiguous_keys: set[str] = set()
+    from live_draft_player_identity import normalized_player_key
+
     name_col = "fullName" if "fullName" in df.columns else ("Player" if "Player" in df.columns else None)
     for _, row in df.iterrows():
         rec = row.to_dict()
@@ -294,6 +298,11 @@ def _backfill_drafted_analytics_from_pool(room: dict[str, Any], pool: Any) -> in
             nm = str(row.get(name_col) or "").strip().lower()
             if nm:
                 by_name[nm] = rec
+                key = normalized_player_key(nm)
+                if key:
+                    if key in by_key:
+                        ambiguous_keys.add(key)
+                    by_key[key] = rec
     fields = (
         "Model Rank",
         "Market Rank",
@@ -317,6 +326,10 @@ def _backfill_drafted_analytics_from_pool(room: dict[str, Any], pool: Any) -> in
         "proj_ERA",
         "proj_WHIP",
         "playerID",
+        # Phase 2: the projection pool's canonical games-played positions and MLB id replace the market pool's.
+        "Primary Position",
+        "Eligible Positions",
+        "MLBAM ID",
     )
     updated = 0
 
@@ -329,6 +342,10 @@ def _backfill_drafted_analytics_from_pool(room: dict[str, Any], pool: Any) -> in
         if not src:
             nm = str(rec.get("fullName") or rec.get("Player") or "").strip().lower()
             src = by_name.get(nm) if nm else None
+        if not src and nm:
+            # Phase 2: "Fernando Tatis Jr." (market pool) is the projection pool's "Fernando Tatis": a normalized
+            # name that exactly one pool row has.
+            src = by_key.get(normalized_player_key(nm)) if normalized_player_key(nm) not in ambiguous_keys else None
         if not src:
             return
         # Preserve fantasy Team / Fantasy Team; restore MLB club from pool.
@@ -342,6 +359,12 @@ def _backfill_drafted_analytics_from_pool(room: dict[str, Any], pool: Any) -> in
             if col == "MLB Team":
                 continue
             if col in src and src.get(col) is not None:
+                if col in ("Primary Position", "Eligible Positions", "MLBAM ID"):
+                    try:
+                        if pd.isna(src.get(col)) or not str(src.get(col)).strip():
+                            continue
+                    except (TypeError, ValueError):
+                        pass
                 rec[col] = src.get(col)
         # Historical Fantasy Edge = Market Rank − Model Rank when both present.
         try:

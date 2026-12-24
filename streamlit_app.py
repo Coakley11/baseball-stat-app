@@ -7194,6 +7194,33 @@ def compute_team_aware_draft_room_fit(
 
 
 @st.cache_data(show_spinner=False)
+def _join_board_to_pool(board_df, pool_df, pick_info):
+    """Board picks with their pool columns, each pick joined to its player by identity (player_identity), not by
+    exact name, so "Fernando Tatis Jr." on the board finds the pool's "Fernando Tatis"."""
+    if board_df is None or board_df.empty:
+        return board_df.copy() if board_df is not None else pd.DataFrame()
+    from player_identity import resolve_player_rows
+
+    refs = [
+        {"playerID": rec.get("playerID"), "MLBAM ID": rec.get("MLBAM ID"), "Player": rec.get("Player")}
+        for rec in board_df.to_dict("records")
+    ]
+    indexes = resolve_player_rows(pool_df, refs)
+    info_cols = [c for c in pick_info.columns if c != "Player"]
+    rows = [
+        (pick_info.loc[idx, info_cols].to_dict() if idx is not None and idx in pick_info.index else {c: np.nan for c in info_cols})
+        for idx in indexes
+    ]
+    info = pd.DataFrame(rows, columns=info_cols, index=board_df.index)
+    out = board_df.copy()
+    for col in info_cols:
+        if col in out.columns:
+            out[col] = info[col].where(info[col].notna(), out[col])
+        else:
+            out[col] = info[col]
+    return out
+
+
 def build_draft_room_roster_view(draft_results, fantasy_team):
     """Create a lineup-style roster view for a selected fantasy team in Draft Room."""
     if draft_results is None or draft_results.empty:
@@ -7209,16 +7236,21 @@ def build_draft_room_roster_view(draft_results, fantasy_team):
 
     slot_counts = {}
     roster_rows = []
-    for _, r in team_df.sort_values(["Primary Position", "Pick"]).iterrows():
-        pos = str(r.get("Primary Position", "DH"))
-        slot_counts[pos] = slot_counts.get(pos, 0) + 1
-        slot = f"{pos}{slot_counts[pos]}"
+    from player_identity import clean_text
+
+    for _, r in team_df.sort_values(["Primary Position", "Pick"], na_position="last").iterrows():
+        # A player the pool could not identify has no position: never "nan1" / "nan" / "None".
+        pos = clean_text(r.get("Primary Position"))
+        key = pos or "—"
+        slot_counts[key] = slot_counts.get(key, 0) + 1
+        slot = f"{pos}{slot_counts[key]}" if pos else "—"
 
         roster_rows.append({
             "Roster Slot": slot,
             "Player": r.get("Player", ""),
-            "Primary Position": pos,
-            "MLB Team": r.get("MLB Team", ""),
+            "Primary Position": pos or "—",
+            "Eligible Positions": clean_text(r.get("Eligible Positions")) or pos or "—",
+            "MLB Team": clean_text(r.get("MLB Team")) or "—",
             "Pick": r.get("Pick", np.nan),
             "Market Rank": r.get("Market Rank", np.nan),
             "Model Rank": r.get("Model Rank", np.nan),
@@ -7602,12 +7634,31 @@ def attach_fantasy_position_columns(player_df: pd.DataFrame, recent_source: pd.D
                 out = out.drop(columns=[drop_c])
         out = out.merge(ctx, on="playerID", how="left")
     window_pos = _positions_played_in_recent_window(recent_source)
+    # Phase 2: a window that reaches the latest season uses the one games-played rule every fantasy page uses
+    # (current MLB season + prior season) for each player that rule has games for; older windows keep their own.
+    canonical: dict = {}
+    try:
+        window_end = int(pd.to_numeric(recent_source["yearID"], errors="coerce").max())
+        if "playerID" in out.columns and window_end >= int(year_max):
+            from fantasy_position_eligibility import lahman_player_eligibility
+
+            canonical = {
+                pid: rec for pid, rec in lahman_player_eligibility(
+                    int(year_max) + 1, list(out["playerID"].astype(str).unique())
+                ).items()
+                if rec.get("positions") and rec.get("source") and rec.get("source") != "career primary position"
+            }
+    except Exception:
+        canonical = {}
     displays, token_lists = [], []
+    order = {p: i for i, p in enumerate(("C", "1B", "2B", "3B", "SS", "OF", "DH", "P"))}
     for _, row in out.iterrows():
         _, career_toks = _fantasy_position_display_tokens(row.get("careerPrimaryPos"), row.get("primaryPos"))
         pid = str(row.get("playerID", ""))
         window_toks = window_pos.get(pid, [])
         tokens = list(dict.fromkeys(list(career_toks) + list(window_toks)))
+        if pid in canonical:
+            tokens = sorted(canonical[pid]["positions"], key=lambda t: order.get(t, 99))
         if not tokens:
             tokens = ["DH"]
         display_parts = ["DH/UTIL" if t == "DH" else t for t in tokens]
@@ -8376,6 +8427,14 @@ def build_draft_lab_player_pool(yearly_source, market_df, draft_window=3, fantas
     pool["Team"] = pool["Team"].apply(current_franchise_name)
     pool["Primary Position"] = pool.get("careerPrimaryPos", pool.get("primaryPos", "DH")).fillna(pool.get("primaryPos", "DH")).fillna("DH")
     pool["Primary Position"] = pool["Primary Position"].replace({"": "DH", "PH": "DH", "PR": "DH"}).fillna("DH")
+    # Phase 2: the same games-played eligibility as Lineup and Waiver (current MLB season + prior Lahman season),
+    # and the MLBAM id, so every draft page and every later page agree on a player's positions.
+    try:
+        from fantasy_position_eligibility import attach_pool_eligibility
+
+        pool = attach_pool_eligibility(pool, max_year + 1)
+    except Exception:
+        pass
     ohtani_mask = pool["fullName"].astype(str).str.contains("Shohei Ohtani", case=False, na=False)
     if ohtani_mask.any():
         hitter_mask = ohtani_mask & (safe_numeric_series(pool, "AB", 0) > 0)
@@ -19422,6 +19481,12 @@ elif active_page == "Fantasy Sleepers & Busts":
     fantasy_df["Team"] = fantasy_df["Team"].replace({"ATH": "Athletics", "OAK": "Athletics"}).fillna("Unknown")
     fantasy_df["Primary Position"] = fantasy_df.get("careerPrimaryPos", fantasy_df.get("primaryPos", "DH")).fillna(fantasy_df.get("primaryPos", "DH")).fillna("DH")
     fantasy_df["Primary Position"] = fantasy_df["Primary Position"].replace({"": "DH", "PH": "DH", "PR": "DH"}).fillna("DH")
+    try:
+        from fantasy_position_eligibility import attach_pool_eligibility
+
+        fantasy_df = attach_pool_eligibility(fantasy_df, int(year_max) + 1)
+    except Exception:
+        pass
     fantasy_df["Bats"] = fantasy_df.get("bats", "Unknown").replace({"": "Unknown"}).fillna("Unknown")
     if "primaryLeague" in fantasy_df.columns:
         fantasy_df["League"] = fantasy_df["primaryLeague"].replace({"AL": "American League", "NL": "National League", "": "Unknown"}).fillna("Unknown")
@@ -19587,7 +19652,9 @@ elif active_page == "Fantasy Sleepers & Busts":
 
     if sleeper_sync_enabled:
         if sleeper_synced_drafted:
-            fantasy_df = fantasy_df[~fantasy_df["fullName"].astype(str).isin(set(sleeper_synced_drafted))].copy()
+            from player_identity import taken_rows_mask
+
+            fantasy_df = fantasy_df[~taken_rows_mask(fantasy_df, sleeper_synced_drafted)].copy()
 
         if sleeper_synced_roster and "Primary Position" in fantasy_df.columns:
             sleeper_roster_df = fantasy_df.iloc[0:0].copy()
@@ -19597,7 +19664,9 @@ elif active_page == "Fantasy Sleepers & Busts":
             # Derive current roster positions from yearly/fantasy data still available in memory.
             # If not found, skip position narrowing rather than crashing.
             try:
-                roster_pos_counts = fantasy_df[fantasy_df["fullName"].isin(roster_names_set)]["Primary Position"].value_counts().to_dict()
+                from player_identity import roster_rows
+
+                roster_pos_counts = roster_rows(fantasy_df, roster_names_set)["Primary Position"].value_counts().to_dict()
             except Exception:
                 roster_pos_counts = {}
 
@@ -20614,7 +20683,9 @@ elif active_page == "Draft Assistant Simulator":
                 pass
 
         # Automatically infer position needs from host-configured draft slots (live draft room).
-        roster_df_auto = draft_df[draft_df["fullName"].isin(set(my_roster))].copy()
+        from player_identity import roster_rows as _roster_rows
+
+        roster_df_auto = _roster_rows(draft_df, my_roster)
         try:
             from draft_context import resolve_draft_context
             from draft_ami_helpers import infer_draft_assistant_needs
@@ -21007,7 +21078,9 @@ elif active_page == "Draft Assistant Simulator":
                 draft_df, names=drafted_or_owned_players, ids=_da_drafted_ids, name_col="fullName"
             )
         except ImportError:
-            available = draft_df[~draft_df["fullName"].isin(drafted_or_owned_players)].copy()
+            from player_identity import taken_rows_mask as _taken_rows_mask
+
+            available = draft_df[~_taken_rows_mask(draft_df, drafted_or_owned_players)].copy()
         try:
             from live_draft_roster_slots import exclude_pitchers_when_no_pitcher_slots
 
@@ -21612,7 +21685,9 @@ elif active_page == "Draft Assistant Simulator":
                 )
 
             st.subheader("Roster construction heatmap")
-            roster_df = draft_df[draft_df["fullName"].isin(set(my_roster))].copy()
+            from player_identity import roster_rows as _roster_rows
+
+            roster_df = _roster_rows(draft_df, my_roster)
             if roster_df.empty:
                 st.info("Draft players onto your team in Draft Room to see category strength vs the pool.")
             else:
@@ -22447,9 +22522,9 @@ elif active_page == "Draft Room Simulator":
             "fullName", "Team", "Primary Position", "Market Rank", "Model Rank", "Fantasy Edge",
             "Draft Fit Score", "ML Projection Score", "Expected Fantasy Value",
             "proj_R", "proj_HR", "proj_RBI", "proj_SB", "proj_BA", "proj_OPS"
-        ]].rename(columns={"fullName": "Player", "Team": "MLB Team"})
+        ] + [c for c in ("Eligible Positions",) if c in room_df.columns]].rename(columns={"fullName": "Player", "Team": "MLB Team"})
 
-        draft_results = edited_draft.merge(pick_info, on="Player", how="left")
+        draft_results = _join_board_to_pool(edited_draft, room_df, pick_info)
         with st.expander("Pick log with model scores (export)", expanded=False):
             st.caption(
                 "Same picks as the board, with market/model columns attached. "

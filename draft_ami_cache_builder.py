@@ -152,7 +152,9 @@ def build_draft_assistant_ami_cache_from_board_state(
 
     from draft_ami_helpers import infer_draft_assistant_needs
 
-    roster_df_auto = draft_df[draft_df["fullName"].isin(set(ctx["my_roster"]))].copy()
+    from player_identity import roster_rows, taken_rows_mask
+
+    roster_df_auto = roster_rows(draft_df, ctx["my_roster"])
     try:
         from live_draft_roster_slots import get_required_position_counts, resolve_draft_slot_config_from_session
 
@@ -173,7 +175,7 @@ def build_draft_assistant_ami_cache_from_board_state(
         config=slot_cfg,
     )
 
-    available = draft_df[~draft_df["fullName"].isin(ctx["drafted_or_owned"])].copy()
+    available = draft_df[~taken_rows_mask(draft_df, ctx["drafted_or_owned"])].copy()
     if available.empty:
         return {"ok": False, "reason": "no_undrafted_players", "trace": trace}
 
