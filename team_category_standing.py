@@ -45,19 +45,69 @@ class Standing:
                 f"{self.value(self.others)}; {self.place} of {self.teams})")
 
 
+def _id_text(value: Any) -> str:
+    text = str(value if value is not None else "").strip()
+    if not text or text.lower() in ("nan", "none", "<na>"):
+        return ""
+    return text[:-2] if text.endswith(".0") else text
+
+
+def split_teams_detail(board: pd.DataFrame | None, pool: pd.DataFrame | None, my_team: str, *,
+                       name_col: str = "fullName") -> tuple[pd.DataFrame, dict[str, pd.DataFrame], dict[str, list[str]]]:
+    """(my players, {other team: players}, {team: board players with no projection}).
+
+    Phase 3.2: a board player is matched by MLB id, then by playerID, then by a name only one pool player has (the two
+    Max Muncys are told apart by id, never merged by name). A player who cannot be matched is listed, not dropped
+    silently and not counted as 0."""
+    empty: tuple[pd.DataFrame, dict[str, pd.DataFrame], dict[str, list[str]]] = (pd.DataFrame(), {}, {})
+    if board is None or pool is None or board.empty or pool.empty or "Team" not in board or "Player" not in board:
+        return empty
+    from player_name_normalization import normalize_player_name_for_merge
+
+    work = pool.reset_index(drop=True)
+    by_mlbam: dict[str, int] = {}
+    by_pid: dict[str, int] = {}
+    if "MLBAM ID" in work.columns:
+        for i, v in enumerate(work["MLBAM ID"]):
+            if _id_text(v):
+                by_mlbam.setdefault(_id_text(v), i)
+    if "playerID" in work.columns:
+        for i, v in enumerate(work["playerID"]):
+            if _id_text(v) and not _id_text(v).isdigit():
+                by_pid.setdefault(_id_text(v), i)
+    keys = work[name_col].astype(str).map(normalize_player_name_for_merge) if name_col in work.columns else pd.Series([], dtype=str)
+    counts = keys.value_counts()
+    by_key = {k: i for i, k in enumerate(keys) if k and int(counts.get(k, 0)) == 1}
+    out: dict[str, pd.DataFrame] = {}
+    missing: dict[str, list[str]] = {}
+    for team, rows in board.groupby(board["Team"].astype(str).str.strip()):
+        picked: list[int] = []
+        for rec in rows.to_dict("records"):
+            idx = None
+            for col in ("MLBAM ID", "mlbam_id"):
+                if idx is None and _id_text(rec.get(col)) in by_mlbam:
+                    idx = by_mlbam[_id_text(rec.get(col))]
+            for col in ("playerID", "player_id"):
+                if idx is None and _id_text(rec.get(col)) in by_pid:
+                    idx = by_pid[_id_text(rec.get(col))]
+            if idx is None:
+                idx = by_key.get(normalize_player_name_for_merge(str(rec.get("Player") or "")))
+            if idx is None:
+                name = str(rec.get("Player") or "").strip()
+                if name:
+                    missing.setdefault(str(team), []).append(name)
+            elif idx not in picked:
+                picked.append(idx)
+        out[str(team)] = work.iloc[picked]
+    mine = out.pop(str(my_team).strip(), pd.DataFrame())
+    return mine, {t: f for t, f in out.items() if t and not f.empty}, missing
+
+
 def split_teams(board: pd.DataFrame | None, pool: pd.DataFrame | None, my_team: str, *, name_col: str = "fullName",
                 ) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
-    """(my players, {other team: players}) with their projections from the pool. Matched by MLB id when both have it, else name."""
-    if board is None or pool is None or board.empty or pool.empty or "Team" not in board or "Player" not in board:
-        return pd.DataFrame(), {}
-    work = pool.drop_duplicates(subset=[name_col])
-    names = work[name_col].astype(str).str.strip()
-    out = {}
-    for team, rows in board.groupby(board["Team"].astype(str).str.strip()):
-        wanted = set(rows["Player"].dropna().astype(str).str.strip())
-        out[str(team)] = work[names.isin(wanted)]
-    mine = out.pop(str(my_team).strip(), pd.DataFrame())
-    return mine, {t: f for t, f in out.items() if t and not f.empty}
+    """(my players, {other team: players}) with their projections from the pool (see ``split_teams_detail``)."""
+    mine, others, _missing = split_teams_detail(board, pool, my_team, name_col=name_col)
+    return mine, others
 
 
 def _team_value(frame: pd.DataFrame, label: str) -> float | None:
@@ -69,7 +119,8 @@ def _team_value(frame: pd.DataFrame, label: str) -> float | None:
     vals = pd.to_numeric(frame[col], errors="coerce")
     if not vals.notna().any():
         return None
-    return _roster_rate(frame, col, label, 0.0) if label.upper() in RATE_GAP else float(vals.fillna(0).mean())
+    # Counting stats per player over the players with a projection (a player without one is "no data", not 0).
+    return _roster_rate(frame, col, label, 0.0) if label.upper() in RATE_GAP else float(vals.dropna().mean())
 
 
 def standings(mine: pd.DataFrame | None, rivals: Mapping[str, pd.DataFrame] | None, labels: Iterable[str]) -> list[Standing]:
@@ -102,7 +153,10 @@ def points_per_player(frame: pd.DataFrame, weights: Mapping[str, float]) -> floa
     for stat, w in weights.items():
         col = category_column(frame, stat)
         if col is not None and str(stat).upper() not in RATE_GAP:
-            total += float(pd.to_numeric(frame[col], errors="coerce").fillna(0).mean()) * float(w)
+            vals = pd.to_numeric(frame[col], errors="coerce").dropna()
+            if vals.empty:
+                continue
+            total += float(vals.mean()) * float(w)
             used = True
     return total if used else None
 

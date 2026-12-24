@@ -312,17 +312,12 @@ _RATE_WEIGHT_COLS_PITCH = ("proj_IP", "IP")
 def _roster_rate(roster: pd.DataFrame, col: str, label: str, fallback: float) -> float:
     """Team rate for a rate category: weighted by playing time (PA/AB for hitters, IP for pitchers), so a
     part-timer's .350 does not count like a regular's. A plain mean only when no weights exist."""
-    vals = pd.to_numeric(roster[col], errors="coerce")
-    if not vals.notna().any():
-        return fallback
-    weight_cols = _RATE_WEIGHT_COLS_PITCH if category_is_lower_better(label) else _RATE_WEIGHT_COLS_HIT
-    for wcol in weight_cols:
-        if wcol in roster.columns:
-            w = pd.to_numeric(roster[wcol], errors="coerce")
-            ok = vals.notna() & w.notna() & (w > 0)
-            if ok.any() and float(w[ok].sum()) > 0:
-                return float((vals[ok] * w[ok]).sum() / w[ok].sum())
-    return float(vals.mean())
+    # Phase 3.2: the one rate rule (AB for AVG/SLG, PA for OBP/OPS, IP for ERA/WHIP); players without a value are
+    # left out rather than counted.
+    from fantasy_team_rates import weighted_rate
+
+    value = weighted_rate(roster, col, label)
+    return fallback if value is None else value
 
 
 def auto_category_priorities(

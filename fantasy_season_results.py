@@ -58,20 +58,30 @@ def _index_stats(stats_df: pd.DataFrame | None) -> tuple[dict[str, dict[str, Any
             by_id[pid_s] = rec
         key = normalize_player_key(str(rec.get("Player") or ""))
         if key:
-            by_name.setdefault(key, rec)
+            # Phase 3.2: a name two MLB players share (the two Max Muncys) matches neither; only the id can say.
+            by_name[key] = AMBIGUOUS if key in by_name and by_name[key] is not rec else rec
     return by_id, by_name
+
+
+AMBIGUOUS: dict[str, Any] = {"_ambiguous": True}
 
 
 def _starter_line(starter: dict[str, Any], by_id: dict[str, Any], by_name: dict[str, Any]) -> dict[str, Any]:
     from fantasy_league_context import normalize_player_key
 
     pid = str(starter.get("player_id") or "").strip()
+    mlbam = str(starter.get("mlbam_id") or "").strip()
+    mlbam = mlbam[:-2] if mlbam.endswith(".0") else mlbam
     rec, matched = None, "no_games"
-    if pid and pid in by_id:
+    if mlbam and mlbam in by_id:
+        rec, matched = by_id[mlbam], "mlbam_id"
+    elif pid and pid in by_id:
         rec, matched = by_id[pid], "player_id"
     else:
         key = starter.get("player_key") or normalize_player_key(str(starter.get("player_name") or ""))
-        if key in by_name:
+        if key in by_name and by_name[key] is AMBIGUOUS:
+            matched = "ambiguous_name"  # flagged: two MLB players share this name and the lineup has no MLB id
+        elif key in by_name:
             rec, matched = by_name[key], "name"
     line = {
         "player_name": starter.get("player_name"),

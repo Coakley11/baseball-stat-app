@@ -156,12 +156,19 @@ def infer_hitter_category_need_levels(
         pool_med = float(pd.to_numeric(pool_df[col], errors="coerce").median() or 0)
         if pool_med <= 0 and kind == "rate":
             pool_med = 0.001
-        expected = pool_med if kind == "rate" else pool_med * n_players
+        # Phase 3.2: rates weighted by playing time; a player with no projection is left out (not counted as 0),
+        # and the expected total scales with the players that have data.
+        from fantasy_team_rates import weighted_rate
+
+        vals = pd.to_numeric(roster_df[col], errors="coerce")
+        if not vals.notna().any():
+            continue
         if kind == "rate":
-            vals = pd.to_numeric(roster_df[col], errors="coerce")
-            team_val = float(vals.mean()) if vals.notna().any() else 0.0
+            team_val = float(weighted_rate(roster_df, col, col.replace("proj_", "")) or 0.0)
+            expected = pool_med
         else:
-            team_val = float(pd.to_numeric(roster_df[col], errors="coerce").fillna(0).sum())
+            team_val = float(vals.dropna().sum())
+            expected = pool_med * max(1, int(vals.notna().sum()))
         if expected <= 0 or team_val >= expected * weakness_ratio:
             continue
         if label in seen:

@@ -55,6 +55,10 @@ def fetch_mlb_api_hitter_stats(season: int = 2026) -> pd.DataFrame:
                 "R": stat.get("runs", np.nan),
                 "SB": stat.get("stolenBases", np.nan),
                 "BB": stat.get("baseOnBalls", np.nan),
+                # Phase 3.2: the parts of OBP (and OPS), so team OBP is rebuilt exactly, not understated.
+                "PA": stat.get("plateAppearances", np.nan),
+                "HBP": stat.get("hitByPitch", np.nan),
+                "SF": stat.get("sacFlies", np.nan),
                 "BA": stat.get("avg", np.nan),
                 "OBP": stat.get("obp", np.nan),
                 "SLG": stat.get("slg", np.nan),
@@ -66,7 +70,7 @@ def fetch_mlb_api_hitter_stats(season: int = 2026) -> pd.DataFrame:
     if df.empty:
         return df
 
-    for col in ("G", "AB", "H", "2B", "3B", "HR", "RBI", "R", "SB", "BB", "BA", "OBP", "SLG", "OPS"):
+    for col in ("G", "AB", "H", "2B", "3B", "HR", "RBI", "R", "SB", "BB", "PA", "HBP", "SF", "BA", "OBP", "SLG", "OPS"):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 

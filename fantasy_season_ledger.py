@@ -257,6 +257,16 @@ def _row_id(row: Any) -> str:
     return ""
 
 
+def _row_mlbam(row: Any) -> str:
+    """The MLB id alone (period stats are keyed by it), so a lineup entry is never matched by a shared name."""
+    for col in ("MLBAM ID", "mlbam_id"):
+        val = row.get(col) if hasattr(row, "get") else None
+        if val is not None and str(val).strip() and str(val).lower() not in ("nan", "none", "<na>"):
+            text = str(val).strip()
+            return text[:-2] if text.endswith(".0") else text
+    return ""
+
+
 def _row_eligible_positions(row: Any) -> list[str]:
     try:
         from fantasy_position_eligibility import eligible_positions_from_row
@@ -306,6 +316,7 @@ def build_lineup_snapshot(
             "player_name": name,
             "player_key": key,
             "player_id": _row_id(row) if row is not None else "",
+            "mlbam_id": _row_mlbam(row) if row is not None else "",
             "eligible_positions": _row_eligible_positions(row) if row is not None else [],
             "owner_at_snapshot": str((owner_of or {}).get(key) or team),
         }

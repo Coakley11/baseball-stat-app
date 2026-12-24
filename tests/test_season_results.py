@@ -83,7 +83,7 @@ class PeriodScoringTests(unittest.TestCase):
         self.assertAlmostEqual(a["rates"]["OBP"], (7 + 2) / (20 + 2))
         self.assertAlmostEqual(a["rates"]["OPS"], (7 + 2) / 22 + 17 / 20)
         self.assertEqual(a["bench"], ["Bench Guy"])
-        self.assertEqual({l["matched_by"] for l in a["starters"]}, {"player_id"})
+        self.assertEqual({l["matched_by"] for l in a["starters"]}, {"mlbam_id"})  # Phase 3.2: snapshots keep the MLB id
 
     def test_finalize_rules(self):
         ok, err, _ = finalize_period(self.ctx, 1, stats_df=WEEK1, actor=COMM, is_commissioner=False, now=AFTER_SEASON)

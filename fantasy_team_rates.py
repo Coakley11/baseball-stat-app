@@ -72,3 +72,72 @@ def team_rate(df: pd.DataFrame, stat: str) -> float | None:
 def roto_points(values: pd.Series, *, higher_is_better: bool = True) -> pd.Series:
     """Roto points per team for one category; ties share the points they span."""
     return pd.to_numeric(values, errors="coerce").rank(ascending=higher_is_better, method="average")
+
+
+# --- Phase 3.2: one rule for rates and missing data on every page -------------------------
+#
+# A rate is weighted by the playing time it is measured over: AVG and SLG by at-bats, OBP and OPS by plate
+# appearances, ERA and WHIP by innings. With the components (H, AB, BB, HBP, SF ...) the rate is rebuilt from the sums
+# (``team_rate``); with only per-player rates (projections) it is the playing-time-weighted mean. A player without
+# data is left out of a rate and shown as "no data" for a counting stat, never counted as 0.
+
+RATE_WEIGHT_BASIS = {"BA": "AB", "AVG": "AB", "SLG": "AB", "OBP": "PA", "OPS": "PA", "ERA": "IP", "WHIP": "IP"}
+_WEIGHT_COLUMNS = {
+    "AB": ("proj_AB", "AB", "proj_PA", "PA"),
+    "PA": ("proj_PA", "PA", "proj_AB", "AB"),
+    "IP": ("proj_IP", "IP"),
+}
+
+
+def is_rate_stat(stat: str) -> bool:
+    return str(stat or "").strip().upper() in RATE_WEIGHT_BASIS
+
+
+def weighted_rate(df: pd.DataFrame, value_col: str, stat: str) -> float | None:
+    """Playing-time-weighted mean of ``value_col`` (AB for AVG/SLG, PA for OBP/OPS, IP for ERA/WHIP). Players without
+    a value are left out. A plain mean only when no playing-time column exists. None when nobody has a value."""
+    if df is None or getattr(df, "empty", True) or value_col not in df.columns:
+        return None
+    vals = pd.to_numeric(df[value_col], errors="coerce")
+    if not vals.notna().any():
+        return None
+    basis = RATE_WEIGHT_BASIS.get(str(stat or "").strip().upper()) or RATE_WEIGHT_BASIS.get(
+        str(value_col).replace("proj_", "").strip().upper(), "AB")
+    for wcol in _WEIGHT_COLUMNS.get(basis, ()):
+        if wcol in df.columns:
+            w = pd.to_numeric(df[wcol], errors="coerce")
+            ok = vals.notna() & w.notna() & (w > 0)
+            if ok.any() and float(w[ok].sum()) > 0:
+                return float((vals[ok] * w[ok]).sum() / w[ok].sum())
+    return float(vals.dropna().mean())
+
+
+def players_with_data(df: pd.DataFrame, cols: tuple[str, ...] = ("AB", "PA", "proj_AB", "proj_PA", "IP", "proj_IP")) -> int:
+    """How many players in ``df`` have any playing-time data (the "n of m players with data" count)."""
+    if df is None or getattr(df, "empty", True):
+        return 0
+    have = pd.Series(False, index=df.index)
+    for col in cols:
+        if col in df.columns:
+            have |= pd.to_numeric(df[col], errors="coerce").notna()
+    return int(have.sum())
+
+
+def counting_total(df: pd.DataFrame, col: str) -> float | None:
+    """Sum of a counting stat over the players that have it; None (no data) when nobody does."""
+    vals = _num(df, col) if df is not None and not getattr(df, "empty", True) else None
+    return float(vals.dropna().sum()) if vals is not None else None
+
+
+def team_rate_detail(df: pd.DataFrame, stat: str) -> dict:
+    """``team_rate`` plus how it was built: {"value", "approx", "with_data", "players"}.
+
+    ``approx`` is True for OBP / OPS rebuilt without hit-by-pitch or sacrifice-fly data (both slightly understated)."""
+    stat_u = str(stat or "").strip().upper()
+    stat_u = "BA" if stat_u == "AVG" else stat_u
+    value = team_rate(df, stat_u)
+    approx = False
+    if stat_u in ("OBP", "OPS") and df is not None and not df.empty and _sum(df, "AB") is not None:
+        approx = _num(df, "HBP") is None or _num(df, "SF") is None
+    return {"value": value, "approx": approx, "with_data": players_with_data(df),
+            "players": 0 if df is None else int(len(df))}
