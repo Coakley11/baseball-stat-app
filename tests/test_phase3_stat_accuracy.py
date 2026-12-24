@@ -112,5 +112,40 @@ class MissingDataAndIdentityTests(unittest.TestCase):
         self.assertAlmostEqual(team_rate(df, "OBP"), 0.458, delta=0.001)
 
 
+# --- Owner verification 2026-12-24: team aggregation with very different playing time -----------------------------
+THREE = pd.DataFrame([
+    {"Player": "Regular", "AB": 600, "H": 180, "2B": 35, "3B": 2, "HR": 30, "BB": 80, "HBP": 10, "SF": 8},
+    {"Player": "Walker", "AB": 150, "H": 30, "2B": 5, "3B": 0, "HR": 2, "BB": 40, "HBP": 1, "SF": 0},
+    {"Player": "Plunked", "AB": 400, "H": 110, "2B": 20, "3B": 5, "HR": 15, "BB": 20, "HBP": 15, "SF": 6},
+])
+# By hand: AB 1150, H 320, 2B 60, 3B 7, HR 47, BB 140, HBP 26, SF 14; TB = 320 + 60 + 2x7 + 3x47 = 535.
+T_AVG, T_SLG = 320 / 1150, 535 / 1150                      # .278261, .465217
+T_OBP = (320 + 140 + 26) / (1150 + 140 + 26 + 14)          # 486 / 1330 = .365414
+T_OPS = T_OBP + T_SLG                                      # .830631
+
+
+class TeamAggregationTests(unittest.TestCase):
+    def test_actual_team_rates_from_summed_components(self):
+        self.assertAlmostEqual(team_rate(THREE, "AVG"), T_AVG, places=9)
+        self.assertAlmostEqual(team_rate(THREE, "SLG"), T_SLG, places=9)
+        self.assertAlmostEqual(team_rate(THREE, "OBP"), T_OBP, places=9)
+        self.assertAlmostEqual(team_rate(THREE, "OPS"), T_OPS, places=9)
+        self.assertAlmostEqual(T_OPS, 0.830631, places=6)
+
+    def test_team_ops_is_not_a_weighted_mean_of_player_ops(self):
+        pa = THREE["AB"] + THREE["BB"] + THREE["HBP"] + THREE["SF"]
+        obp = (THREE["H"] + THREE["BB"] + THREE["HBP"]) / pa
+        slg = (THREE["H"] + THREE["2B"] + 2 * THREE["3B"] + 3 * THREE["HR"]) / THREE["AB"]
+        pa_weighted_ops = float(((obp + slg) * pa).sum() / pa.sum())
+        self.assertAlmostEqual(pa_weighted_ops, 0.8283, places=4)  # the wrong method is visibly different
+        self.assertGreater(abs(pa_weighted_ops - T_OPS), 0.002)
+        # Projected pools carry per-player rates: OBP weighted by PA plus SLG weighted by AB gives the team ratios.
+        proj = pd.DataFrame({"proj_OBP": obp, "proj_SLG": slg, "proj_OPS": obp + slg, "proj_AB": THREE["AB"],
+                             "proj_PA": pa, "proj_BA": THREE["H"] / THREE["AB"]})
+        self.assertAlmostEqual(weighted_rate(proj, "proj_OPS", "OPS"), T_OPS, places=9)
+        self.assertAlmostEqual(weighted_rate(proj, "proj_OBP", "OBP"), T_OBP, places=9)
+        self.assertAlmostEqual(weighted_rate(proj, "proj_BA", "AVG"), T_AVG, places=9)
+
+
 if __name__ == "__main__":
     unittest.main()

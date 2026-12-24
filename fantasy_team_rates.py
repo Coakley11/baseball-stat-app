@@ -98,6 +98,16 @@ def weighted_rate(df: pd.DataFrame, value_col: str, stat: str) -> float | None:
     a value are left out. A plain mean only when no playing-time column exists. None when nobody has a value."""
     if df is None or getattr(df, "empty", True) or value_col not in df.columns:
         return None
+    stat_u = str(stat or "").strip().upper() or str(value_col).replace("proj_", "").upper()
+    if stat_u == "OPS":
+        # Team OPS = team OBP + team SLG, never a weighted mean of the players' OPS: OBP weighted by PA (its
+        # denominator) and SLG by AB (SLG x AB = total bases), so both are the team ratios.
+        prefix = "proj_" if str(value_col).startswith("proj_") else ""
+        obp_col, slg_col = f"{prefix}OBP", f"{prefix}SLG"
+        if obp_col in df.columns and slg_col in df.columns:
+            obp, slg = weighted_rate(df, obp_col, "OBP"), weighted_rate(df, slg_col, "SLG")
+            if obp is not None and slg is not None:
+                return obp + slg
     vals = pd.to_numeric(df[value_col], errors="coerce")
     if not vals.notna().any():
         return None
