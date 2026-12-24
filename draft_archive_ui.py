@@ -4463,6 +4463,11 @@ def render_save_live_draft_team(
     )
 
 
+def _keep_save_panel_open(session: dict[str, Any]) -> None:
+    """on_change of the simulator's Draft name: the next run draws "Save this mock draft" expanded."""
+    session["_draft_save_trace_expand"] = True
+
+
 def render_save_simulator_draft_team(
     st: Any,
     session: dict[str, Any],
@@ -4490,6 +4495,10 @@ def render_save_simulator_draft_team(
             "Draft name",
             value=f"Simulator — {team_name}",
             key=f"{key_prefix}_name_input",
+            # Browser QA 2026-12-24 (Job 3): committing a typed name reran the page with the panel folded,
+            # hiding the Save buttons. Keep it open for the rerun that the name edit causes.
+            on_change=_keep_save_panel_open,
+            args=(session,),
         )
         st.button(
             "Save as Mock Draft",
