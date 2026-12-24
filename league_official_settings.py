@@ -34,7 +34,9 @@ HISTORY_CAP = 100
 
 FORMATS = ("5x5 Roto", "Points League")
 ROTO_CATEGORIES = ("R", "HR", "RBI", "SB", "AVG", "OBP", "SLG", "OPS", "H", "2B", "3B", "BB", "TB")
-POINT_STATS = ("H", "2B", "3B", "HR", "R", "RBI", "SB", "BB", "HBP", "TB")
+# Phase 3.5b: strikeouts (SO, also saved as "K") and caught stealing (CS), usually negative values.
+POINT_STATS = ("H", "2B", "3B", "HR", "R", "RBI", "SB", "BB", "HBP", "TB", "SO", "CS")
+_POINT_ALIASES = {"K": "SO"}
 STANDARD_5X5 = ("R", "HR", "RBI", "SB", "AVG")
 # The app's documented default hitter point values (Lineup Management's Points League defaults).
 DEFAULT_POINTS = {"HR": 4.0, "SB": 2.0, "R": 1.0, "RBI": 1.0, "H": 1.0, "BB": 1.0}
@@ -94,6 +96,7 @@ def _norm_points(value: Any) -> dict[str, float]:
     if isinstance(value, Mapping):
         for k, v in value.items():
             k = str(k or "").strip().upper()
+            k = _POINT_ALIASES.get(k, k)
             try:
                 f = float(v)
             except (TypeError, ValueError):

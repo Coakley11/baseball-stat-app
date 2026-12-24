@@ -279,5 +279,14 @@ class PointsVerificationTests(unittest.TestCase):
         self.assertEqual(res["teams"]["B"]["no_games"], [])
 
 
+class PointSettingsTests(unittest.TestCase):
+    def test_strikeouts_and_caught_stealing_can_be_saved_negative(self):
+        from league_official_settings import read_official_settings
+
+        ctx = {"fantasy_format": "Points League",
+               "scoring_settings": {"scoring_type": "Points League", "points_weights": {"HR": 4, "K": -1, "CS": -2}}}
+        self.assertEqual(read_official_settings(ctx)["points_weights"], {"HR": 4.0, "SO": -1.0, "CS": -2.0})
+
+
 if __name__ == "__main__":
     unittest.main()
