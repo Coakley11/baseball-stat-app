@@ -208,6 +208,14 @@ def list_library_cards_for_display(session: dict[str, Any]) -> list[dict[str, An
     return _one_card_per_shared_league(session, shown)
 
 
+def library_cards_with_earlier_copies(session: dict[str, Any]) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+    """Each card to show, with the other copies of the same Shared League that this account holds and may see (the
+    D6 follow-up "Earlier copies" section). Same entries and rules as list_library_cards_for_display."""
+    shown = [entry for entry in list_visible_draft_archives(session) if not archive_hidden_from_display(session, entry)]
+    kept, earlier = _group_shared_league_copies(session, shown)
+    return [(entry, earlier.get(idx, [])) for idx, entry in kept]
+
+
 def _explicit_shared_league_id(session: dict[str, Any], entry: dict[str, Any]) -> str:
     try:
         from fantasy_league_context import (
@@ -228,19 +236,27 @@ def _explicit_shared_league_id(session: dict[str, Any], entry: dict[str, Any]) -
 
 
 def _one_card_per_shared_league(session: dict[str, Any], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [entry for _idx, entry in _group_shared_league_copies(session, entries)[0]]
+
+
+def _group_shared_league_copies(
+    session: dict[str, Any], entries: list[dict[str, Any]]
+) -> tuple[list[tuple[int, dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
+    """(kept cards as (index, entry), {kept index: the league's other copies}). The copy in use is kept."""
     groups: dict[str, list[int]] = {}
     for idx, entry in enumerate(entries):
         lid = _explicit_shared_league_id(session, entry)
         if lid:
             groups.setdefault(lid, []).append(idx)
+    every = [(idx, entry) for idx, entry in enumerate(entries)]
     if all(len(v) < 2 for v in groups.values()):
-        return entries
+        return every, {}
     try:
         from draft_archive_state import ACTIVE_DRAFT_ARCHIVE_KEY
         from fantasy_league_context import get_league_context_for_archive
         from shared_draft_identity import league_library_id
     except ImportError:
-        return entries
+        return every, {}
     active_id = str(session.get(ACTIVE_DRAFT_ARCHIVE_KEY) or "")
     active_ctx_id = str(((session.get("fantasy_league_context_state") or {}).get("active_league_context_id")) or "")
 
@@ -252,12 +268,15 @@ def _one_card_per_shared_league(session: dict[str, Any], entries: list[dict[str,
         return (not is_active, -int(meta.get("shared_revision") or 0),
                 str(entry.get("draft_id") or "") != league_library_id(lid), idx)
 
-    drop = set()
+    drop: set[int] = set()
+    earlier: dict[int, list[dict[str, Any]]] = {}
     for lid, idxs in groups.items():
         if len(idxs) > 1:
             keep = min(idxs, key=lambda i: rank(i, lid))
-            drop.update(i for i in idxs if i != keep)
-    return [entry for idx, entry in enumerate(entries) if idx not in drop]
+            others = [i for i in idxs if i != keep]
+            drop.update(others)
+            earlier[keep] = [entries[i] for i in others]
+    return [(idx, entry) for idx, entry in every if idx not in drop], earlier
 
 
 def count_visible_draft_archives_in_blob(

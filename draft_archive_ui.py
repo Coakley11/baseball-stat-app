@@ -5260,6 +5260,14 @@ def _render_saved_draft_library_page_body(
     from draft_archive_visibility import archive_hidden_from_display, list_library_cards_for_display
 
     archives = list_library_cards_for_display(session)
+    # D6 follow-up: each card's other copies of the same Shared League (history and personal-work recovery only).
+    try:
+        from shared_league_earlier_copies import library_cards_with_earlier_copies, render_earlier_copies_section
+
+        earlier_by_card = {str(e.get("draft_id") or ""): earlier
+                           for e, earlier in library_cards_with_earlier_copies(session) if earlier}
+    except ImportError:
+        earlier_by_card, render_earlier_copies_section = {}, None
 
     focus_draft_id = str(session.get("_saved_draft_library_focus_draft_id") or "").strip()
     if focus_draft_id:
@@ -5586,6 +5594,8 @@ def _render_saved_draft_library_page_body(
                 active_context_id=active_context_id,
                 page_label_fn=page_label_fn,
             )
+        if render_earlier_copies_section is not None and earlier_by_card.get(draft_id):
+            render_earlier_copies_section(st, session, entry, earlier_by_card[draft_id])
 
     render_saved_draft_library_draft_room_navigation(
         st,
