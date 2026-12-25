@@ -1083,15 +1083,23 @@ def league_copy_access(session: MutableMapping[str, Any] | None, context: dict[s
     if session is None or not isinstance(context, dict) or not _separate_accounts():
         return COPY_NOT_SHARED
     try:
-        from fantasy_league_context import CONTEXT_TYPE_REAL_LEAGUE
+        from fantasy_league_context import CONTEXT_TYPE_LIVE_DRAFT_RESULT, CONTEXT_TYPE_REAL_LEAGUE
         from fantasy_league_identity import resolve_canonical_league_id
     except ImportError:
         return COPY_NOT_SHARED
-    if str(context.get("context_type") or "") != CONTEXT_TYPE_REAL_LEAGUE:
+    # D5 (manual acceptance 2026-12-24): a copy made from the account's own Live Draft is also a copy of that draft's
+    # Shared League when the league exists in the store. Treating it as "not shared" let a participant whose team was
+    # only reserved see and use it with stale settings. Whether a league exists is decided by the store below.
+    if str(context.get("context_type") or "") not in (CONTEXT_TYPE_REAL_LEAGUE, CONTEXT_TYPE_LIVE_DRAFT_RESULT):
         return COPY_NOT_SHARED
     league_id = str(resolve_canonical_league_id(context) or "").strip()
     if not league_id:
         return COPY_NOT_SHARED
+    if str(context.get("context_type") or "") == CONTEXT_TYPE_LIVE_DRAFT_RESULT:
+        meta = context.get("metadata") if isinstance(context.get("metadata"), dict) else {}
+        explicit = str(meta.get("league_id") or context.get("league_id") or "").strip()
+        if not explicit:
+            return COPY_NOT_SHARED  # a solo or unpublished Live Draft: private, never gated (not even on a store outage)
     # A signed-out guest has no account id, so may_read_league refuses it below: never an exemption.
     uid, external, _workspace = _identity(session)
     key = (league_id, uid, external)

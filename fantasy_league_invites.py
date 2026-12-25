@@ -1317,6 +1317,19 @@ def _board_rows_from_league_rosters(league_rosters: dict[str, Any]) -> list[dict
     return rows
 
 
+def _member_roster_settings(shared: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
+    """A member's starting positions come from the shared league record (D1, manual acceptance 2026-12-24); the
+    accepting account's own session draft settings are only a fallback for a league that has none recorded."""
+    shared_rs = shared.get("roster_settings") if isinstance(shared.get("roster_settings"), dict) else {}
+    slots = dict(shared_rs.get("roster_slots") or {})
+    if any(slots.values()):
+        out = copy.deepcopy(shared_rs)
+        out["roster_slots"] = slots
+        out["slot_instances"] = list(shared_rs.get("slot_instances") or [])
+        return out
+    return {"roster_slots": dict(cfg.get("slots") or {}), "slot_instances": list(cfg.get("slot_instances") or [])}
+
+
 def join_shared_league_from_invite(
     session: dict[str, Any],
     *,
@@ -1485,14 +1498,23 @@ def join_shared_league_from_invite(
             "ml_blend_weight": cfg.get("ml_blend_weight"),
             "scoring_type": cfg.get("scoring_type"),
         },
-        roster_settings={
-            "roster_slots": dict(cfg.get("slots") or {}),
-            "slot_instances": list(cfg.get("slot_instances") or []),
-        },
+        roster_settings=_member_roster_settings(shared, cfg),
         display_name=league_name,
         source=context_source,
         source_draft_id=draft_id,
     )
+    # D6 (manual acceptance 2026-12-24): accepting while this account already holds a copy of the league (for example
+    # the copy of its own Live Draft) updates that copy instead of replacing it: its own data (workflow, notes, saved
+    # targets, lineups) stays; the league's identity, team, rosters and positions come from the shared record.
+    existing_ctx = get_league_context(session, league_context_id) if isinstance(linked, dict) else None
+    if isinstance(existing_ctx, dict):
+        kept = copy.deepcopy(existing_ctx)
+        for key in ("league_name", "display_name", "my_team_name", "league_rosters", "context_type", "roster_settings"):
+            kept[key] = copy.deepcopy(context.get(key))
+        kept_meta = dict(kept.get("metadata") or {})
+        kept_meta.update(dict(context.get("metadata") or {}))
+        kept["metadata"] = kept_meta
+        context = kept
     context["league_id"] = league_id
     meta = dict(context.get("metadata") or {})
     meta["league_id"] = league_id

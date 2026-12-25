@@ -687,6 +687,21 @@ def merge_shared_into_context(context: dict[str, Any], shared: dict[str, Any]) -
         merged_settings = dict(local_roster_settings if isinstance(local_roster_settings, dict) else {})
         merged_settings.update(copy.deepcopy(shared_roster_settings))
         out["roster_settings"] = merged_settings
+    # D1 (manual acceptance 2026-12-24): the league's starting positions are commissioner-controlled league data. A
+    # Live-Draft league keeps them as roster_slots without a Commissioner-Tools lineup format, so they are taken from
+    # the shared record whenever it has them and is not older than this copy (a copy without positions always heals).
+    shared_slots = dict((shared_roster_settings or {}).get("roster_slots") or {}) if isinstance(shared_roster_settings, dict) else {}
+    current = out.get("roster_settings") if isinstance(out.get("roster_settings"), dict) else {}
+    local_slots = dict(current.get("roster_slots") or {})
+    if any(shared_slots.values()) and (not any(local_slots.values()) or shared_revision >= local_revision):
+        merged_settings = dict(current)
+        merged_settings["roster_slots"] = shared_slots
+        merged_settings["slot_instances"] = copy.deepcopy(list(shared_roster_settings.get("slot_instances") or []))
+        out["roster_settings"] = merged_settings
+    # O4: the same league carries the same name for every member.
+    shared_name = str(shared.get("league_name") or "").strip()
+    if shared_name and shared_revision >= local_revision:
+        out["league_name"] = shared_name
     try:
         from league_official_settings import apply_shared
 

@@ -117,7 +117,12 @@ def hydrate_lineup_format_from_shared(
         if not _may_read_shared(session, shared):
             return context  # not this account's league: no fresh data, copy left as stored
         shared_settings = shared.get("roster_settings") or {}
-        if not isinstance(shared_settings, dict) or not shared_settings.get("lineup_format"):
+        local_slots = dict(((context.get("roster_settings") or {}).get("roster_slots") or {}))
+        shared_has_slots = isinstance(shared_settings, dict) and any(dict(shared_settings.get("roster_slots") or {}).values())
+        # D1: a copy without positions also heals from a Live-Draft league's roster_slots (no lineup format saved).
+        if not isinstance(shared_settings, dict) or not (
+            shared_settings.get("lineup_format") or (shared_has_slots and not any(local_slots.values()))
+        ):
             return context
         merged = merge_shared_into_context(context, shared)
         upsert_league_context(session, merged)

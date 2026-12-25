@@ -201,8 +201,63 @@ def archive_hidden_from_display(session: dict[str, Any], entry: dict[str, Any] |
 
 
 def list_library_cards_for_display(session: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Saved Draft Library cards to show: visible entries minus hidden Shared League copies."""
-    return [entry for entry in list_visible_draft_archives(session) if not archive_hidden_from_display(session, entry)]
+    """The Saved Draft Library cards to show: visible entries minus hidden Shared League copies, one card per Shared
+    League (D6: an account holding two copies of the same league, e.g. its Live Draft copy and an accepted invite,
+    sees one). Display only: every stored entry is kept."""
+    shown = [entry for entry in list_visible_draft_archives(session) if not archive_hidden_from_display(session, entry)]
+    return _one_card_per_shared_league(session, shown)
+
+
+def _explicit_shared_league_id(session: dict[str, Any], entry: dict[str, Any]) -> str:
+    try:
+        from fantasy_league_context import (
+            CONTEXT_TYPE_LIVE_DRAFT_RESULT,
+            CONTEXT_TYPE_REAL_LEAGUE,
+            get_league_context_for_archive,
+        )
+    except ImportError:
+        return ""
+    ctx = get_league_context_for_archive(session, entry)
+    if not isinstance(ctx, dict) or str(ctx.get("context_type") or "") not in (
+        CONTEXT_TYPE_REAL_LEAGUE, CONTEXT_TYPE_LIVE_DRAFT_RESULT,
+    ):
+        return ""
+    meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
+    lid = str(meta.get("league_id") or ctx.get("league_id") or "").strip()
+    return lid if lid.startswith("league") else ""
+
+
+def _one_card_per_shared_league(session: dict[str, Any], entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[str, list[int]] = {}
+    for idx, entry in enumerate(entries):
+        lid = _explicit_shared_league_id(session, entry)
+        if lid:
+            groups.setdefault(lid, []).append(idx)
+    if all(len(v) < 2 for v in groups.values()):
+        return entries
+    try:
+        from draft_archive_state import ACTIVE_DRAFT_ARCHIVE_KEY
+        from fantasy_league_context import get_league_context_for_archive
+        from shared_draft_identity import league_library_id
+    except ImportError:
+        return entries
+    active_id = str(session.get(ACTIVE_DRAFT_ARCHIVE_KEY) or "")
+    active_ctx_id = str(((session.get("fantasy_league_context_state") or {}).get("active_league_context_id")) or "")
+
+    def rank(idx: int, lid: str) -> tuple:
+        entry = entries[idx]
+        ctx = get_league_context_for_archive(session, entry) or {}
+        meta = ctx.get("metadata") if isinstance(ctx.get("metadata"), dict) else {}
+        is_active = str(entry.get("draft_id") or "") == active_id or str(ctx.get("league_context_id") or "") == active_ctx_id
+        return (not is_active, -int(meta.get("shared_revision") or 0),
+                str(entry.get("draft_id") or "") != league_library_id(lid), idx)
+
+    drop = set()
+    for lid, idxs in groups.items():
+        if len(idxs) > 1:
+            keep = min(idxs, key=lambda i: rank(i, lid))
+            drop.update(i for i in idxs if i != keep)
+    return [entry for idx, entry in enumerate(entries) if idx not in drop]
 
 
 def count_visible_draft_archives_in_blob(
