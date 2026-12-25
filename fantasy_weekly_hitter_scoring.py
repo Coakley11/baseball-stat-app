@@ -220,8 +220,13 @@ def resolve_hitter_scoring_profile(
     explicit_cats = _normalize_category_list(settings.get("hitter_categories"))
     mode, fmt_label = _resolve_format_mode(context)
     source = "context.scoring_settings"
+    if explicit_cats and not mode:
+        mode = "roto" if "POINTS" not in fmt_label.upper() else "points"
 
-    if explicit_cats:
+    # D4 (manual acceptance 2026-12-24): a points league scores exactly the stats it gives point values to. Its saved
+    # Roto category list (kept by League settings for Roto and supplemental views) is not a list of stats that need
+    # point values, so it must never block lineup saving or finalizing.
+    if explicit_cats and mode != "points":
         display = explicit_cats
         if not mode:
             mode = "roto" if "POINTS" not in fmt_label.upper() else "points"
