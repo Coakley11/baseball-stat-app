@@ -536,6 +536,16 @@ def render_weekly_lineup_section(
 
     if f"{prefix}_selected_week" not in session:
         session[f"{prefix}_selected_week"] = week_options[0]
+    if ledger_weeks:
+        # D3 (manual acceptance 2026-12-24): the browser holds the picked week as its label text. When that label
+        # changes (the week is finalized, or ends while the page is open) the picked week does not, so Streamlit
+        # sent nothing and the picker kept "Ended — awaiting finalization" until a refresh. Setting the same week
+        # again makes Streamlit send the current label.
+        labels_key = f"{prefix}_selected_week_labels"
+        labels = [period_option_label(context, w) for w in week_options]
+        if session.get(labels_key) not in (None, labels) and session.get(f"{prefix}_selected_week") in week_options:
+            session[f"{prefix}_selected_week"] = session.get(f"{prefix}_selected_week")
+        session[labels_key] = labels
 
     week_cols = st.columns([2, 3])
     with week_cols[0]:
