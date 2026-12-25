@@ -49,6 +49,44 @@ def _default_first_day() -> date:
     return today - timedelta(days=today.weekday())  # Monday of this week
 
 
+_CALENDAR_PUBLISH_CHECKED_KEY = "_season_calendar_publish_checked"
+
+
+def publish_unshared_calendar(session: dict[str, Any], context: dict[str, Any] | None, *, force: bool = False) -> bool:
+    """Make sure the shared league record has this commissioner's season calendar (D2, manual acceptance 2026-12-24).
+
+    Calendars created before this fix lived only in the commissioner's copy, so the commissioner's page publishes a
+    missing one once per league and session. Uses the existing ledger publish (merge, revision check, write
+    authorization), so it never overwrites finalized weeks and does nothing for leagues that are not shared."""
+    if not isinstance(context, dict) or not list_periods(context):
+        return False
+    try:
+        from fantasy_league_identity import resolve_canonical_league_id
+        from fantasy_shared_league_store import load_shared_league, push_season_ledger_to_shared
+    except ImportError:
+        return False
+    league_id = str(resolve_canonical_league_id(context) or "")
+    if not league_id:
+        return False
+    checked = session.setdefault(_CALENDAR_PUBLISH_CHECKED_KEY, {}) if isinstance(session, dict) else {}
+    if not force and isinstance(checked, dict) and checked.get(league_id):
+        return False
+    try:
+        shared = load_shared_league(league_id)
+        if not isinstance(shared, dict):
+            return False  # not a shared league
+        if not force and ((shared.get("season_ledger") or {}).get("periods")):
+            if isinstance(checked, dict):
+                checked[league_id] = True
+            return False
+        saved = push_season_ledger_to_shared(session, context)
+    except Exception:
+        return False
+    if isinstance(checked, dict) and saved:
+        checked[league_id] = True
+    return bool(saved)
+
+
 def render_season_calendar_setup(
     st: Any, session: dict[str, Any], context: dict[str, Any], *, is_commissioner: bool, panel: Any = None
 ) -> bool:
@@ -57,6 +95,8 @@ def render_season_calendar_setup(
     ``panel``: the page's Commissioner Tools panel; the setup then renders there as a section
     (expanders can't nest) instead of in its own expander."""
     if get_season_ledger(context) and list_periods(context):
+        if is_commissioner:
+            publish_unshared_calendar(session, context)
         return True
     if not is_commissioner:
         st.info(
@@ -94,6 +134,12 @@ def render_season_calendar_setup(
                 from fantasy_league_context import upsert_league_context
 
                 upsert_league_context(session, context)
+            except Exception:
+                pass
+            # D2: the calendar is league data every manager reads from the shared record; publish it now, not at the
+            # commissioner's first lineup save or finalize.
+            publish_unshared_calendar(session, context, force=True)
+            try:
                 import streamlit as _st
                 from baseball_persistent_state import force_save_baseball_state
 
