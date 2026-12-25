@@ -4,6 +4,29 @@ completed-week history."""
 from __future__ import annotations
 
 
+def finalizer_label(context: dict[str, Any] | None, period: dict[str, Any] | None) -> str:
+    """Who finalized a week, as customers read it: "Danny (Commissioner)" (the commissioner's team in this league), or
+    "Commissioner" when the account cannot be matched to a team. Never the account id, which stays in the record
+    (O2, manual acceptance 2026-12-24). Only the commissioner can finalize, so the role is always Commissioner."""
+    uid = str(((period or {}).get("finalized_by") or {}).get("user_id") or "").strip()
+    if not uid or not isinstance(context, dict):
+        return "Commissioner"
+    try:
+        from fantasy_league_team_ownership import account_user_ids_match, get_team_ownership
+
+        ownership = get_team_ownership(context) or {}
+    except ImportError:
+        account_user_ids_match = lambda a, b: str(a or "") == str(b or "")  # type: ignore[assignment]
+        ownership = {}
+    if not ownership and isinstance(context.get("team_ownership"), dict):
+        ownership = context["team_ownership"]
+    for team, record in ownership.items():
+        owner = str((record or {}).get("user_id") or "").strip() if isinstance(record, dict) else ""
+        if owner and account_user_ids_match(owner, uid):
+            return f"{str(team).strip()} (Commissioner)"
+    return "Commissioner"
+
+
 def _display_time(value: object) -> str:
     from activity_time import format_display_datetime
 
@@ -81,7 +104,7 @@ def render_period_finalize_panel(st: Any, session: dict[str, Any], context: dict
     label = str(period.get("label"))
     status = period_status(period)
     if status == PERIOD_FINALIZED:
-        who = (period.get("finalized_by") or {}).get("user_id") or "the commissioner"
+        who = finalizer_label(context, period)
         st.success(f"{label} is final ({period_date_label(period)}). Finalized {_display_time(period.get('finalized_at'))} by {who}.")
         return
     if not is_commissioner:
@@ -248,7 +271,7 @@ def render_completed_weeks(st: Any, context: dict[str, Any] | None) -> None:
     )
     period = get_period(context, number) or {}
     result = period_result(context, number) or {}
-    who = (period.get("finalized_by") or {}).get("user_id") or "the commissioner"
+    who = finalizer_label(context, period)
     st.caption(
         f"Final · {period.get('start')} – {period.get('end')} · finalized {_display_time(period.get('finalized_at'))} "
         f"by {who} · stats: {result.get('stats_source', '')}"
