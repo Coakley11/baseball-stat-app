@@ -42,7 +42,7 @@ def document_to_row(document: dict[str, Any], *, created: bool = False) -> dict[
         "draft_fingerprint": str(doc.get("draft_fingerprint") or "").strip(),
         "shared_league_json": doc,
         "revision": int(doc.get("revision") or 1),
-        "updated_at": str(doc.get("updated_at") or now),
+        "updated_at": now,  # O1: every write stamps its own time (the loaded copy's old time was written back)
     }
     if created:
         row["created_at"] = str(doc.get("created_at") or now)
